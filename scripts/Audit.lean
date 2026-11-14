@@ -1,0 +1,12 @@
+import Svm.Proof
+import Svm.Examples.Halve
+
+/-! Prints the axioms the headline theorems depend on.  Expected: the
+standard `propext`, `Classical.choice`, `Quot.sound`, plus
+`Lean.ofReduceBool` / `Lean.trustCompiler` wherever `bv_decide` is used. -/
+
+#print axioms Svm.runFuel_eq_run
+#print axioms Svm.ExitsIn.run
+#print axioms Svm.run_exit_inv
+#print axioms Svm.refines_of_exits
+#print axioms Svm.Examples.halveOpt_refines

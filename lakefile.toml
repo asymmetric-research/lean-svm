@@ -1,0 +1,28 @@
+name = "svm"
+version = "0.1.0"
+defaultTargets = ["SvmSpec", "SvmProof", "SvmExamples", "SvmHarness", "svm-test"]
+
+# Layering (enforced by scripts/check_layers.sh):
+#   Spec      imports nothing outside Svm.Spec
+#   Proof     imports Spec
+#   Conformance / Harness import Spec (testing only, may do IO)
+
+[[lean_lib]]
+name = "SvmSpec"
+roots = ["Svm.Spec"]
+
+[[lean_lib]]
+name = "SvmProof"
+roots = ["Svm.Proof"]
+
+[[lean_lib]]
+name = "SvmExamples"
+globs = ["Svm.Examples.+"]
+
+[[lean_lib]]
+name = "SvmHarness"
+roots = ["Svm.Conformance", "Svm.Harness"]
+
+[[lean_exe]]
+name = "svm-test"
+root = "Main"

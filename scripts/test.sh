@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Build everything and run the conformance oracles.
+# usage: scripts/test.sh <path to firedancer checkout>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+FD="${1:?usage: scripts/test.sh <path to firedancer checkout>}"
+scripts/check_layers.sh
+lake build
+.lake/build/bin/svm-test instr "$FD/src/flamenco/vm/instr_test"
