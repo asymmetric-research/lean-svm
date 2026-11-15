@@ -1,2 +1,3 @@
 .lake/
 *.olean
+scripts/__pycache__/
