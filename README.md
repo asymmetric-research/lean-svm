@@ -1,4 +1,4 @@
-# svm-lean
+# lean-svm
 
 An executable Lean 4 model of the Solana runtime (SVM), written to capture
 its consensus-relevant semantics so that
@@ -7,50 +7,6 @@ its consensus-relevant semantics so that
 - two sBPF binaries can be proved equivalent (optimized vs. reference),
 - tooling (effect analysis, compute-unit bounds, symbolic execution) can be
   built on the same definitions.
-
-Firedancer is the primary source the model is written against; Agave is the
-second differential oracle.  Scope, boundaries, architecture and milestones
-are in [docs/PLAN.md](docs/PLAN.md).
-
-## Status
-
-Conformance against Firedancer (test vectors pinned in `PINS`; all numbers
-are fixtures or cases with 0 mismatches):
-
-| Area | Oracle | Result |
-|---|---|---|
-| sBPF v0-v3 decode, verifier, interpreter, compute units | Firedancer `instr_test` vectors | 2827 / 2827 |
-| same, multi-instruction programs, calls, CU exhaustion | differential vs. Firedancer's VM (`scripts/vmdiff.sh`) | 330 000 random programs |
-| Input serialization (all ABIs and feature modes) | `vm_serialization` fixtures | 1000 / 1000 |
-| ELF loader (lenient v0-v2 and strict v3), incl. error codes | `elf_loader` fixtures | 1955 / 1955 |
-| Syscalls: logging, memory ops, hashes, PDA, sysvars, return data, stack height, alloc | `syscall` fixtures | 997 match, 6579 skipped (unmodelled) |
-| Program execution: load, verify, serialize, run, deserialize, account rules | `instr/vm-programs` | 2359 match, 1042 skipped (unmodelled) |
-| System program (incl. durable nonces) | `instr/system` | 7400 / 7400 |
-| Compute budget program, loader dispatch | `instr/{compute-budget,bpf-loader*,unknown}` | 2690 / 2690 |
-
-Skipped fixtures reach a part of the runtime the model does not define
-yet; the executor reports this explicitly (`InstrOutcome.unmodelled`) and
-never approximates.  Not modelled yet: CPI, `sol_get_processed_sibling_instruction`,
-upgradeable-loader management instructions, cryptographic syscalls (curve25519,
-bn254, secp256k1, poseidon, big_mod_exp), precompiles, the vote and zk programs,
-transactions and blocks.
-
-Proofs: interpreter metering and fuel adequacy, a metering-free execution
-relation with soundness and completeness theorems, program refinement and
-equivalence with a simulation principle, symbolic-execution tactics, and a
-first optimized-vs-reference refinement (`Svm/Examples/Halve.lean`).
-
-## Layout
-
-    Svm/Spec          pure semantics; what theorems are about
-    Svm/Proof         lemmas and (later) the program logic
-    Svm/Conformance   the observable-equivalence contract
-    Svm/Harness       test drivers (IO)
-    Main.lean         svm-test executable
-
-`Svm/Spec` is directly executable, so there is no separate `Exec` layer yet;
-one is added only where a spec data structure proves too slow, together with
-a refinement theorem.
 
 ## Building and testing
 
@@ -65,20 +21,38 @@ runs the instruction vectors.  The fixture suites need a checkout of
     svm-test serialize <test-vectors>/vm_serialization/fixtures
     svm-test elf       <test-vectors>/elf_loader/fixtures
     svm-test instrfx   <test-vectors>/instr/fixtures/<dir>
-    scripts/vmdiff.sh  <firedancer checkout> [count] [seed]  The toolchain is pinned in `lean-toolchain`; the
-Firedancer commit the model corresponds to is in `PINS`.
+    scripts/vmdiff.sh  <firedancer checkout> [count] [seed]  The toolchain is pinned in `lean-toolchain`.
+The Firedancer commit the model corresponds to is in `PINS`.
 
-## Conventions
+## Layout
 
-- Every spec definition names the Firedancer function it models (file and
-  function, no line numbers) and the Agave counterpart.
-- Version- and feature-gated behaviour is a function of explicit data
-  (`SbpfVersion`, `FeatureSet`).  The model defines current mainnet
-  behaviour: for gates already active on mainnet (listed in
-  `Svm/Spec/Mainnet.lean`, snapshot in `data/`) the pre-activation branch is
-  left out, and fixtures that disable such a gate are skipped as `baseline`.
-  Pending gates keep both branches.
-- Machine words are `BitVec`; sizes, program counters and compute units are
-  `Nat`.
-- No `sorry`; axioms only in the crypto interface.
-- A new semantic lands together with its oracle test.
+    Svm/Spec          pure semantics; what theorems are about
+    Svm/Proof         lemmas and (later) the program logic
+    Svm/Conformance   the observable-equivalence contract
+    Svm/Harness       test drivers (IO)
+    Main.lean         svm-test executable
+
+`Svm/Spec` is directly executable, so there is no separate `Exec` layer yet;
+one is added only where a spec data structure proves too slow, together with
+a refinement theorem.
+
+## Milestones
+
+1. Initial implementation of the Solana Runtime, meant for multi transaction execution (block execution).
+This version should be a rewrite in Lean, passing test vectors (`firedancer-io/test-vectors`) for implemented components.
+Note this milestone version does not aim to be proven equivalent to Firedancer or Agave, and serves as a starting point.
+
+2. Backtesting on Mainnet-Beta: in this milestone we try to run the Lean SVM implementation and backtest it on every block since the latest supported feature activation. For simplicity we do block by block replay without storing and aggregating accounts across multiple blocks (as this much memory is hard to manage in Lean).
+
+3. Provable onchain program asserts: having a Lean SVM implementation means we can prove useful theorems on real-world onchain programs. The idea to implement this is to introduce a new assertion `lean_assert!` in the Rust compilation toolchain (or reuse `debug_assert!`, for that matter) to generate assertions that can be proven formally correct using this model. This could also be used for program upgrades: proving invariants and showing some properties still hold after updates.
+
+4. Provable optimizations for reducing CUs: programs are compiled from Rust and are not really optimized for CUs. This Lean infrastructure could be used to introduce new optimizations that can run on the compiled code, to obtain cheaper and more efficient programs, while supplying a formal proof that the two program versions are formally equivalent.
+
+4.5. (optional) Constraint memorization stuff, trace constraint memorization using our model on most used programs to speed up replay.
+
+5. Partial equivalence for Firedancer and Agave. We can start proving equivalence for small pieces of the runtime, for both Agave and Firedancer clients. We start by proving some Syscalls behaviors' equivalence to lay the ground for more complex proofs later.
+
+6. Formal SIMDs. Imagine this scenario: a new runtime SIMD is about to be introduced, and the author provides the usual Markdown description. He could provide a Lean PR to this repository, specifying in detail the spec and code changes, in such a way that the resulting implementation is not tied to how Agave (or Firedancer) implements it first.
+
+7. Full equivalence of the SVM between the two clients. This is the hardest milestone and the longest shot, but as a last step, closing the equivalence proof between runtimes would be the best result achieved by this project.
+
