@@ -1,2 +1,4 @@
-# Reference implementation commits the model was written and tested against.
+# Reference implementation and fixture commits the model was written and tested
+# against.  (The generated oracles take their templates from test-vectors.)
 firedancer 1cebc9c1da1c3f52749baf2c370846766d490089
+test-vectors b69ffda57cc9032162d548ec93c1ba5eb088dcd2

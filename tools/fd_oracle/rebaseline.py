@@ -3,6 +3,8 @@
 
 usage: rebaseline.py <firedancer checkout> <kind> <fixture dir> <out dir> [feature ...]
 
+Feature arguments: see `feature_edit`.
+
 kind: instr | syscall
 
 The public fixtures exercise some gates rarely or never (for example
@@ -16,7 +18,7 @@ reproduces the stored effects, which validates the tool itself.
 The results are Firedancer-only oracles: unlike the public fixtures they
 have not been cross-checked against Agave.
 """
-import ctypes, json, os, struct, subprocess, sys
+import ctypes, json, os, random, struct, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
 from fixture_features import fields, b58decode
@@ -48,14 +50,37 @@ def edit(msg, path, fn):
     if not done: out.append((path[0], 2, edit(b"", path[1:], fn)))
     return encode(out)
 
-def add_features(ids):
+def feature_edit(fd, names, rng=None):
+    """An editor for a fixture's FeatureSet message, from feature arguments:
+
+      name            enable the gate
+      ~name           enable it in about half of the fixtures (needs rng)
+      =mainnet        first replace the fixture's set by the gates active on
+                      mainnet (data/mainnet_features.json)
+      =mainnet+       likewise, plus the gates pending activation
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    flist = json.load(open(os.path.join(fd, "src/flamenco/features/feature_map.json")))
+    fmap = {f["name"]: f["pubkey"] for f in flist}
+    # Firedancer's harness rejects gates it does not implement.
+    implemented = {f["pubkey"] for f in flist if f.get("implemented", 1)}
+    fid = lambda key: struct.unpack("<Q", b58decode(key)[:8])[0]
+    base = None; fixed = []; optional = []
+    for n in names:
+        if n in ("=mainnet", "=mainnet+"):
+            snap = json.load(open(os.path.join(here, "..", "..", "data", "mainnet_features.json")))
+            base = {fid(k) for k, v in snap["features"].items() if k in implemented and
+                    (isinstance(v, int) or (v == "pending" and n.endswith("+")))}
+        elif n.startswith("~"): optional.append(fid(fmap[n[1:]]))
+        else: fixed.append(fid(fmap[n]))
     def fn(msg):
         have = set(); out = []
         for f, w, v in fields(msg):
             if f == 1 and w == 2: have |= {struct.unpack_from("<Q", v, k)[0] for k in range(0, len(v), 8)}
             elif f == 1 and w == 1: have.add(struct.unpack("<Q", v)[0])
             else: out.append((f, w, v))
-        have |= set(ids)
+        if base is not None: have = set(base)
+        have |= set(fixed) | {x for x in optional if rng.random() < 0.5}
         packed = b"".join(struct.pack("<Q", x) for x in sorted(have))
         return encode([(1, 2, packed)] + out)
     return fn
@@ -63,9 +88,7 @@ def add_features(ids):
 def main():
     fd, kind, src, dst = sys.argv[1:5]
     names = sys.argv[5:]
-    fmap = {f["name"]: f["pubkey"] for f in
-            json.load(open(os.path.join(fd, "src/flamenco/features/feature_map.json")))}
-    ids = [struct.unpack("<Q", b58decode(fmap[n])[:8])[0] for n in names]
+    fedit = feature_edit(fd, names, random.Random(0))
     obj = subprocess.check_output(["make", "--silent", "CC=clang", "objdir"], cwd=fd).decode().strip()
     lib = ctypes.CDLL(os.path.join(fd, obj, "lib", "libfd_exec_sol_compat.so"))
     lib.sol_compat_init(ctypes.c_int(4))
@@ -83,7 +106,7 @@ def main():
             fix = fields(open(os.path.join(root, name), "rb").read())
             inp = next(v for f, w, v in fix if f == 2)
             exp = next((v for f, w, v in fix if f == 3), b"")
-            if ids: inp = edit(inp, path, add_features(ids))
+            if names: inp = edit(inp, path, fedit)
             sz = ctypes.c_ulong(len(buf))
             ok = fn(buf, ctypes.byref(sz), inp, ctypes.c_ulong(len(inp)))
             n += 1
