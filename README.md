@@ -45,23 +45,23 @@ The Firedancer commit the model corresponds to is in `PINS`.
 one is added only where a spec data structure proves too slow, together with
 a refinement theorem.
 
-## Milestones
+## Goals
 
-1. Initial implementation of the Solana runtime, intended to execute multiple transactions (block execution).
-This version should be a rewrite in Lean that passes the test vectors (`firedancer-io/test-vectors`) for the implemented components.
-Note that this milestone version serves as a starting point and does not aim to be proven equivalent to Firedancer or Agave.
+- Implement the Solana runtime in Lean, including execution of multiple transactions (block execution).
+The implementation should pass the test vectors (`firedancer-io/test-vectors`) for the implemented components.
+Passing these tests is a conformance goal; proving equivalence to Firedancer or Agave is a separate goal.
 
-2. Backtesting on Mainnet-Beta: in this milestone, we try to run the Lean SVM implementation and backtest it on every block since the latest supported feature activation. For simplicity, we replay one block at a time without storing and aggregating accounts across multiple blocks (as this much memory is hard to manage in Lean).
+- Backtest on Mainnet-Beta by running the Lean SVM implementation on every block since the latest supported feature activation. For simplicity, we replay one block at a time without storing and aggregating accounts across multiple blocks (as this much memory is hard to manage in Lean).
 
-3. Provable on-chain program assertions: having a Lean SVM implementation means we can prove useful theorems about real-world on-chain programs. The idea is to introduce a new assertion, `lean_assert!`, in the Rust compilation toolchain (or reuse `debug_assert!`) to generate assertions that can be proven formally correct using this model. This could also be used for program upgrades: proving invariants and showing that some properties still hold after updates.
+- Prove on-chain program assertions: having a Lean SVM implementation means we can prove useful theorems about real-world on-chain programs. The idea is to introduce a new assertion, `lean_assert!`, in the Rust compilation toolchain (or reuse `debug_assert!`) to generate assertions that can be proven formally correct using this model. This could also be used for program upgrades: proving invariants and showing that some properties still hold after updates.
 
-4. Provable optimizations for reducing CUs: programs are compiled from Rust and are not really optimized for CUs. This Lean infrastructure could be used to introduce new optimizations that can run on the compiled code to obtain cheaper and more efficient programs, while supplying a formal proof that the two program versions are equivalent.
+- Prove optimizations for reducing CUs: programs are compiled from Rust and are not really optimized for CUs. This Lean infrastructure could be used to introduce new optimizations that can run on the compiled code to obtain cheaper and more efficient programs, while supplying a formal proof that the two program versions are equivalent.
 
     - (Optional) Constraint memorization, including trace constraint memorization using our model on the most frequently used programs to speed up replay.
 
-5. Partial equivalence between Firedancer and Agave. We can start proving equivalence for small pieces of the runtime in both the Agave and Firedancer clients. We start by proving that some syscalls have equivalent behavior to lay the groundwork for more complex proofs later.
+- Prove partial equivalence between Firedancer and Agave by establishing equivalent behavior for small pieces of the runtime, such as syscalls, to support more complex proofs.
 
-6. Formal SIMDs. Imagine this scenario: a new runtime SIMD is about to be introduced, and the author provides the usual Markdown description. The author could provide a Lean PR to this repository, specifying the spec and code changes in detail, in such a way that the resulting implementation is not tied to how Agave (or Firedancer) implements it first.
+- Formalize SIMDs. Imagine this scenario: a new runtime SIMD is about to be introduced, and the author provides the usual Markdown description. The author could provide a Lean PR to this repository, specifying the spec and code changes in detail, in such a way that the resulting implementation is not tied to how Agave (or Firedancer) implements it first.
 
-7. Full equivalence of the SVM between the two clients. This is the hardest milestone and the longest shot, but as a final step, completing the equivalence proof between the runtimes would be the best result this project could achieve.
+- Prove full equivalence of the SVM between Firedancer and Agave. This is the most ambitious long-term goal: a complete equivalence proof between the two runtimes.
 
