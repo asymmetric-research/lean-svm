@@ -14,22 +14,34 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | same, multi-instruction programs, calls, CU exhaustion | differential vs. Firedancer's VM (`scripts/vmdiff.sh`) | 380 000 random programs |
 | Input serialization (all ABIs and feature modes) | `vm_serialization` fixtures | 1000 / 1000 |
 | ELF loader (lenient v0-v2 and strict v3), incl. error codes | `elf_loader` fixtures | 1955 / 1955 |
-| Syscalls: logging, memory ops, hashes, PDA, sysvars, return data, stack height, alloc, CPI, sibling instruction | `syscall` fixtures | 2082 match, 5494 skipped (unmodelled) |
-| Program execution: load, verify, serialize, run, deserialize, account rules, CPI | `instr/vm-programs` | 2965 match, 436 skipped (unmodelled) |
+| Syscalls: logging, memory ops, hashes, PDA, sysvars, return data, stack height, alloc, CPI, sibling instruction; secp256k1 recover, curve25519 and ristretto group operations, BN254 (add, multiply, pairing check, compression), Poseidon | `syscall` fixtures | 6916 match, 660 skipped (unmodelled) |
+| Program execution: load, verify, serialize, run, deserialize, account rules, CPI | `instr/vm-programs` | 3331 match, 70 skipped (unmodelled) |
 | System program (incl. durable nonces) | `instr/system` | 7400 / 7400 |
-| Upgradeable loader: buffers, deploy, upgrade, authorities, close, extend | `instr/bpf-loader-v3` | 2849 match, 1 skipped (unmodelled) |
+| Upgradeable loader: buffers, deploy, upgrade, authorities, close, extend | `instr/bpf-loader-v3` | 2850 / 2850 |
+| Vote program: tower votes in all encodings, authorization, commission, collectors, withdraw | `instr/vote` | 8305 match, 181 skipped (unmodelled) |
 | Compute budget program, loader dispatch | `instr/{compute-budget,bpf-loader,bpf-loader-v2,bpf-loader-v4,unknown}` | 2690 / 2690 |
-| Transactions: compute budget, fees, lookup tables, age and durable nonces, fee payer, loading limits, execution, rent-state and balance checks, rollback accounts | `txn` fixtures | 7115 match, 621 skipped (unmodelled) |
+| Transactions: compute budget, fees, lookup tables, age and durable nonces, fee payer, loading limits, execution, rent-state and balance checks, rollback accounts | `txn` fixtures | 7605 match, 131 skipped (unmodelled) |
 | Signature precompiles (ed25519, secp256k1, secp256r1), curve arithmetic in pure Lean | `instr/precompile` | 19 292 / 19 292 |
 | CPI and program execution in the three account-mapping modes; loader instructions that get past their first check | generated, Firedancer as oracle (`scripts/gen_oracles.sh`), 35 948 fixtures | 35 076 match, 872 skipped (unmodelled syscalls) |
-| All of the above with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 30 986 match, 5931 skipped (unmodelled syscalls) |
+| Blocks within an epoch: slot sysvars, transaction commit, cost limits, leader schedule, fee payout, accounts lattice hash, bank hash | `block` fixtures | 539 match, 72 skipped (68 unmodelled, 4 baseline) |
+| Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 24 000 fixtures | 23 364 match, 636 skipped (unmodelled) |
+| Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 3300 fixtures | 2994 match, 306 skipped (300 unmodelled, 6 baseline) |
+| All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 30 986 match, 5931 skipped (unmodelled syscalls) |
 
 Skipped fixtures reach a part of the runtime the model does not define
 yet; the executor reports this explicitly (`InstrOutcome.unmodelled`) and
-never approximates.  Not modelled yet: cryptographic syscalls (curve25519,
-bn254, bls12-381, secp256k1, poseidon, big_mod_exp), the vote and zk
-programs, committing transactions (fee distribution, accounts hash) and
-blocks.
+never approximates.  Not modelled yet: the BLS12-381 syscalls and the BLS
+proof of possession of the vote program, `sol_big_mod_exp` and the
+secp256r1 curve syscalls (neither has a feature account on mainnet), the
+zk ElGamal proof program, the V5 vote state (SIMD-0674), and everything
+that happens when a slot starts a new epoch (feature activation, stake
+activation, rewards and their partitioned distribution).
+
+The block model takes the stakes the leader schedule is drawn from as an
+input.  Address lookup tables and the program data of invoked programs are
+read from the state the parent slot left, so a deployment or a table
+extension takes effect in the next slot; the block fixtures do not
+exercise this (their harness makes the bank its own parent).
 
 Proofs: interpreter metering and fuel adequacy, a metering-free execution
 relation with soundness and completeness theorems, program refinement and
@@ -57,7 +69,13 @@ come from Firedancer's own fuzz harness (`libfd_exec_sol_compat.so`):
   program derived signers and executable accounts;
 * `gen_prog.py`: small generated sBPF programs (real ELFs) that write
   accounts, invoke each other, recurse, and read back;
-* `gen_loader.py`: loader instructions set up to succeed, then perturbed.
+* `gen_loader.py`: loader instructions set up to succeed, then perturbed;
+* `gen_vote.py`: a slot history, a clock and a vote account whose tower was
+  built by voting on that history, then any vote program instruction that
+  continues it, perturbed at the boundaries the program checks;
+* `gen_block.py`: public block fixtures with the per-slot state varied (fee
+  rate governor, sysvar balances and contents, missing sysvar accounts, the
+  incinerator, the blockhash queue, the accounts of the possible leaders).
 
 Feature arguments: a gate name enables it, `~name` enables it in half of the
 fixtures, `=mainnet` first replaces the fixture's set by the gates active on
@@ -81,6 +99,15 @@ Mutants that still survive, with the reason as argued (not proved):
   everything after the new code; each makes the other redundant.  The
   double-borrow errors of deploy and upgrade and an extension needing a
   top-up of exactly one lamport are not reached.
+* Vote program, after the generated fixtures (the public ones alone left
+  half of 64 mutants alive): the cap of a lockout's exponent at 31 for
+  confirmation counts no vote sequence produces, a timestamp check that
+  only differs for slot 0, and the refusal of tower votes after the
+  Alpenglow migration (the instruction harness never sets it) are not
+  exercised.  Four more are equivalent to the model: the bounds on the
+  number of slots and lockouts are implied by the 1232-byte limit on
+  instruction data, the grace period comparison, and the too-small check
+  after the account was grown.
 * Account rules: the 10 MiB size limit and the per-transaction growth limit
   of `canDataBeResized` are not reached.
 * Transactions (public `txn` fixtures only; no generator yet): the 64
