@@ -21,7 +21,8 @@ namespace Svm
 /-- Gates assumed active, with their mainnet activation slot. -/
 def assumedActive : List (Feature × Nat) :=
   [(.syscall_parameter_address_restrictions, 429840000),
-   (.enable_bpf_loader_set_authority_checked_ix, 251424000)]
+   (.enable_bpf_loader_set_authority_checked_ix, 251424000),
+   (.loader_v3_minimum_extend_program_size, 432864000)]
 
 /-- The feature set agrees with the mainnet baseline on every assumed gate. -/
 def FeatureSet.meetsBaseline (f : FeatureSet) : Bool :=

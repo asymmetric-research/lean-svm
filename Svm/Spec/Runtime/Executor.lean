@@ -5,6 +5,7 @@ import Svm.Spec.Runtime.AccountRegions
 import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
 import Svm.Spec.Program.System
+import Svm.Spec.Program.LoaderV3
 
 /-!
 # Instruction execution
@@ -84,37 +85,6 @@ def programError (status : Nat) : InstrError :=
   | 26, 0 => .incorrectAuthority
   | 0, code => .custom (BitVec.ofNat 32 code)
   | _, _ => .invalidError
-
-/-! ## Loading a program for execution -/
-
-/-- The VM program for a loaded ELF under the given features (Firedancer:
-program cache record and `fd_vm_init`). -/
-def Elf.Loaded.toProgram (l : Elf.Loaded) (f : FeatureSet) : Program :=
-  let keys := (registeredSyscalls f false).map symbolKey
-  let dests : Array Bool := l.calldests.foldl (init := Array.replicate l.textCnt false)
-    fun a pc => if pc < l.textCnt then a.set! pc true else a
-  { version := l.version, text := l.textWords, entryPc := l.entryPc
-    textOff := if l.version.lowerRodataVaddr then 0 else l.textOff
-    isCalldest := fun pc => dests.getD pc false
-    isSyscall := fun k => keys.contains (UInt32.ofNat k.toNat)
-    vasAdjust := f.active .virtual_address_space_adjustments }
-
-/-- Firedancer `fd_prog_info` and the program cache load: locate the ELF in
-the account holding it, load it without deployment checks and verify it.
-`none` means "Program is not deployed". -/
-def loadProgram (f : FeatureSet) (acct : Account) : Option Elf.Loaded := do
-  let elf ←
-    if acct.owner = Pubkey.bpfLoaderUpgradeable then do
-      if acct.data.size < programdataMetadataSize then none
-      let .programData .. ← LoaderState.decode acct.data | none
-      some (acct.data.extract programdataMetadataSize acct.data.size)
-    else if acct.owner = Pubkey.bpfLoader || acct.owner = Pubkey.bpfLoaderDeprecated then
-      some acct.data
-    else none
-  let l ← (Elf.load (Elf.configFor f false) elf).toOption
-  match verify (l.toProgram f) with
-  | .ok () => some l
-  | .error _ => none
 
 /-- Firedancer `fd_runtime_get_executable_account`: an account of the
 transaction (if funded), else a loaded program-data account. -/
@@ -243,8 +213,9 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       match consumeCu cu upgradeableLoaderUnits with
       | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
       | .ok cu =>
-        return { txn := t, cu, result := .error .unsupportedProgramId
-                 unmodelled := some "upgradeable loader instruction" }
+        let lenv : LoaderV3.Env := { features := env.features, sysvars := env.sysvars, invoke }
+        let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
+        return { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits
       else if programKey = Pubkey.bpfLoaderDeprecated then deprecatedLoaderUnits else 0
     match consumeCu cu cost with

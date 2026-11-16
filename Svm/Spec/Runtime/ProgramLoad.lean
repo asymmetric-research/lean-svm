@@ -1,0 +1,66 @@
+import Svm.Spec.Loader.Elf
+import Svm.Spec.Sbpf.Verify
+import Svm.Spec.Syscall.Registry
+import Svm.Spec.Runtime.Context
+import Svm.Spec.Runtime.LoaderState
+
+/-!
+# Loading programs
+
+From an account to a verified VM program, for execution and for
+deployment.
+
+Models: Firedancer `fd_prog_info` and the program cache load
+(`src/flamenco/progcache`), `fd_deploy_program`
+(`src/flamenco/runtime/program/fd_bpf_loader_program.c`).
+-/
+
+namespace Svm
+
+/-- The VM program for a loaded ELF under the given features (Firedancer:
+program cache record and `fd_vm_init`). -/
+def Elf.Loaded.toProgram (l : Elf.Loaded) (f : FeatureSet) (deploy : Bool := false) : Program :=
+  let keys := (registeredSyscalls f deploy).map symbolKey
+  let dests : Array Bool := l.calldests.foldl (init := Array.replicate l.textCnt false)
+    fun a pc => if pc < l.textCnt then a.set! pc true else a
+  { version := l.version, text := l.textWords, entryPc := l.entryPc
+    textOff := if l.version.lowerRodataVaddr then 0 else l.textOff
+    isCalldest := fun pc => dests.getD pc false
+    isSyscall := fun k => keys.contains (UInt32.ofNat k.toNat)
+    vasAdjust := f.active .virtual_address_space_adjustments }
+
+/-- Firedancer `fd_vm_validate` on a loaded program: the text is a whole
+number of instructions and passes the verifier. -/
+def Elf.Loaded.valid (l : Elf.Loaded) (f : FeatureSet) (deploy : Bool) : Bool :=
+  l.textSz % 8 = 0 && (verify (l.toProgram f deploy)).isOk
+
+/-- Firedancer `fd_prog_info` and the program cache load: locate the ELF in
+the account holding it, load it without deployment checks and verify it.
+`none` means "Program is not deployed". -/
+def loadProgram (f : FeatureSet) (acct : Account) : Option Elf.Loaded := do
+  let elf ←
+    if acct.owner = Pubkey.bpfLoaderUpgradeable then do
+      if acct.data.size < programdataMetadataSize then none
+      let .programData .. ← LoaderState.decode acct.data | none
+      some (acct.data.extract programdataMetadataSize acct.data.size)
+    else if acct.owner = Pubkey.bpfLoader || acct.owner = Pubkey.bpfLoaderDeprecated then
+      some acct.data
+    else none
+  let l ← (Elf.load (Elf.configFor f false) elf).toOption
+  if l.valid f false then some l else none
+
+/-- Firedancer `fd_deploy_program`: an ELF may be deployed if it loads
+under the deployment rules and passes the verifier.  `requireV3` restricts
+deployment to sBPF v3+ (`disable_sbpf_v0_v1_v2_deployment`).
+
+Firedancer evaluates the feature set of the next slot here; the two differ
+only in the last slot of an epoch, which this model leaves to the block
+level. -/
+def deployable (f : FeatureSet) (elf : ByteArray) (requireV3 : Bool) : Bool :=
+  let cfg := Elf.configFor f true
+  let cfg := if requireV3 then { cfg with minVersion := 3 } else cfg
+  match Elf.load cfg elf with
+  | .error _ => false
+  | .ok l => l.valid f true
+
+end Svm

@@ -34,5 +34,7 @@ import Svm.Spec.Runtime.Invoke
 import Svm.Spec.Runtime.AccountRegions
 import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
+import Svm.Spec.Runtime.ProgramLoad
+import Svm.Spec.Program.LoaderV3
 import Svm.Spec.Runtime.Executor
 import Svm.Spec.Program.System

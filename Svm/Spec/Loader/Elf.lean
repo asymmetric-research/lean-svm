@@ -208,6 +208,9 @@ structure Loaded where
   section's address truncated to 32 bits). -/
   textOff : Nat
   textCnt : Nat
+  /-- Size of the text in bytes (Firedancer `info.text_sz`); not necessarily
+  a multiple of 8 for the lenient loader. -/
+  textSz : Nat
   entryPc : Nat
   /-- Registered internal call targets (lenient only), without the entry. -/
   calldests : List Nat
@@ -275,7 +278,7 @@ def loadStrict (v : SbpfVersion) (b : ByteArray) (si : StrictInfo) : Loaded :=
   let e := Ehdr.read b
   let image := b.extract si.phdr0.offset (si.phdr0.offset + si.rodataSz + si.textSz)
   { version := v, image, rodataSz := si.rodataSz, textAt := si.rodataSz, textOff := 0
-    textCnt := si.textSz / 8, entryPc := (e.entry - si.bytecode.vaddr) / 8, calldests := [] }
+    textCnt := si.textSz / 8, textSz := si.textSz, entryPc := (e.entry - si.bytecode.vaddr) / 8, calldests := [] }
 
 /-! ## Lenient loader (sBPF v0-v2) -/
 
@@ -648,7 +651,8 @@ def loadLenient (cfg : Config) (v : SbpfVersion) (b : ByteArray) : Except ElfErr
     if hi - lo > highest then throw .valueOutOfBounds
     ro := st.img.copySlice lo ro sh.addr (hi - lo)
   return { version := v, image := ro, rodataSz := highest, textAt := vi.textOff
-           textOff := vi.textOff, textCnt := vi.textCnt, entryPc := offset / 8
+           textOff := vi.textOff, textCnt := vi.textCnt, textSz := vi.textSz
+           entryPc := offset / 8
            calldests := st.calldests }
 
 /-- Peek and load an sBPF ELF (Firedancer `fd_sbpf_elf_peek` followed by
