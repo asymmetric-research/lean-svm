@@ -1,0 +1,144 @@
+import Svm.Spec.Txn.Message
+import Svm.Spec.Txn.Error
+
+/-!
+# Compute budget and fees
+
+What a transaction may consume, and what it pays.
+
+Models: Firedancer `fd_executor_compute_budget_program_execute_instructions`,
+`fd_sanitize_compute_unit_limits` (`program/fd_compute_budget_program.c`),
+`fd_executor_sanitize_txn_v1_config`, `fd_executor_calculate_fee`
+(`fd_executor.c`).
+Agave: `compute-budget-instruction`, `solana-fee`.
+
+Legacy and v0 transactions set their limits with compute budget
+instructions; v1 transactions carry them in a header field.
+-/
+
+namespace Svm
+
+/-- `FD_MAX_COMPUTE_UNIT_LIMIT`. -/
+def maxComputeUnitLimit : Nat := 1400000
+/-- `FD_VM_LOADED_ACCOUNTS_DATA_SIZE_LIMIT` (64 MiB). -/
+def maxLoadedAccountsDataSize : Nat := 64 * 1024 * 1024
+/-- `FD_RUNTIME_FEE_STRUCTURE_LAMPORTS_PER_SIGNATURE`. -/
+def lamportsPerSignature : Nat := 5000
+
+structure ComputeBudget where
+  unitLimit : Nat := 200000
+  /-- Micro-lamports per compute unit. -/
+  unitPrice : Nat := 0
+  heapSize : Nat := 32 * 1024
+  loadedAccountsDataSizeLimit : Nat := maxLoadedAccountsDataSize
+  /-- v1: the priority fee in lamports, given directly. -/
+  priorityFeeLamports : Option Nat := none
+
+/-- A decoded compute budget instruction (borsh, one-byte tag; trailing
+bytes ignored).  Tag 0, the retired `RequestUnits`, decodes but is
+rejected. -/
+inductive ComputeBudgetInstr where
+  | requestUnitsDeprecated
+  | requestHeapFrame (bytes : Nat)
+  | setComputeUnitLimit (units : Nat)
+  | setComputeUnitPrice (microLamports : Nat)
+  | setLoadedAccountsDataSizeLimit (bytes : Nat)
+
+def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr :=
+  if d.size < 1 then none
+  else match (d.get! 0).toNat with
+    | 0 => if d.size < 9 then none else some .requestUnitsDeprecated
+    | 1 => if d.size < 5 then none else some (.requestHeapFrame (loadLE d 1 4))
+    | 2 => if d.size < 5 then none else some (.setComputeUnitLimit (loadLE d 1 4))
+    | 3 => if d.size < 9 then none else some (.setComputeUnitPrice (loadLE d 1 8))
+    | 4 => if d.size < 5 then none else some (.setLoadedAccountsDataSizeLimit (loadLE d 1 4))
+    | _ => none
+
+/-- Programs whose instructions get the small default compute allowance
+(Firedancer `get_program_kind` = builtin): the builtins that will not move
+to BPF.  The vote program is deliberately not among them
+(`bls_pubkey_management_in_vote_account`). -/
+def cheapBuiltins : List Pubkey :=
+  [ Pubkey.systemProgram, Pubkey.computeBudgetProgram, Pubkey.bpfLoaderUpgradeable,
+    Pubkey.bpfLoaderDeprecated, Pubkey.bpfLoader, Pubkey.loaderV4, Pubkey.secp256k1Precompile,
+    Pubkey.ed25519Precompile ]
+
+/-- What the compute budget instructions of a transaction ask for. -/
+structure BudgetRequest where
+  heap : Option (Nat × Nat) := none      -- instruction index, bytes
+  unitLimit : Option Nat := none
+  unitPrice : Option Nat := none
+  loadedLimit : Option Nat := none
+
+/-- Firedancer `fd_executor_compute_budget_program_execute_instructions`:
+every kind of request at most once, each well-formed. -/
+def Txn.budgetRequest (tx : Txn) : Except TxnError BudgetRequest := do
+  let mut r : BudgetRequest := {}
+  for i in [0:tx.instrs.size] do
+    let ix := tx.instrs[i]!
+    if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.computeBudgetProgram then continue
+    match ComputeBudgetInstr.decode ix.data with
+    | some (.requestHeapFrame n) =>
+      if r.heap.isSome then throw .duplicateInstruction
+      r := { r with heap := some (i, n) }
+    | some (.setComputeUnitLimit n) =>
+      if r.unitLimit.isSome then throw .duplicateInstruction
+      r := { r with unitLimit := some n }
+    | some (.setComputeUnitPrice n) =>
+      if r.unitPrice.isSome then throw .duplicateInstruction
+      r := { r with unitPrice := some n }
+    | some (.setLoadedAccountsDataSizeLimit n) =>
+      if r.loadedLimit.isSome then throw .duplicateInstruction
+      r := { r with loadedLimit := some n }
+    | some .requestUnitsDeprecated | none =>
+      throw (.instructionError i .invalidInstructionData)
+  return r
+
+/-- Firedancer `fd_sanitize_compute_unit_limits`.  Without an explicit
+limit a transaction gets 3000 units per cheap builtin instruction and
+200000 per other instruction. -/
+def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError ComputeBudget := do
+  if let some (i, n) := r.heap then
+    if n < 32 * 1024 || n > 256 * 1024 || n % 1024 ≠ 0 then
+      throw (.instructionError i .invalidInstructionData)
+  let cheap := (tx.instrs.filter fun ix =>
+    (tx.staticKeys[ix.programIdx]?.map cheapBuiltins.contains).getD false).size
+  let limit := r.unitLimit.getD (3000 * cheap + 200000 * (tx.instrs.size - cheap))
+  if r.loadedLimit = some 0 then throw .invalidLoadedAccountsDataSizeLimit
+  return { unitLimit := min maxComputeUnitLimit limit
+           unitPrice := r.unitPrice.getD 0
+           heapSize := (r.heap.map (·.2)).getD (32 * 1024)
+           loadedAccountsDataSizeLimit :=
+             min maxLoadedAccountsDataSize (r.loadedLimit.getD maxLoadedAccountsDataSize) }
+
+/-- Firedancer `fd_executor_verify_transaction` and
+`fd_sanitize_compute_unit_limits`, as two results because the second error
+is reported later than the first: the outer error makes the transaction
+invalid at once; the inner one is the budget or the error to report once
+the accounts are set up. -/
+def Txn.computeBudget (tx : Txn) : Except TxnError (Except TxnError ComputeBudget) := do
+  if tx.version = .v1 then
+    return .ok { unitLimit := min maxComputeUnitLimit (tx.v1.computeUnitLimit.getD 0)
+                 heapSize := tx.v1.heapSize.getD (32 * 1024)
+                 loadedAccountsDataSizeLimit :=
+                   min maxLoadedAccountsDataSize (tx.v1.loadedAccountsDataSizeLimit.getD 0)
+                 priorityFeeLamports := some (tx.v1.priorityFee.getD 0) }
+  let r ← tx.budgetRequest
+  return r.sanitize tx
+
+/-- Firedancer `fd_get_prioritization_fee`: price times limit, in
+micro-lamports, rounded up to lamports. -/
+def ComputeBudget.priorityFee (b : ComputeBudget) : Nat :=
+  match b.priorityFeeLamports with
+  | some l => l
+  | none => min ((b.unitPrice * b.unitLimit + 999999) / 1000000) (2 ^ 64 - 1)
+
+/-- Firedancer `fd_executor_calculate_fee`: the signature fee.  Each
+precompile instruction adds the signature count in its first data byte. -/
+def Txn.signatureFee (tx : Txn) : Nat :=
+  let extra := tx.instrs.foldl (init := 0) fun n ix =>
+    if (tx.staticKeys[ix.programIdx]?.map precompiles.contains).getD false && ix.data.size > 0
+    then n + (ix.data.get! 0).toNat else n
+  lamportsPerSignature * (tx.numSignatures + extra)
+
+end Svm

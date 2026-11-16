@@ -84,5 +84,26 @@ def fixed64s (m : Msg) (field : Nat) : Array Nat :=
       | .bytes b => (List.range (b.size / 8)).foldl (fun acc i => acc.push (readLE b (8 * i) 8)) acc
     else acc
 
+/-- Repeated bytes fields. -/
+def bytesAll (m : Msg) (field : Nat) : Array ByteArray :=
+  m.filterMap fun (f, v) => if f == field then (match v with | .bytes b => some b | _ => none) else none
+
+/-- Repeated varint scalars, packed or not. -/
+def varints (m : Msg) (field : Nat) : Array Nat :=
+  m.foldl (init := #[]) fun acc (f, v) =>
+    if f == field then
+      match v with
+      | .num n => acc.push n
+      | .bytes b => Id.run do
+        let mut acc := acc
+        let mut pos := 0
+        for _ in [0:b.size] do
+          if pos ≥ b.size then break
+          match readVarint b pos with
+          | some (x, p) => acc := acc.push x; pos := p
+          | none => break
+        return acc
+    else acc
+
 end Msg
 end Svm.Harness.Pb

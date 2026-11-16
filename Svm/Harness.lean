@@ -8,3 +8,4 @@ import Svm.Harness.SerializeTest
 import Svm.Harness.SyscallTest
 import Svm.Harness.ElfTest
 import Svm.Harness.InstrExec
+import Svm.Harness.TxnTest

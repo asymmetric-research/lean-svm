@@ -1,0 +1,360 @@
+import Svm.Spec.Txn.ComputeBudget
+import Svm.Spec.Txn.RentState
+import Svm.Spec.Txn.Alut
+import Svm.Spec.Runtime.Executor
+
+/-!
+# Transaction execution
+
+Models: Firedancer `fd_runtime_prepare_and_execute_txn`,
+`fd_runtime_pre_execute_check` (`src/flamenco/runtime/fd_runtime.c`) and
+the checks it calls in `fd_executor.c` (`fd_executor_setup_accounts_for_txn`,
+`fd_check_transaction_age`, `fd_executor_validate_transaction_fee_payer`,
+`fd_executor_load_transaction_accounts`, `fd_execute_txn`,
+`fd_executor_txn_check`).
+Agave: `svm/src/transaction_processor.rs`, `account_loader.rs`,
+`runtime/src/bank/check_transactions.rs`.
+
+A transaction goes through these stages; where it stops decides what it
+costs and what it changes:
+
+1. *Sanity*: version, compute budget, account list (lookup tables, at most
+   64 distinct accounts), age (recent blockhash or durable nonce).  A
+   failure here means the transaction cannot be in a block at all.
+2. *Fee payer*: it must be a system account able to pay the fee.
+3. *Loading*: the accounts' total size must be within the limit and every
+   instruction's program must exist.  A failure makes the transaction
+   *fees-only*: it is in the block, pays its fee, and does nothing else.
+4. *Execution*: the instructions run in order; the first failure stops
+   them.  Then no writable account may have become rent paying, and the
+   lamports of the writable accounts must add up as before.  A failed
+   transaction keeps only the fee payment and the advanced nonce.
+
+Not modelled here: signature verification, the status cache (no
+transaction is replayed), bundles, and committing the result (fee
+distribution, the accounts hash); those belong to the block level.
+-/
+
+namespace Svm
+
+/-- `FD_TRANSACTION_ACCOUNT_BASE_SIZE`: what each loaded account counts
+besides its data. -/
+def transactionAccountBaseSize : Nat := 64
+/-- `FD_ADDRESS_LOOKUP_TABLE_BASE_SIZE`: what each lookup table counts. -/
+def addressLookupTableBaseSize : Nat := 8248
+/-- `FD_SYSVAR_RECENT_HASHES_CAP`: maximum age of a recent blockhash. -/
+def maxBlockhashAge : Nat := 150
+/-- `get_transaction_account_lock_limit`. -/
+def maxTxnAccounts : Nat := 64
+
+/-- What a transaction executes against. -/
+structure Bank where
+  features : FeatureSet
+  slot : Nat
+  sysvars : SysvarCache
+  /-- Recent blockhashes with their lamports per signature, oldest first. -/
+  blockhashQueue : Array (ByteArray × Nat)
+  /-- The accounts that exist (hold lamports). -/
+  account : Pubkey → Option Account
+
+/-- How far a transaction got. -/
+inductive TxnStage where
+  /-- Not valid for inclusion in a block. -/
+  | rejected
+  /-- Included without any effect, not even a fee
+  (`relax_fee_payer_constraint`). -/
+  | noop
+  /-- Included; only the fee is paid and the nonce advanced. -/
+  | feesOnly
+  /-- Its instructions were executed (successfully or not). -/
+  | executed
+  deriving DecidableEq, Repr
+
+/-- A durable nonce transaction: index of the nonce account and its data
+with the nonce advanced. -/
+structure NonceInfo where
+  index : Nat
+  advancedData : ByteArray
+
+structure TxnOutcome where
+  stage : TxnStage
+  error : Option TxnError := none
+  /-- All accounts of the transaction and which of them it may write. -/
+  keys : Array Pubkey := #[]
+  writable : Array Bool := #[]
+  /-- Account states before the transaction (missing accounts are empty). -/
+  before : Array Account := #[]
+  /-- Account states after execution (`executed` only). -/
+  after : Array Account := #[]
+  budget : ComputeBudget := {}
+  computeUnitsLeft : Nat := 0
+  signatureFee : Nat := 0
+  priorityFee : Nat := 0
+  loadedAccountsDataSize : Nat := 0
+  /-- Fee payer balance after paying the fee. -/
+  feePayerLamports : Nat := 0
+  nonce : Option NonceInfo := none
+  returnData : ReturnData := {}
+  /-- The first modelling gap reached, if any. -/
+  unmodelled : Option String := none
+
+/-- An account that does not exist. -/
+def emptyAccount : Account :=
+  { lamports := 0, data := ByteArray.empty, owner := Pubkey.systemProgram, executable := false }
+
+namespace Txn
+
+/-- Firedancer `fd_sysvar_instructions_serialize_account`: the instructions
+sysvar account of a transaction. -/
+def instructionsSysvar (tx : Txn) (keys : Array Pubkey) (writable : Array Bool) : Account :=
+  let u16 (n : Nat) : ByteArray := storeLE (ByteArray.mk #[0, 0]) 0 n 2
+  let body (ix : CompiledInstr) : ByteArray :=
+    ix.accounts.foldl (init := u16 ix.accounts.size) (fun b idx =>
+      let flags : UInt8 := (if tx.isSigner idx then 1 else 0) + (if writable.getD idx false then 2 else 0)
+      b ++ ByteArray.mk #[flags] ++ ((keys[idx]?.map (·.bytes)).getD (ByteArray.mk (Array.replicate 32 0))))
+    ++ ((keys[ix.programIdx]?.map (·.bytes)).getD (ByteArray.mk (Array.replicate 32 0)))
+    ++ u16 ix.data.size ++ ix.data
+  let bodies := tx.instrs.map body
+  -- Offsets of the instructions, after the count and the offset table.
+  let (offsets, _) := bodies.foldl (init := (ByteArray.empty, 2 + 2 * tx.instrs.size))
+    fun (acc, off) b => (acc ++ u16 off, off + b.size)
+  { lamports := 0, owner := Pubkey.sysvarOwner, executable := false
+    data := u16 tx.instrs.size ++ offsets ++ bodies.foldl (· ++ ·) ByteArray.empty ++ u16 0 }
+
+/-- Firedancer `fd_sysvar_instructions_offsets_overflow`: an instruction
+would start past what a 16-bit offset can express (v1 only). -/
+def instructionsSysvarOverflows (tx : Txn) : Bool :=
+  (tx.instrs.foldl (init := (false, 2 + 2 * tx.instrs.size)) fun (bad, off) ix =>
+    (bad || off > 65535, off + 2 + 33 * ix.accounts.size + 32 + 2 + ix.data.size)).1
+
+end Txn
+
+/-- Firedancer `fd_check_transaction_age`: the recent blockhash is recent
+enough, or the transaction advances a durable nonce that equals it. -/
+def checkAge (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bool)
+    (accounts : Array Account) : Except TxnError (Option NonceInfo) := do
+  let q := bank.blockhashQueue
+  let age? := (q.reverse.findIdx? (·.1 = tx.recentBlockhash))
+  if (age?.map (decide <| · ≤ maxBlockhashAge)).getD false then return none
+  let (lastHash, lastFee) := q.back?.getD (ByteArray.empty, 0)
+  let next := System.durableNonce lastHash
+  -- Every failure below is a "blockhash not found" to the outside.
+  if next = tx.recentBlockhash then throw .blockhashNotFound
+  let some ix := tx.instrs[0]? | throw .blockhashNotFound
+  let some nonceIdx := ix.accounts[0]? | throw .blockhashNotFound
+  if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.systemProgram then throw .blockhashNotFound
+  if ix.data.size < 4 || loadLE ix.data 0 4 ≠ 4 then throw .blockhashNotFound
+  -- The nonce account: writable, one of the static keys, an initialised
+  -- nonce of the current version holding this blockhash.
+  if !writable.getD nonceIdx false || nonceIdx ≥ tx.staticKeys.size then throw .blockhashNotFound
+  let some acct := accounts[nonceIdx]? | throw .blockhashNotFound
+  if acct.lamports = 0 || acct.owner ≠ Pubkey.systemProgram then throw .blockhashNotFound
+  let some st := System.NonceState.decode acct.data | throw .blockhashNotFound
+  let some (authority, durable, _) := st.data | throw .blockhashNotFound
+  if st.version ≠ 1 then throw .blockhashNotFound
+  if durable ≠ tx.recentBlockhash then throw .blockhashNotFound
+  -- Its authority must have signed.
+  if !ix.accounts.any (fun i => tx.isSigner i && keys[i]? = some authority) then throw .blockhashNotFound
+  let advanced : System.NonceState := { version := 1, data := some (authority, next, lastFee) }
+  let enc := advanced.encode
+  if enc.size > acct.data.size then throw .blockhashNotFound
+  return some { index := nonceIdx, advancedData := enc.copySlice 0 acct.data 0 enc.size }
+
+/-- Firedancer `fd_validate_fee_payer`: the balance left after the fee. -/
+def validateFeePayer (bank : Bank) (rent : ByteArray) (acct : Account) (fee : Nat) :
+    Except TxnError Nat := do
+  if acct.lamports = 0 then throw .invalidAccountForFee
+  if acct.owner ≠ Pubkey.systemProgram then throw .invalidAccountForFee
+  -- A nonce account must stay rent exempt.
+  let minBalance ←
+    if acct.data.size = 0 then pure 0
+    else if acct.data.size ≠ 80 then throw .invalidAccountForFee
+    else match (System.NonceState.decode acct.data).bind (·.data) with
+      | some _ => pure (rentExemptMinimum rent 80)
+      | none => throw .invalidAccountForFee
+  if minBalance > acct.lamports || fee > acct.lamports - minBalance then
+    throw .insufficientFundsForFee
+  if !staticRentTransitionAllowed rent acct.lamports (acct.lamports - fee) acct.data.size
+      (bank.features.active .relax_post_exec_min_balance_check) then
+    throw .insufficientFundsForRent
+  return acct.lamports - fee
+
+/-- The program-data account of an upgradeable program. -/
+def programDataOf (a : Account) : Option Pubkey :=
+  if a.owner ≠ Pubkey.bpfLoaderUpgradeable then none
+  else match LoaderState.decode a.data with
+    | some (.program pd) => some pd
+    | _ => none
+
+/-- Firedancer `fd_executor_load_transaction_accounts`: the size of what
+the transaction loads, checked against its limit as it accumulates, and the
+existence of its programs.  On failure the size accumulated so far is
+returned as well. -/
+def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Array Account)
+    (limit : Nat) : Nat × Except TxnError Unit := Id.run do
+  let floor := bank.features.active .loaderv3_programdata_size_floor
+  let mut size := 0
+  let mut counted : Array Pubkey := #[]
+  -- Each addition is checked; (size, error) is returned at the first excess.
+  let mut pending : List Nat := [addressLookupTableBaseSize * tx.lookups.size]
+  for i in [0:keys.size] do
+    let a := accounts[i]!
+    let own :=
+      if i = 0 then transactionAccountBaseSize + a.data.size
+      else if keys[i]! = Pubkey.sysvarInstructions then 0
+      else if a.lamports = 0 then 0
+      else transactionAccountBaseSize + a.data.size
+    pending := pending ++ [own]
+    -- The program data of an upgradeable program counts too, once, unless
+    -- the transaction names it itself.
+    if let some pd := programDataOf a then
+      if !keys.contains pd && !counted.contains pd then
+        let live := bank.account pd
+        let extra :=
+          if floor then
+            transactionAccountBaseSize + max ((live.map (·.data.size)).getD 0) programdataMetadataSize
+          else match live with
+            | some p => transactionAccountBaseSize + p.data.size
+            | none => 0
+        pending := pending ++ [extra]
+        counted := counted.push pd
+    for delta in pending do
+      if delta > 2 ^ 32 - 1 then return (size, .error .maxLoadedAccountsDataSizeExceeded)
+      size := size + delta
+      if size > limit then return (size, .error .maxLoadedAccountsDataSizeExceeded)
+    pending := []
+  for delta in pending do
+    if delta > 2 ^ 32 - 1 then return (size, .error .maxLoadedAccountsDataSizeExceeded)
+    size := size + delta
+    if size > limit then return (size, .error .maxLoadedAccountsDataSizeExceeded)
+  for ix in tx.instrs do
+    let some p := accounts[ix.programIdx]? | return (size, .error .programAccountNotFound)
+    if p.lamports = 0 then return (size, .error .programAccountNotFound)
+    if p.owner ≠ Pubkey.nativeLoader && !bpfLoaders.contains p.owner && p.owner ≠ Pubkey.loaderV4 then
+      return (size, .error .invalidProgramForExecution)
+  return (size, .ok ())
+
+/-- Firedancer `fd_executor_txn_check`: after successful execution, no
+writable account may have become rent paying (the incinerator excepted),
+and the writable accounts' lamports must add up as before. -/
+def checkAfter (bank : Bank) (rent : ByteArray) (keys : Array Pubkey) (writable : Array Bool)
+    (before after : Array Account) (feePayerLamports : Nat) : Except TxnError Unit := do
+  let relax := bank.features.active .relax_post_exec_min_balance_check
+  let mut sumBefore := 0
+  let mut sumAfter := 0
+  for i in [0:keys.size] do
+    if !writable.getD i false then continue
+    let b := before[i]!
+    let a := after[i]!
+    let start := if i = 0 then feePayerLamports else b.lamports
+    sumBefore := sumBefore + start
+    sumAfter := sumAfter + a.lamports
+    let pre := preRentState start b.data.size (rentExemptMinimum rent b.data.size) relax
+    let relaxed := relax && b.data.size ≥ a.data.size && pre = .rentExempt && b.owner = a.owner
+    let post := postRentState a.lamports a.data.size (rentExemptMinimum rent a.data.size) pre start relaxed
+    if keys[i]! ≠ Pubkey.incinerator && !rentTransitionAllowed pre post then
+      throw .insufficientFundsForRent
+  if sumBefore ≠ sumAfter then throw .unbalancedTransaction
+
+/-- Firedancer `fd_execute_txn`: run the instructions in order. -/
+def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnCtx) (cu : Nat) :
+    (i : Nat) → (fuel : Nat) → TxnCtx × Nat × Option (Nat × InstrError) × Option String
+  | _, 0 => (t, cu, none, none)
+  | i, fuel + 1 =>
+    match tx.instrs[i]? with
+    | none => (t, cu, none, none)
+    | some ix =>
+      let instr : InstrInfo :=
+        { programIdx := ix.programIdx, data := ix.data
+          accounts := ix.accounts.map fun idx =>
+            { indexInTxn := idx, indexInCaller := idx, isWritable := writable.getD idx false
+              isSigner := tx.isSigner idx } }
+      let o := executeTopLevel env t instr cu i
+      match o.unmodelled, o.result with
+      | some gap, _ => (o.txn, o.cu, none, some gap)
+      | none, .error e => (o.txn, o.cu, some (i, e), none)
+      | none, .ok () => runInstructions env tx writable o.txn o.cu (i + 1) fuel
+
+/-- Firedancer `fd_runtime_prepare_and_execute_txn`. -/
+def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
+  let rejected (e : TxnError) : TxnOutcome := { stage := .rejected, error := some e }
+  -- Version and compute budget.
+  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then return rejected .unsupportedVersion
+  let budget? ← match tx.computeBudget with
+    | .error e => return rejected e
+    | .ok b => pure b
+  -- The account list.
+  let some rent := bank.sysvars.rent | return rejected .accountNotFound
+  let slotHashes := (bank.sysvars.slotHashes.map slotHashesSlots)
+  let lookedUp ← match tx.version, slotHashes with
+    | .v0, none => return rejected .accountNotFound
+    | _, _ =>
+      match tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.account with
+      | .error e => return rejected e
+      | .ok ks => pure ks
+  let keys := tx.staticKeys ++ lookedUp
+  if keys.size > maxTxnAccounts then return rejected .tooManyAccountLocks
+  if (List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]! then
+    return rejected .accountLoadedTwice
+  let writable := (Array.range keys.size).map (tx.isWritable keys)
+  let before := keys.map fun k => (bank.account k).getD emptyAccount
+  let budget ← match budget? with
+    | .error e => return rejected e
+    | .ok b => pure b
+  let base : TxnOutcome :=
+    { stage := .rejected, keys, writable, before, budget, computeUnitsLeft := budget.unitLimit }
+  -- Age.
+  let nonce ← match checkAge bank tx keys writable before with
+    | .error e => return { base with error := some e }
+    | .ok n => pure n
+  -- Fee payer.
+  let signatureFee := tx.signatureFee
+  let priorityFee := budget.priorityFee
+  let feePayer := before[0]?.getD emptyAccount
+  let feePayerLamports ←
+    match (if tx.isWritableInMessage 0 then validateFeePayer bank rent feePayer
+              (min (signatureFee + priorityFee) (2 ^ 64 - 1)) else .error .accountNotFound) with
+    | .ok l => pure l
+    | .error e =>
+      if bank.features.active .relax_fee_payer_constraint && nonce.isNone then
+        return { base with stage := .noop, error := some e, computeUnitsLeft := 0
+                           loadedAccountsDataSize := budget.loadedAccountsDataSizeLimit }
+      else return { base with error := some e }
+  let paid : TxnOutcome := { base with signatureFee, priorityFee, feePayerLamports, nonce }
+  -- Loading.
+  let accounts := (before.set! 0 { feePayer with lamports := feePayerLamports }).mapIdx fun i a =>
+    if keys[i]! = Pubkey.sysvarInstructions then tx.instructionsSysvar keys writable else a
+  let (loaded, loadResult) :=
+    if tx.instructionsSysvarOverflows && keys.contains Pubkey.sysvarInstructions then
+      (0, Except.error TxnError.maxLoadedAccountsDataSizeExceeded)
+    else loadAccounts bank tx keys accounts budget.loadedAccountsDataSizeLimit
+  if let .error e := loadResult then
+    let size :=
+      if bank.features.active .define_ltds_fee_only_semantics then
+        min loaded budget.loadedAccountsDataSizeLimit
+      else feePayer.data.size + (match nonce with
+        | some n => if n.index ≠ 0 then (before[n.index]?.map (·.data.size)).getD 0 else 0
+        | none => 0)
+    return { paid with stage := .feesOnly, error := some e, loadedAccountsDataSize := size }
+  -- Execution.
+  let executables : Array (Pubkey × Account) := accounts.filterMap fun a => do
+    let pd ← programDataOf a
+    if keys.contains pd then none
+    let p ← bank.account pd
+    pure (pd, p)
+  let env : ExecEnv :=
+    { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
+      heapSize := budget.heapSize
+      lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0) }
+  let (t, cu, failure, gap) :=
+    runInstructions env tx writable { keys, accounts, txnInstrData := tx.instrs.map (·.data) }
+      budget.unitLimit 0 tx.instrs.size
+  let ran : TxnOutcome :=
+    { paid with stage := .executed, after := t.accounts, computeUnitsLeft := cu
+                loadedAccountsDataSize := loaded, returnData := t.returnData, unmodelled := gap }
+  if let some (i, e) := failure then return { ran with error := some (.instructionError i e) }
+  match checkAfter bank rent keys writable before t.accounts feePayerLamports with
+  | .error e => return { ran with error := some e }
+  | .ok () => return ran
+
+end Svm

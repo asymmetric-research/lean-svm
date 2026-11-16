@@ -5,7 +5,7 @@ usage: rebaseline.py <firedancer checkout> <kind> <fixture dir> <out dir> [featu
 
 Feature arguments: see `feature_edit`.
 
-kind: instr | syscall
+kind: instr | syscall | txn
 
 The public fixtures exercise some gates rarely or never (for example
 virtual_address_space_adjustments with CPI).  This tool takes existing
@@ -93,10 +93,11 @@ def main():
     lib = ctypes.CDLL(os.path.join(fd, obj, "lib", "libfd_exec_sol_compat.so"))
     lib.sol_compat_init(ctypes.c_int(4))
     fn = {"instr": lib.sol_compat_instr_execute_v1,
-          "syscall": lib.sol_compat_vm_syscall_execute_v1}[kind]
+          "syscall": lib.sol_compat_vm_syscall_execute_v1,
+          "txn": lib.sol_compat_txn_execute_v1}[kind]
     fn.restype = ctypes.c_int
     # Path of the feature set inside the fixture input.
-    path = {"instr": [10], "syscall": [2, 10]}[kind]
+    path = {"instr": [10], "syscall": [2, 10], "txn": [6, 7]}[kind]
     os.makedirs(dst, exist_ok=True)
     buf = ctypes.create_string_buffer(64 << 20)
     n = same = failed = 0
