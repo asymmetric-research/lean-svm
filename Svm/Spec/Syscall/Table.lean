@@ -1,5 +1,9 @@
 import Svm.Spec.Syscall.Util
 import Svm.Spec.Syscall.Hash
+import Svm.Spec.Syscall.Secp256k1
+import Svm.Spec.Syscall.Curve
+import Svm.Spec.Syscall.AltBn128
+import Svm.Spec.Syscall.Poseidon
 import Svm.Spec.Syscall.Runtime
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Syscall.Cpi
@@ -35,6 +39,15 @@ def table (invoke : Invoker) : List (String × Syscall) :=
     ("sol_sha256", sha256),
     ("sol_keccak256", keccak256),
     ("sol_sha512", sha512),
+    ("sol_secp256k1_recover", secp256k1Recover),
+    ("sol_curve_validate_point", curveValidatePoint),
+    ("sol_curve_group_op", curveGroupOp),
+    ("sol_curve_multiscalar_mul", curveMultiscalarMul),
+    ("sol_curve_decompress", curveDecompress),
+    ("sol_curve_pairing_map", curvePairingMap),
+    ("sol_alt_bn128_group_op", altBn128GroupOp),
+    ("sol_alt_bn128_compression", altBn128Compression),
+    ("sol_poseidon", poseidon),
     ("sol_create_program_address", createProgramAddress),
     ("sol_try_find_program_address", tryFindProgramAddress),
     ("sol_get_clock_sysvar", getClock),
@@ -52,10 +65,7 @@ def table (invoke : Invoker) : List (String × Syscall) :=
     ("sol_invoke_signed_rust", invokeSigned .rust invoke) ]
 
 def unmodelled : List String :=
-  [ "sol_secp256k1_recover",
-    "sol_curve_validate_point", "sol_curve_group_op", "sol_curve_multiscalar_mul",
-    "sol_curve_decompress", "sol_curve_pairing_map", "sol_alt_bn128_group_op",
-    "sol_alt_bn128_compression", "sol_big_mod_exp", "sol_poseidon" ]
+  [ "sol_big_mod_exp" ]
 
 def byName? (invoke : Invoker) (name : String) : Option Syscall :=
   ((table invoke).find? (·.1 == name)).map (·.2)

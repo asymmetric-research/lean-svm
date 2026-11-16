@@ -47,3 +47,6 @@ import Svm.Spec.Txn.ComputeBudget
 import Svm.Spec.Txn.RentState
 import Svm.Spec.Txn.Alut
 import Svm.Spec.Txn.Execute
+import Svm.Spec.Crypto.Ristretto
+import Svm.Spec.Crypto.Bn254
+import Svm.Spec.Crypto.Poseidon
