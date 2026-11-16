@@ -12,3 +12,7 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.Examples.halveOpt_refines
 #print axioms Svm.prepareInstruction_no_escalation
 #print axioms Svm.prepareInstruction_program_in_caller
+#print axioms Svm.TxnCtx.canDataBeChanged_ok
+#print axioms Svm.TxnCtx.setLamports_ok
+#print axioms Svm.TxnCtx.setDataFromSlice_ok
+#print axioms Svm.TxnCtx.setOwner_ok

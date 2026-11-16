@@ -1,0 +1,112 @@
+import Svm.Spec.Runtime.Borrowed
+
+/-!
+# What a program may do to an account
+
+Every change a program makes to an account goes through the operations of
+`Svm/Spec/Runtime/Borrowed.lean` (directly for builtin programs, on
+deserialization and around invocations for sBPF programs).  The theorems
+here state what a successful operation implies:
+
+* lamports can be taken only from an account the program owns, and changed
+  only on a writable account;
+* data can be replaced or resized only on a writable account the program
+  owns;
+* the owner can be changed only by the current owner, on a writable
+  account whose data is all zero.
+
+These are the per-operation halves of Solana's account access rules; the
+transaction-level statement (no account changes unless some instruction was
+allowed to change it) builds on them.
+-/
+
+namespace Svm.TxnCtx
+
+/-- Data may be changed only on a writable account owned by the running
+program. -/
+theorem canDataBeChanged_ok {t : TxnCtx} {instr : InstrInfo} {i : Nat}
+    (h : t.canDataBeChanged instr i = .ok ()) :
+    isWritableIdx instr i = true ∧ t.isOwnedByCurrentProgram instr i = true := by
+  unfold canDataBeChanged at h
+  split at h
+  · rename_i ia acc prog hia hacc hprog
+    split at h
+    · simp at h
+    · split at h
+      · simp at h
+      · rename_i hw ho
+        refine ⟨by simp [isWritableIdx, hia]; simpa using hw, ?_⟩
+        have hacc' : t.instrAcct? instr i = some (ia.indexInTxn, acc) := by
+          simp only [instrAccount?, hia, Option.bind_some] at hacc
+          simp [instrAcct?, hia, hacc]
+        simp [isOwnedByCurrentProgram, hacc', hprog]
+        simpa using ho
+  · split at h <;> simp at h
+  · simp at h
+
+/-- Lamports leave only accounts the program owns, and change only on
+writable accounts. -/
+theorem setLamports_ok {t t' : TxnCtx} {instr : InstrInfo} {i lamports idx : Nat} {a : Account}
+    (ha : t.instrAcct? instr i = some (idx, a))
+    (h : t.setLamports instr i lamports = .ok t') :
+    (lamports < a.lamports → t.isOwnedByCurrentProgram instr i = true) ∧
+    (lamports ≠ a.lamports → isWritableIdx instr i = true) ∧
+    t' = (if a.lamports = lamports then t else t.setAccount idx { a with lamports }) := by
+  unfold setLamports at h
+  simp only [ha, bind, Except.bind, pure, Except.pure] at h
+  by_cases h1 : (!t.isOwnedByCurrentProgram instr i && decide (lamports < a.lamports)) = true
+  · simp [h1] at h
+  · by_cases h2 : (!isWritableIdx instr i) = true
+    · simp [h1, h2] at h
+    · simp only [h1, h2] at h
+      have hw : isWritableIdx instr i = true := by simpa using h2
+      refine ⟨?_, fun _ => hw, ?_⟩
+      · intro hlt
+        simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_and] at h1
+        by_cases ho : t.isOwnedByCurrentProgram instr i = true
+        · exact ho
+        · exact absurd hlt (h1 (by simpa using ho))
+      · by_cases he : a.lamports = lamports
+        · simp [he] at h ⊢
+          exact h.symm
+        · simp [he] at h ⊢
+          exact h.symm
+
+/-- Data is replaced only on a writable account the program owns. -/
+theorem setDataFromSlice_ok {t t' : TxnCtx} {instr : InstrInfo} {i : Nat} {data : ByteArray}
+    (h : t.setDataFromSlice instr i data = .ok t') :
+    isWritableIdx instr i = true ∧ t.isOwnedByCurrentProgram instr i = true := by
+  unfold setDataFromSlice at h
+  cases hr : t.canDataBeResized instr i data.size with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok u =>
+    unfold canDataBeResized at hr
+    cases hacc : t.instrAcct? instr i with
+    | none => simp [hacc] at hr
+    | some p =>
+      simp only [hacc] at hr
+      split at hr
+      · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hr
+      · split at hr
+        · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hr
+        · exact canDataBeChanged_ok hr
+
+/-- The owner changes only on a writable account the program owns whose
+data is all zero. -/
+theorem setOwner_ok {t t' : TxnCtx} {instr : InstrInfo} {i idx : Nat} {owner : Pubkey} {a : Account}
+    (ha : t.instrAcct? instr i = some (idx, a))
+    (h : t.setOwner instr i owner = .ok t') :
+    t.isOwnedByCurrentProgram instr i = true ∧ isWritableIdx instr i = true ∧
+    a.data.data.any (· ≠ 0) = false := by
+  unfold setOwner at h
+  simp only [ha, bind, Except.bind, pure, Except.pure] at h
+  by_cases h1 : (!t.isOwnedByCurrentProgram instr i) = true
+  · simp [h1] at h
+  · by_cases h2 : (!isWritableIdx instr i) = true
+    · simp [h1, h2] at h
+    · cases hc : a.data.data.any (fun x => !decide (x = 0))
+      · exact ⟨by simpa using h1, by simpa using h2, by simpa using hc⟩
+      · have hc' : a.data.data.any (fun x => !decide (x = 0)) 0 a.data.size = true := by simpa using hc
+        simp [h1, h2, hc', throw, throwThe, MonadExceptOf.throw] at h
+
+end Svm.TxnCtx
