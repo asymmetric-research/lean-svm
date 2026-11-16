@@ -1,0 +1,125 @@
+import Svm.Harness.TxnTest
+
+/-!
+# `block` fixtures
+
+Executes one block the way Firedancer's harness does
+(`fd_solfuzz_pb_block_run`, `src/flamenco/runtime/tests/fd_block_harness.c`)
+and compares the bank hash and the capitalization.
+
+Compared: the bank hash, the capitalization, the block cost and the leader
+schedule.  Not compared yet: the stake delegations.  Fixtures that need something the block model lacks (a new
+epoch, partitioned rewards in progress, a fee reward without a known
+leader) are skipped as unmodelled.
+-/
+
+namespace Svm.Harness.BlockTest
+
+def hex (b : ByteArray) : String :=
+  b.foldl (fun s x => s ++ String.singleton (Nat.digitChar (x.toNat / 16))
+    ++ String.singleton (Nat.digitChar (x.toNat % 16))) ""
+
+def check (bytes : ByteArray) : Except String (Array String) := do
+  let some fx := Pb.decode bytes | throw "undecodable fixture"
+  let some input := fx.sub 2 | throw "bad input"
+  if !fx.has 3 then throw "noeffects: fixture has no effects"
+  let some out := fx.sub 3 | throw "bad output"
+  let some bankm := input.sub 6 | throw "bad bank"
+  let some fmsg := bankm.sub 16 | throw "bad features"
+  let features ← parseFeatures fmsg
+  if !features.meetsBaseline then
+    throw s!"baseline: fixture disables {repr features.baselineViolations}, active on mainnet"
+  let some acctMsgs := input.subs 2 | throw "bad accounts"
+  let accts ← acctMsgs.mapM parseAcct
+  let store (k : Pubkey) : Option Account :=
+    match accts.find? (·.address = k) with
+    | some a => if a.lamports = 0 then none else
+        some { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner
+               executable := a.executable }
+    | none => none
+  let some rent := (store Pubkey.sysvarRent).map (·.data) | throw "fixture lacks rent"
+  let some epochSchedule := (store Pubkey.sysvarEpochSchedule).map (·.data)
+    | throw "fixture lacks an epoch schedule"
+  let some queue := bankm.subs 1 | throw "bad blockhash queue"
+  let some frg := bankm.sub 3 | throw "bad fee rate governor"
+  let some txms := input.subs 1 | throw "bad txns"
+  let txns ← txms.mapM TxnTest.parseTxn
+  -- The stakes of two epochs ago; only V4 vote states carry a collector
+  -- and a block revenue commission.
+  let some t2 := bankm.subs 18 | throw "bad epoch stakes"
+  let leaderStakes ← t2.mapM fun v => do
+    let some vote := Pubkey.ofBytes? (v.bytes 1) | throw "bad vote address"
+    let some node := Pubkey.ofBytes? (v.bytes 2) | throw "bad node address"
+    let v4 := v.nat 6 == 2
+    let collector := if v4 then (Pubkey.ofBytes? (v.bytes 8)).getD node else node
+    pure ({ vote, node, stake := v.nat 3, blockRevenueCollector := collector
+            blockRevenueCommissionBps := if v4 then v.nat 9 % 65536 else 10000 } : VoteStake)
+  let bank : SlotBank :=
+    { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
+      account := store, parentAccount := store, rent, epochSchedule
+      blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2)
+      feeRateGovernor :=
+        { targetLamportsPerSignature := frg.nat 1, targetSignaturesPerSlot := frg.nat 2
+          minLamportsPerSignature := frg.nat 3, maxLamportsPerSignature := frg.nat 4
+          burnPercent := frg.nat 5 }
+      lamportsPerSignature := bankm.nat 2
+      capitalization := bankm.nat 6
+      lthash := bankm.bytes 12
+      parentBankHash := bankm.bytes 11
+      parentSignatureCount := bankm.nat 13
+      leaderStakes }
+  if bank.lthash.size ≠ LtHash.size || bank.parentBankHash.size ≠ 32 then throw "bad parent hashes"
+  if bank.slot = 0 then throw "unmodelled: genesis slot"
+  if bank.epoch ≠ bank.parentEpoch then throw "unmodelled: new epoch"
+  if EpochSchedule.epochOf epochSchedule (bank.slot + 1) ≠ bank.epoch then
+    throw "unmodelled: feature activation before a new epoch"
+  if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
+    throw "unmodelled: partitioned epoch rewards"
+  let poh := bankm.bytes 10
+  -- The harness makes the bank its own parent, so lookup tables and program
+  -- data are read as the previous transaction left them, not as of the end
+  -- of the parent slot.  The block is therefore run step by step here
+  -- (`executeBlock` composes the same steps with a fixed parent state).
+  let some prepared := bank.prepare
+    | throw "unmodelled: block not executable (malformed sysvars)"
+  let (b, results) := txns.foldl (init := (prepared, (#[] : Array TxnOutcome))) fun (b, rs) tx =>
+    let r := executeTxn { b.toBank with parentAccount := b.account } tx
+    (b.commit tx r, rs.push r)
+  if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
+  let some (b, bankHash) := b.finalize poh
+    | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
+  let o : BlockOutcome := { bank := b, bankHash, results := results.toList }
+  let hasError := o.results.any (·.stage == .rejected) || o.bank.costExceeded
+  let mut errs : Array String := #[]
+  if hasError ≠ out.bool 1 then errs := errs.push s!"has_error {hasError}, expected {out.bool 1}"
+  if !hasError && !out.bool 1 then
+    if o.bank.capitalization ≠ out.nat 2 then
+      errs := errs.push s!"capitalization {o.bank.capitalization}, expected {out.nat 2}"
+    if o.bankHash ≠ out.bytes 3 then
+      errs := errs.push s!"bank hash {hex o.bankHash}, expected {hex (out.bytes 3)}"
+  if let some ct := out.sub 4 then
+    if o.bank.cost.blockCost ≠ ct.nat 1 then
+      errs := errs.push s!"block cost {o.bank.cost.blockCost}, expected {ct.nat 1}"
+  -- The leader schedule of the bank's epoch, as the harness summarizes it:
+  -- the distinct leaders in address order, and each rotation's leader as
+  -- an index into them.
+  if let some ls := out.sub 5 then
+    let epoch := o.bank.epoch
+    let slotCnt := EpochSchedule.slotsIn epochSchedule epoch
+    let some ds := Leaders.draws leaderStakes epoch ((slotCnt + 3) / 4)
+      | throw "unmodelled: no leader schedule"
+    let nodes := ds.map (·.node)
+    let uniq := ((nodes.toList.mergeSort fun a b => !Leaders.keyLt b a).eraseDups).toArray
+    let le (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
+    let mapped := nodes.foldl (init := ByteArray.empty) fun acc k =>
+      acc ++ le 4 ((uniq.findIdx? (· = k)).getD 0)
+    let seed : UInt64 := 0xDEADFACE
+    let h := le 8 (fdHash seed (uniq.foldl (fun acc k => acc ++ k.bytes) ByteArray.empty)).toNat
+      ++ le 8 (fdHash seed mapped).toNat
+    let got := (epoch, EpochSchedule.firstSlotOf epochSchedule epoch, slotCnt, uniq.size, slotCnt)
+    let exp := (ls.nat 1, ls.nat 2, ls.nat 3, ls.nat 4, ls.nat 5)
+    if got ≠ exp then errs := errs.push s!"leader schedule {got}, expected {exp}"
+    if h ≠ ls.bytes 6 then errs := errs.push s!"leader schedule hash {hex h}, expected {hex (ls.bytes 6)}"
+  return errs
+
+end Svm.Harness.BlockTest

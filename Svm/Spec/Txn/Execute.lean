@@ -56,6 +56,10 @@ structure Bank where
   blockhashQueue : Array (ByteArray × Nat)
   /-- The accounts that exist (hold lamports). -/
   account : Pubkey → Option Account
+  /-- The accounts as the parent slot left them.  Address lookup tables and
+  the program data of the programs a transaction runs are read from there:
+  a change to either takes effect in the next slot. -/
+  parentAccount : Pubkey → Option Account := account
 
 /-- How far a transaction got. -/
 inductive TxnStage where
@@ -289,7 +293,7 @@ def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
   let lookedUp ← match tx.version, slotHashes with
     | .v0, none => return rejected .accountNotFound
     | _, _ =>
-      match tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.account with
+      match tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount with
       | .error e => return rejected e
       | .ok ks => pure ks
   let keys := tx.staticKeys ++ lookedUp
@@ -340,7 +344,7 @@ def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
   let executables : Array (Pubkey × Account) := accounts.filterMap fun a => do
     let pd ← programDataOf a
     if keys.contains pd then none
-    let p ← bank.account pd
+    let p ← bank.parentAccount pd
     pure (pd, p)
   let env : ExecEnv :=
     { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables

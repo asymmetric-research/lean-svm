@@ -23,38 +23,11 @@ def acctSummary (key : Pubkey) (a : Account) : ByteArray × Nat × Nat × Bool �
 def expSummary (m : Pb.Msg) : ByteArray × Nat × Nat × Bool × ByteArray :=
   (m.bytes 1, m.nat 2, m.nat 8, m.bool 4, m.bytes 6)
 
-def check (bytes : ByteArray) : Except String (Array String) := do
-  let some fx := Pb.decode bytes | throw "undecodable fixture"
-  let some input := fx.sub 2 | throw "bad input"
-  if !fx.has 3 then throw "noeffects: fixture has no effects"
-  let some out := fx.sub 3 | throw "bad output"
-  let some txm := input.sub 1 | throw "bad tx"
+/-- The transaction of a `SanitizedTransaction` message, as the harness
+serializes it. -/
+def parseTxn (txm : Pb.Msg) : Except String Txn := do
   let some msg := txm.sub 1 | throw "bad message"
-  let some bankm := input.sub 6 | throw "bad bank"
   let some hdr := msg.sub 2 | throw "bad header"
-  let some fmsg := bankm.sub 7 | throw "bad features"
-  let features ← parseFeatures fmsg
-  if !features.meetsBaseline then
-    throw s!"baseline: fixture disables {repr features.baselineViolations}, active on mainnet"
-  -- Accounts: the first state of each key, if it holds lamports.
-  let some acctMsgs := input.subs 2 | throw "bad accounts"
-  let accts ← acctMsgs.mapM parseAcct
-  let store (k : Pubkey) : Option Account :=
-    match accts.find? (·.address = k) with
-    | some a => if a.lamports = 0 then none else
-        some { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner
-               executable := a.executable }
-    | none => none
-  let sysvars := accts.foldl (init := ({} : SysvarCache)) fun c a =>
-    match a.data with
-    | some d => if a.lamports = 0 then c else c.restoreOne a.address a.lamports d
-    | none => c
-  let some clock := sysvars.clock | throw "fixture lacks a valid clock"
-  let some queue := bankm.subs 1 | throw "bad blockhash queue"
-  let bank : Bank :=
-    { features, slot := loadLE clock 0 8, sysvars, account := store
-      blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2) }
-  -- The transaction, as the harness serializes it.
   let version := match msg.nat 8 with | 0 => TxnVersion.v0 | 1 => .legacy | _ => .v1
   let keys ← (msg.bytesAll 3).mapM fun b =>
     match Pubkey.ofBytes? b with | some k => pure k | none => throw "bad account key"
@@ -82,6 +55,38 @@ def check (bytes : ByteArray) : Except String (Array String) := do
         { programIdx := ix.nat 1 % 256, accounts := (ix.varints 2).map (· % 256), data := ix.bytes 3 }
       lookups := if version = .legacy then #[] else lookups
       v1 }
+  return tx
+
+def check (bytes : ByteArray) : Except String (Array String) := do
+  let some fx := Pb.decode bytes | throw "undecodable fixture"
+  let some input := fx.sub 2 | throw "bad input"
+  if !fx.has 3 then throw "noeffects: fixture has no effects"
+  let some out := fx.sub 3 | throw "bad output"
+  let some txm := input.sub 1 | throw "bad tx"
+  let some bankm := input.sub 6 | throw "bad bank"
+  let some fmsg := bankm.sub 7 | throw "bad features"
+  let features ← parseFeatures fmsg
+  if !features.meetsBaseline then
+    throw s!"baseline: fixture disables {repr features.baselineViolations}, active on mainnet"
+  -- Accounts: the first state of each key, if it holds lamports.
+  let some acctMsgs := input.subs 2 | throw "bad accounts"
+  let accts ← acctMsgs.mapM parseAcct
+  let store (k : Pubkey) : Option Account :=
+    match accts.find? (·.address = k) with
+    | some a => if a.lamports = 0 then none else
+        some { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner
+               executable := a.executable }
+    | none => none
+  let sysvars := accts.foldl (init := ({} : SysvarCache)) fun c a =>
+    match a.data with
+    | some d => if a.lamports = 0 then c else c.restoreOne a.address a.lamports d
+    | none => c
+  let some clock := sysvars.clock | throw "fixture lacks a valid clock"
+  let some queue := bankm.subs 1 | throw "bad blockhash queue"
+  let bank : Bank :=
+    { features, slot := loadLE clock 0 8, sysvars, account := store
+      blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2) }
+  let tx ← parseTxn txm
   let o := executeTxn bank tx
   if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
   -- Compare.

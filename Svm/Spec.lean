@@ -38,7 +38,9 @@ import Svm.Spec.Runtime.ProgramLoad
 import Svm.Spec.Program.LoaderV3
 import Svm.Spec.Program.Precompile
 import Svm.Spec.Crypto.Ed25519Sig
+import Svm.Spec.Crypto.Blake3
 import Svm.Spec.Crypto.Ecdsa
+import Svm.Spec.Hash.LtHash
 import Svm.Spec.Runtime.Executor
 import Svm.Spec.Program.System
 import Svm.Spec.Program.Vote
@@ -49,6 +51,10 @@ import Svm.Spec.Txn.ComputeBudget
 import Svm.Spec.Txn.RentState
 import Svm.Spec.Txn.Alut
 import Svm.Spec.Txn.Execute
+import Svm.Spec.Crypto.ChaCha20
+import Svm.Spec.Leaders
+import Svm.Spec.Txn.Cost
+import Svm.Spec.Block
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.Bn254
 import Svm.Spec.Crypto.Poseidon

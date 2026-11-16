@@ -9,7 +9,8 @@ def usage : String :=
   "       svm-test syscall <test-vectors>/syscall/fixtures\n" ++
   "       svm-test elf <test-vectors>/elf_loader/fixtures\n" ++
   "       svm-test instrfx <test-vectors>/instr/fixtures/<dir>\n" ++
-  "       svm-test txn <test-vectors>/txn/fixtures"
+  "       svm-test txn <test-vectors>/txn/fixtures\n" ++
+  "       svm-test block <test-vectors>/block/fixtures"
 
 def runVmDiff (cases expected : System.FilePath) : IO UInt32 := do
   let (n, errs) ← VmDiff.runFiles cases expected
@@ -49,6 +50,10 @@ def main (args : List String) : IO UInt32 := do
   | ["txn", dir] => do
     let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 30
     let t ← runDir "txn" dir TxnTest.check (showMax := shown)
+    return if t.failed == 0 && t.total > 0 then 0 else 1
+  | ["block", dir] => do
+    let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 30
+    let t ← runDir "block" dir BlockTest.check (showMax := shown)
     return if t.failed == 0 && t.total > 0 then 0 else 1
   | ["serialize", dir] => do
     let t ← runDir "vm_serialization" dir SerializeTest.check
