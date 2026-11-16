@@ -3,20 +3,29 @@
 # the repository, rebuild there, run the given test commands, report.  A
 # mutant that no test notices marks a part of the model no oracle covers.
 #
-# The working tree is never modified: the copy lives in
-# ${SVM_MUTATE_TREE:-~/.cache/svm-lean/mutate-tree} and is re-synchronised
-# from the working tree before every mutant.
+# The working tree is never modified.  `mutate.sh --snapshot` copies it to
+# ${SVM_MUTATE_TREE:-~/.cache/svm-lean/mutate-tree}-base; every mutant then
+# starts from that snapshot in the scratch tree, so the working tree can be
+# edited while a batch of mutants runs.
 #
-# usage: mutate.sh <file> <old text> <new text> <test command>...
-# Test commands run inside the copy (so `.lake/build/bin/svm-test ...`
+# usage: mutate.sh --snapshot
+#        mutate.sh <file> <old text> <new text> <test command>...
+# Test commands run inside the scratch tree (so `.lake/build/bin/svm-test ...`
 # refers to the mutant) and must print a line ending the run with
 # "... 0 mismatches ..." when they pass.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tree="${SVM_MUTATE_TREE:-$HOME/.cache/svm-lean/mutate-tree}"
+base="$tree-base"
+if [ "${1:-}" = "--snapshot" ]; then
+  mkdir -p "$base"
+  rsync -a --delete --exclude .git "$here/" "$base/" || exit 2
+  exit 0
+fi
+[ -d "$base" ] || { echo "mutate: run 'mutate.sh --snapshot' first"; exit 2; }
 file="$1"; old="$2"; new="$3"; shift 3
 mkdir -p "$tree"
-rsync -a --delete --exclude .git --exclude '.lake/build/bin/svm-test.orig' "$here/" "$tree/" || exit 2
+rsync -a --delete "$base/" "$tree/" || exit 2
 cd "$tree" || exit 2
 python3 - "$file" "$old" "$new" <<'PY' || exit 2
 import sys
