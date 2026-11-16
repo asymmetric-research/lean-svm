@@ -88,32 +88,43 @@ def beginTopLevel (t : TxnCtx) (instr : InstrInfo) (index : Nat) : TxnCtx :=
 end TxnCtx
 /-! ## Building an invoked instruction -/
 
+/-- The privilege rule of invocations: an account the callee instruction
+names must be an account of the caller's instruction; it may be writable
+only if it is writable there, and a signer only if it is a signer there or
+one of the addresses the caller signs for.  Returns the account's index in
+the caller's instruction. -/
+def checkPrivileges (t : TxnCtx) (caller : InstrInfo) (signers : Array ByteArray)
+    (writable signer : Bool) (idx : Nat) : Except InstrError Nat :=
+  match caller.accounts.findIdx? (·.indexInTxn == idx) with
+  | none => .error .missingAccount
+  | some c =>
+    if writable && !TxnCtx.isWritableIdx caller c then .error .privilegeEscalation
+    else if signer && !(TxnCtx.isSignerIdx caller c
+        || signers.contains ((t.keys[idx]?.map (·.bytes)).getD ByteArray.empty)) then
+      .error .privilegeEscalation
+    else .ok c
+
 /-- Firedancer `fd_vm_prepare_instruction` (Agave
 `prepare_next_instruction`): the callee instruction, with the privileges
-of an account being the union over its occurrences. -/
+of an account being the union over its occurrences.  Fails unless every
+account is known to the transaction and passes `checkPrivileges`, and the
+program is an account of the caller's instruction. -/
 def prepareInstruction (t : TxnCtx) (caller : InstrInfo) (ci : CpiInstr)
     (signers : Array ByteArray) : Except InstrError InstrInfo := do
-  let idxs ← ci.metas.mapM fun m =>
+  let idxs ← ci.metas.toList.mapM fun m =>
     match t.keys.findIdx? (· = m.key) with
     | some i => pure i
     | none => throw .missingAccount
   let flag (sel : CpiMeta → Bool) (idx : Nat) : Bool :=
-    (ci.metas.zip idxs).any fun (m, i) => i == idx && sel m
+    (ci.metas.toList.zip idxs).any fun (m, i) => i == idx && sel m
   let some programIdx := t.keys.findIdx? (· = ci.programId) | throw .missingAccount
-  let callerIdx (idx : Nat) : Option Nat := caller.accounts.findIdx? (·.indexInTxn == idx)
-  let mut seen : Array Nat := #[]
-  for idx in idxs do
-    if seen.contains idx then continue
-    seen := seen.push idx
-    let some ci := callerIdx idx | throw .missingAccount
-    if flag (·.isWritable) idx && !TxnCtx.isWritableIdx caller ci then throw .privilegeEscalation
-    if flag (·.isSigner) idx && !(TxnCtx.isSignerIdx caller ci
-        || signers.contains ((t.keys[idx]?.map (·.bytes)).getD ByteArray.empty)) then
-      throw .privilegeEscalation
-  if (callerIdx programIdx).isNone then throw .missingAccount
-  let accounts := idxs.map fun idx =>
-    { indexInTxn := idx, indexInCaller := (callerIdx idx).getD 0
-      isWritable := flag (·.isWritable) idx, isSigner := flag (·.isSigner) idx : InstrAccount }
-  return { programIdx, accounts, data := ci.data }
+  let accounts ← idxs.mapM fun idx => do
+    let writable := flag (·.isWritable) idx
+    let signer := flag (·.isSigner) idx
+    let c ← checkPrivileges t caller signers writable signer idx
+    pure { indexInTxn := idx, indexInCaller := c, isWritable := writable, isSigner := signer
+           : InstrAccount }
+  if !caller.accounts.any (·.indexInTxn == programIdx) then throw .missingAccount
+  return { programIdx, accounts := accounts.toArray, data := ci.data }
 
 end Svm

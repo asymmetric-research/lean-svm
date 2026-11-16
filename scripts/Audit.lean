@@ -10,3 +10,5 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.run_exit_inv
 #print axioms Svm.refines_of_exits
 #print axioms Svm.Examples.halveOpt_refines
+#print axioms Svm.prepareInstruction_no_escalation
+#print axioms Svm.prepareInstruction_program_in_caller
