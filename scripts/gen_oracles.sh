@@ -15,6 +15,8 @@
 #   genprog-{legacy,vas,vasdm} generated sBPF programs that write accounts and
 #                              invoke each other
 #   genloader                  upgradeable-loader management instructions
+#   *-mainnet, *-mainnetp      generated sets with the mainnet feature set
+#   mainnet-*                  public fixtures re-run with the mainnet feature set
 set -euo pipefail
 FD="$(cd "${1:?usage: gen_oracles.sh <firedancer> <test-vectors> [out]}" && pwd)"
 TV="$(cd "${2:?}" && pwd)"
@@ -22,13 +24,16 @@ OUT="${3:-$HOME/.cache/svm-lean/generated}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 VAS=virtual_address_space_adjustments
 DM=account_data_direct_mapping
+# First fixture of a directory (no pipe: `ls | head` dies of SIGPIPE under
+# pipefail).
+first() { for f in "$1"/*.fix; do echo "$f"; return; done; }
 reb="python3 $here/tools/fd_oracle/rebaseline.py $FD"
-gen="python3 $here/tools/fd_oracle/gen_cpi.py $FD $(ls "$TV"/syscall/fixtures/cpi/*.fix | head -1)"
+gen="python3 $here/tools/fd_oracle/gen_cpi.py $FD $(first "$TV/syscall/fixtures/cpi")"
 $reb syscall "$TV/syscall/fixtures/cpi" "$OUT/cpi-vas" $VAS
 $reb syscall "$TV/syscall/fixtures/cpi" "$OUT/cpi-vas-dm" $VAS $DM
 $reb instr "$TV/instr/fixtures/vm-programs" "$OUT/vmprog-vas" $VAS
 $reb instr "$TV/instr/fixtures/vm-programs" "$OUT/vmprog-vas-dm" $VAS $DM
-prog="python3 $here/tools/fd_oracle/gen_prog.py $FD $(ls "$TV"/instr/fixtures/vm-programs/*.fix | head -1)"
+prog="python3 $here/tools/fd_oracle/gen_prog.py $FD $(first "$TV/instr/fixtures/vm-programs")"
 $prog "$OUT/genprog-legacy" 4000 1
 $prog "$OUT/genprog-vas" 4000 2 $VAS
 $prog "$OUT/genprog-vasdm" 4000 3 $VAS $DM
@@ -43,6 +48,22 @@ python3 "$here/tools/fd_oracle/gen_loader.py" "$FD" \
 $gen "$OUT/gencpi-legacy" 3000 1
 $gen "$OUT/gencpi-vas" 3000 2 $VAS
 $gen "$OUT/gencpi-vasdm" 3000 3 $VAS $DM
+# The same with the gates that are active on mainnet (no public fixture has
+# exactly that set); `=mainnet+` adds the gates pending activation.
+$prog "$OUT/genprog-mainnet" 2000 11 =mainnet
+$prog "$OUT/genprog-mainnetp" 3000 12 =mainnet+
+$gen "$OUT/gencpi-mainnet" 2000 13 =mainnet
+$gen "$OUT/gencpi-mainnetp" 2000 14 =mainnet+
+python3 "$here/tools/fd_oracle/gen_loader.py" "$FD" \
+  "$TV/instr/fixtures/bpf-loader-v3/0014328e5a21619f3c4d4fd69c9029d2df9a34ab_505405.fix" \
+  "$OUT/genloader-mainnet" 4000 15 =mainnet
+for d in vm-programs system bpf-loader-v3 compute-budget unknown bpf-loader bpf-loader-v2 bpf-loader-v4; do
+  $reb instr "$TV/instr/fixtures/$d" "$OUT/mainnet-$d" =mainnet
+done
+$reb syscall "$TV/syscall/fixtures" "$OUT/mainnet-syscall" =mainnet
 t="$here/.lake/build/bin/svm-test"
-for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
-for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
+for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm gencpi-mainnet gencpi-mainnetp mainnet-syscall; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
+for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader \
+    genprog-mainnet genprog-mainnetp genloader-mainnet mainnet-vm-programs mainnet-system \
+    mainnet-bpf-loader-v3 mainnet-compute-budget mainnet-unknown mainnet-bpf-loader \
+    mainnet-bpf-loader-v2 mainnet-bpf-loader-v4; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done

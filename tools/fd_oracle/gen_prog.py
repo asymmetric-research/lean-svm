@@ -41,6 +41,7 @@ class Asm:
     def sub(self, d, imm): self.ins(0x17, d, imm=imm)
     def mul(self, d, imm): self.ins(0x27, d, imm=imm)
     def andi(self, d, imm): self.ins(0x57, d, imm=imm)
+    def lsh(self, d, imm): self.ins(0x67, d, imm=imm)
     def ldxb(self, d, s, off): self.ins(0x71, d, s, off)
     def ldxdw(self, d, s, off): self.ins(0x79, d, s, off)
     def stb(self, d, off, imm): self.ins(0x72, d, off=off, imm=imm)
@@ -108,7 +109,7 @@ def gen_program(rng, i, sigs, nprog, ndata):
         if not data_locals and op in ("w", "r", "lam", "len", "owner"): op = "cpi"
         if op == "w":
             a.ldxdw(2, 10, BASE(rng.choice(data_locals)))
-            a.stb(2, 88 + rng.choice([0, 1, 7, 32, 63, 64, 70, 200]), rng.randrange(256))
+            a.stb(2, 88 + rng.choice([0, 1, 7, 32, 63, 64, 70, 200, 10250, 10400, 20000]), rng.randrange(256))
         elif op == "r":
             read(rng.choice(data_locals), rng.choice([0, 1, 7, 32, 63, 64, 70]))
         elif op == "lam":
@@ -183,7 +184,12 @@ def gen_program(rng, i, sigs, nprog, ndata):
     for k in data_locals:
         if rng.random() < 0.5: read_meta(k)
     a.stxdw(10, CHK, 9); a.movr(1, 10); a.add(1, CHK); a.mov(2, 8); a.call("sol_set_return_data")
-    a.mov(0, 0 if rng.random() < 0.85 else rng.choice([1, 7, 1 << 20]))
+    # Return success, a custom error, or one of the builtin program errors
+    # (which live in the upper half of r0).
+    r = rng.random()
+    if r < 0.82: a.mov(0, 0)
+    elif r < 0.9: a.mov(0, rng.choice([1, 7, 1 << 20]))
+    else: a.mov(0, rng.randint(1, 28)); a.lsh(0, 32)
     a.exit()
     return elf(a)
 
