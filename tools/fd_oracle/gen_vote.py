@@ -40,6 +40,26 @@ def varint(n):
         if n: out.append(b | 0x80)
         else: out.append(b); return bytes(out)
 
+BLST = None
+def bls_proof(rng, vote_key):
+    """A BLS public key and its proof of possession for a vote account
+    (valid most of the time), made with the vendored blst if it was built
+    (see scripts/gen_oracles.sh); random bytes otherwise."""
+    global BLST
+    path = os.path.expanduser("~/.cache/svm-lean/blst/libblst.so")
+    if BLST is None: BLST = ctypes.CDLL(path) if os.path.exists(path) else False
+    if not BLST or rng.random() < 0.15: return rng.randbytes(48 + 96)
+    sk = ctypes.create_string_buffer(32); ikm = rng.randbytes(32)
+    BLST.blst_keygen(sk, ikm, ctypes.c_size_t(32), None, ctypes.c_size_t(0))
+    p1 = ctypes.create_string_buffer(144); pk = ctypes.create_string_buffer(48)
+    BLST.blst_sk_to_pk_in_g1(p1, sk); BLST.blst_p1_compress(pk, p1)
+    msg = b"ALPENGLOW" + (vote_key if rng.random() < 0.9 else rng.randbytes(32)) + pk.raw
+    dst = b"BLS_POP_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_"
+    h = ctypes.create_string_buffer(288); sig = ctypes.create_string_buffer(288); out = ctypes.create_string_buffer(96)
+    BLST.blst_hash_to_g2(h, msg, ctypes.c_size_t(len(msg)), dst, ctypes.c_size_t(len(dst)), None, ctypes.c_size_t(0))
+    BLST.blst_sign_pk_in_g1(sig, h, sk); BLST.blst_p2_compress(out, sig)
+    return pk.raw + out.raw
+
 def push_vote(st, slot, cur_slot):
     """Agave `process_next_vote_slot` on the scene's state."""
     votes = st["votes"]
@@ -197,7 +217,7 @@ def build(rng, template, feats):
     elif kind in ("authorize", "checked", "seed"):
         new = key()
         typ = rng.choice([0, 0, 1, 1, 2])
-        tdata = struct.pack("<I", typ) + (rng.randbytes(48 + 96) if typ == 2 else b"")
+        tdata = struct.pack("<I", typ) + (bls_proof(rng, vk) if typ == 2 else b"")
         signer = rng.choice([withdrawer, voter] if typ != 1 else [withdrawer, withdrawer, voter])
         scn.add(CLOCK, None, None, None)
         if kind == "authorize":

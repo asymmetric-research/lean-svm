@@ -58,3 +58,5 @@ import Svm.Spec.Block
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.Bn254
 import Svm.Spec.Crypto.Poseidon
+import Svm.Spec.Crypto.Bls12381Enc
+import Svm.Spec.Crypto.Bls12381Sig

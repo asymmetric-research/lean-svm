@@ -1,6 +1,7 @@
 import Svm.Spec.Program.VoteState
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Features
+import Svm.Spec.Crypto.Bls12381Sig
 
 /-!
 # Vote program
@@ -22,8 +23,7 @@ Mainnet baseline (see `Svm/Spec/Mainnet.lean`): `delay_commission_updates`,
 `commission_rate_in_basis_points` and
 `bls_pubkey_management_in_vote_account` are assumed active.
 
-Not modelled, reported as gaps: BLS proof-of-possession verification
-(`Authorize` with `VoterWithBls`), the V5 vote state and `UpdateLocation`
+Not modelled, reported as gaps: the V5 vote state and `UpdateLocation`
 (SIMD-0674).
 -/
 
@@ -682,9 +682,18 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
   | .withdrawer =>
     requireSigned keys s.authorizedWithdrawer
     storeState instr env { s with authorizedWithdrawer := authorized }
-  | .voterWithBls _ _ =>
+  | .voterWithBls blsKey proof =>
+    -- The new voter's BLS key comes with a proof of possession bound to
+    -- this vote account.
     charge proofOfPossessionUnits
-    gap "bls proof of possession"
+    let key ← keyAt instr 0
+    if !Crypto.Bls12381.proofOfPossessionVerify ("ALPENGLOW".toUTF8 ++ key.bytes ++ blsKey) proof blsKey then
+      throw .invalidArgument
+    let target := clockLeaderScheduleEpoch clock + 1
+    if target ≥ 2 ^ 64 then throw .invalidAccountData
+    let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
+      (keys.contains s.authorizedWithdrawer) keys)
+    storeState instr env { s with blsPubkey := some blsKey }
 
 /-- Firedancer `process_authorize_with_seed_instruction`: the current
 authority is an address derived from account 2, which must have signed. -/
