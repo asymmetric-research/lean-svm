@@ -12,7 +12,7 @@ Written for clarity: affine coordinates, field elements as natural
 numbers, `Fp12` as polynomials of degree below 6 in `w` over `Fp2` with
 `w⁶ = 1 + i`.  The pairing is the optimal ate pairing
 `f_{|x|,Q}(P)` conjugated (the curve parameter `x` is negative) and raised
-to `(p¹² - 1) / r`.
+to `3 (p¹² - 1) / r`, the power `blst` computes.
 -/
 
 namespace Svm.Crypto.Bls12381
@@ -182,7 +182,11 @@ def miller (pt : Nat × Nat) (q : Fp2 × Fp2) : Fp12 :=
   let bits : List Bool := (List.range 63).map fun i => decide (xAbs / 2 ^ (62 - i) % 2 = 1)
   (bits.foldl step (fp12One, some q)).1
 
-def finalExponent : Nat := (p ^ 12 - 1) / r
+/-- The exponent of the final exponentiation.  It is three times
+`(p¹² - 1) / r`: `blst` (and so every Solana client) uses an addition chain
+for the hard part that computes the cube of the usual reduced pairing,
+which is as good a pairing since 3 does not divide `r`. -/
+def finalExponent : Nat := 3 * ((p ^ 12 - 1) / r)
 
 /-- The product of the pairings `e(P, Q)` of the given pairs, whose points
 must be in the order-`r` subgroups and not at infinity. -/
