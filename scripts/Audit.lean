@@ -16,3 +16,4 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.TxnCtx.setLamports_ok
 #print axioms Svm.TxnCtx.setDataFromSlice_ok
 #print axioms Svm.TxnCtx.setOwner_ok
+#print axioms Svm.SlotBank.commit_account
