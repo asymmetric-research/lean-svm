@@ -15,6 +15,8 @@
 #   genprog-{legacy,vas,vasdm} generated sBPF programs that write accounts and
 #                              invoke each other
 #   genloader                  upgradeable-loader management instructions
+#   genvote*                   vote program instructions on consistent towers
+#   genblock*                  public block fixtures with the slot state varied
 #   *-mainnet, *-mainnetp      generated sets with the mainnet feature set
 #   mainnet-*                  public fixtures re-run with the mainnet feature set
 set -euo pipefail
@@ -61,7 +63,18 @@ for d in vm-programs system bpf-loader-v3 compute-budget unknown bpf-loader bpf-
   $reb instr "$TV/instr/fixtures/$d" "$OUT/mainnet-$d" =mainnet
 done
 $reb syscall "$TV/syscall/fixtures" "$OUT/mainnet-syscall" =mainnet
+# A vote fixture that carries the rent and epoch schedule sysvars.
+vote="python3 $here/tools/fd_oracle/gen_vote.py $FD $TV/instr/fixtures/vote/0003df063191c78a383cbd0e3723b1e6d1917653_3247128.fix"
+$vote "$OUT/genvote" 6000 1 ~custom_commission_collector ~block_revenue_sharing ~deprecate_legacy_vote_ixs
+$vote "$OUT/genvote2" 6000 2 ~custom_commission_collector
+$vote "$OUT/genvote3" 8000 4 ~custom_commission_collector ~block_revenue_sharing
+$vote "$OUT/genvote-mainnet" 4000 3 =mainnet
+blk="python3 $here/tools/fd_oracle/gen_block.py $FD $TV/block/fixtures"
+$blk "$OUT/genblock" 300 1 ~custom_commission_collector ~relax_post_exec_min_balance_check
+$blk "$OUT/genblock2" 3000 2 ~custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
 t="$here/.lake/build/bin/svm-test"
+for d in genvote genvote2 genvote3 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
+for d in genblock genblock2; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm gencpi-mainnet gencpi-mainnetp mainnet-syscall; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
 for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader \
     genprog-mainnet genprog-mainnetp genloader-mainnet mainnet-vm-programs mainnet-system \
