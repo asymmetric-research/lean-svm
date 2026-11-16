@@ -17,6 +17,7 @@
 #   genloader                  upgradeable-loader management instructions
 #   genvote*                   vote program instructions on consistent towers
 #   genblock*                  public block fixtures with the slot state varied
+#   genchain                   second slots built on the model's own post-states
 #   *-mainnet, *-mainnetp      generated sets with the mainnet feature set
 #   mainnet-*                  public fixtures re-run with the mainnet feature set
 set -euo pipefail
@@ -81,6 +82,11 @@ $blk "$OUT/genblock2" 3000 2 ~custom_commission_collector ~relax_post_exec_min_b
 t="$here/.lake/build/bin/svm-test"
 for d in genvote genvote2 genvote3 genvote4 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
 for d in genblock genblock2; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
+# Second slots: the model's state after each public block becomes the input
+# of a following block, which Firedancer executes.
+"$t" blockdump "$TV/block/fixtures" "$OUT/post-block"
+python3 "$here/tools/fd_oracle/gen_chain.py" "$FD" "$TV/block/fixtures" "$OUT/post-block" "$OUT/genchain" 1
+"$t" block "$OUT/genchain" 2>&1 | tail -1
 for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm gencpi-mainnet gencpi-mainnetp mainnet-syscall; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
 for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader \
     genprog-mainnet genprog-mainnetp genloader-mainnet mainnet-vm-programs mainnet-system \

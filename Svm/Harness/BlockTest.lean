@@ -19,7 +19,17 @@ def hex (b : ByteArray) : String :=
   b.foldl (fun s x => s ++ String.singleton (Nat.digitChar (x.toNat / 16))
     ++ String.singleton (Nat.digitChar (x.toNat % 16))) ""
 
-def check (bytes : ByteArray) : Except String (Array String) := do
+/-- A block fixture after running the model on it. -/
+structure Run where
+  /-- The expected effects. -/
+  out : Pb.Msg
+  o : BlockOutcome
+  /-- Addresses of the fixture's accounts. -/
+  keys : Array Pubkey
+  leaderStakes : Array VoteStake
+  epochSchedule : ByteArray
+
+def run (bytes : ByteArray) : Except String Run := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
   let some input := fx.sub 2 | throw "bad input"
   if !fx.has 3 then throw "noeffects: fixture has no effects"
@@ -88,8 +98,12 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
   let some (b, bankHash) := b.finalize poh
     | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
-  let o : BlockOutcome := { bank := b, bankHash, results := results.toList }
-  let hasError := o.results.any (·.stage == .rejected) || o.bank.costExceeded
+  return { out, o := { bank := b, bankHash, results := results.toList }
+           keys := accts.map (·.address), leaderStakes, epochSchedule }
+
+def check (bytes : ByteArray) : Except String (Array String) := do
+  let { out, o, leaderStakes, epochSchedule, .. } ← run bytes
+  let hasError := !o.valid
   let mut errs : Array String := #[]
   if hasError ≠ out.bool 1 then errs := errs.push s!"has_error {hasError}, expected {out.bool 1}"
   if !hasError && !out.bool 1 then
@@ -121,5 +135,30 @@ def check (bytes : ByteArray) : Except String (Array String) := do
     if got ≠ exp then errs := errs.push s!"leader schedule {got}, expected {exp}"
     if h ≠ ls.bytes 6 then errs := errs.push s!"leader schedule hash {hex h}, expected {hex (ls.bytes 6)}"
   return errs
+
+/-- The state a block leaves, for building the next slot's fixture
+(`tools/fd_oracle/gen_chain.py`): the accounts that exist among those the
+fixture or its transactions name, then the bank's fields.  Little endian;
+byte strings are length-prefixed. -/
+def dump (bytes : ByteArray) : Except String ByteArray := do
+  let r ← run bytes
+  if !r.o.valid then throw "invalid block"
+  let b := r.o.bank
+  let u64 (n : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate 8 0)) 0 n 8
+  let str (x : ByteArray) : ByteArray := u64 x.size ++ x
+  let extra := #[Pubkey.sysvarClock, Pubkey.sysvarSlotHashes, Pubkey.sysvarSlotHistory,
+    Pubkey.sysvarRecentBlockhashes, Pubkey.sysvarLastRestartSlot, Pubkey.incinerator]
+    ++ r.leaderStakes.map (·.node) ++ r.leaderStakes.map (·.blockRevenueCollector)
+    ++ r.leaderStakes.map (·.vote)
+  let keys := (r.keys ++ extra ++ r.o.results.foldl (fun (acc : Array Pubkey) (x : TxnOutcome) => acc ++ x.keys) #[]).toList.eraseDups
+  let live : List (Pubkey × Account) := keys.filterMap fun k => (b.account k).map (k, ·)
+  let accts := live.foldl (init := u64 live.length) fun (acc : ByteArray) ((k, a) : Pubkey × Account) =>
+    acc ++ k.bytes ++ u64 a.lamports ++ a.owner.bytes ++ ByteArray.mk #[if a.executable then 1 else 0]
+      ++ str a.data
+  let g := b.feeRateGovernor
+  return accts ++ r.o.bankHash ++ b.lthash ++ u64 b.capitalization ++ u64 b.signatureCount
+    ++ u64 b.lamportsPerSignature ++ u64 g.targetLamportsPerSignature ++ u64 g.targetSignaturesPerSlot
+    ++ u64 g.minLamportsPerSignature ++ u64 g.maxLamportsPerSignature ++ u64 g.burnPercent
+    ++ b.blockhashQueue.foldl (fun acc (h, lps) => acc ++ h ++ u64 lps) (u64 b.blockhashQueue.size)
 
 end Svm.Harness.BlockTest

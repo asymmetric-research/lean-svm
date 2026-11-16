@@ -55,6 +55,17 @@ def main (args : List String) : IO UInt32 := do
     let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 30
     let t ← runDir "block" dir BlockTest.check (showMax := shown)
     return if t.failed == 0 && t.total > 0 then 0 else 1
+  | ["blockdump", src, dst] => do
+    -- Post-states of the block fixtures in `src`, for `gen_chain.py`.
+    IO.FS.createDirAll dst
+    let mut n := 0
+    let files ← fixFiles src
+    for f in files, r in ← parMapFiles files BlockTest.dump do
+      if let .ok d := r then
+        IO.FS.writeBinFile (System.FilePath.mk dst / (f.fileName.getD "x" ++ ".post")) d
+        n := n + 1
+    IO.println s!"{n} post-states"
+    return 0
   | ["serialize", dir] => do
     let t ← runDir "vm_serialization" dir SerializeTest.check
     return if t.failed == 0 && t.total > 0 then 0 else 1

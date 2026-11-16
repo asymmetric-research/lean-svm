@@ -504,4 +504,35 @@ def executeBlock (b : SlotBank) (blk : Block) : Option BlockOutcome := do
   return { bank := b, bankHash, results
            unmodelled := results.findSome? (·.unmodelled) }
 
+/-- A block is valid only if each of its transactions could be included
+and fit in the block's cost limits. -/
+def BlockOutcome.valid (o : BlockOutcome) : Bool :=
+  o.results.all (·.stage != .rejected) && !o.bank.costExceeded
+
+/-- The bank of a later slot of the same epoch, built on a finished bank:
+it sees the finished bank's accounts as its parent state and starts with
+empty per-slot counters (Firedancer `fd_banks_clone_from_parent`). -/
+def SlotBank.child (b : SlotBank) (bankHash : ByteArray) (slot : Nat) : SlotBank :=
+  { b with slot, parentSlot := b.slot, parentAccount := b.account
+           parentBankHash := bankHash, parentSignatureCount := b.signatureCount
+           signatureCount := 0, executionFees := 0, priorityFees := 0
+           cost := {}, costExceeded := false }
+
+/-- Process a chain of blocks, given with their slots, each on the bank the
+previous one left.  `b` is the finished bank the first block builds on and
+`bankHash` its bank hash.  Stops with `none` at a block that cannot be
+executed; an invalid block or a modelling gap is reported in its outcome
+and ends the chain.  Slots that start a new epoch are a modelling gap. -/
+def executeBlocks (b : SlotBank) (bankHash : ByteArray) :
+    List (Nat × Block) → Option (List BlockOutcome)
+  | [] => some []
+  | (slot, blk) :: rest => do
+    let c := b.child bankHash slot
+    if c.epoch ≠ c.parentEpoch then
+      return [{ bank := c, bankHash, results := [], unmodelled := some "new epoch" }]
+    let o ← executeBlock c blk
+    if !o.valid || o.unmodelled.isSome then return [o]
+    let os ← executeBlocks o.bank o.bankHash rest
+    return o :: os
+
 end Svm
