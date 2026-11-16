@@ -6,6 +6,7 @@ import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
 import Svm.Spec.Program.System
 import Svm.Spec.Program.LoaderV3
+import Svm.Spec.Program.Precompile
 
 /-!
 # Instruction execution
@@ -249,7 +250,8 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
   let unsupported : InstrOutcome := { txn := t, cu, result := .error .unsupportedProgramId }
   match t.programKey? instr, t.accounts[instr.programIdx]? with
   | some key, some prog =>
-    if precompiles.contains key then { unsupported with unmodelled := some "precompile" }
+    if precompiles.contains key then
+      { txn := t, cu, result := Precompile.execute key t instr.data }
     else
       -- A builtin is named by its own key, a BPF program by its loader.
       let lookup := if prog.owner = Pubkey.nativeLoader then some key

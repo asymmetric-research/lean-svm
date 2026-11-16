@@ -36,5 +36,8 @@ import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
 import Svm.Spec.Runtime.ProgramLoad
 import Svm.Spec.Program.LoaderV3
+import Svm.Spec.Program.Precompile
+import Svm.Spec.Crypto.Ed25519Sig
+import Svm.Spec.Crypto.Ecdsa
 import Svm.Spec.Runtime.Executor
 import Svm.Spec.Program.System

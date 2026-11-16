@@ -102,7 +102,7 @@ def InstrFixtureCtx.toEnv (c : InstrFixtureCtx) : Except String InstrEnv := do
     { indexInTxn := txnIdx[idx]!, indexInCaller := j, isWritable := w
       isSigner := orFlag idx (·.2.2) }
   pure { features := c.features
-         txn := { keys, accounts }
+         txn := { keys, accounts, txnInstrData := #[c.data] }
          instr := { programIdx := txnIdx[programIdx]!, accounts := instrAccounts, data := c.data }
          cu := c.cuAvail
          allAccounts := c.accounts }

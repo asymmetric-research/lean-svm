@@ -96,6 +96,9 @@ structure TxnCtx where
   trace : Array TraceEntry := #[]
   /-- Index of the current top-level instruction. -/
   currentIdx : Nat := 0
+  /-- Data of each top-level instruction of the transaction (what the
+  precompiles can refer to). -/
+  txnInstrData : Array ByteArray := #[]
 
 namespace TxnCtx
 

@@ -30,7 +30,9 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let mut errs : Array String := #[]
   let (code, custom) := match o.result with
     | .ok () => (0, 0)
-    | .error (.custom c) => (InstrError.code (.custom c), c.toNat)
+    | .error (.custom c) =>
+      -- The harness does not report a precompile's custom error code.
+      (InstrError.code (.custom c), if precompiles.contains fctx.programId then 0 else c.toNat)
     | .error e => (e.code, 0)
   if code ≠ out.nat 1 then
     errs := errs.push s!"result {code} ({repr o.result}), expected {out.nat 1}"
