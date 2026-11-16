@@ -12,16 +12,25 @@ its consensus-relevant semantics so that
 
     scripts/test.sh <path to a firedancer checkout>
 
-builds everything, checks the import layering and the no-`sorry` rule, and
-runs the instruction vectors.  The fixture suites need a checkout of
-`firedancer-io/test-vectors` at the commit in Firedancer's
-`contrib/test/test-vectors-commit-sha.txt`:
+builds everything, checks the import layering and the no-`sorry` rule, and runs the instruction vectors. The `svm-test` executable is built at `.lake/build/bin/svm-test` and supports these subcommands:
 
+    svm-test instr     <firedancer>/src/flamenco/vm/instr_test
+    svm-test vmdiff    <cases> <expected>
     svm-test syscall   <test-vectors>/syscall/fixtures
     svm-test serialize <test-vectors>/vm_serialization/fixtures
     svm-test elf       <test-vectors>/elf_loader/fixtures
     svm-test instrfx   <test-vectors>/instr/fixtures/<dir>
-    scripts/vmdiff.sh  <firedancer checkout> [count] [seed]  The toolchain is pinned in `lean-toolchain`.
+    svm-test txn       <test-vectors>/txn/fixtures
+    svm-test block     <test-vectors>/block/fixtures
+    svm-test blockdump <src> <dst>
+
+The fixture suites need a checkout of `firedancer-io/test-vectors` at the commit in Firedancer's `contrib/test/test-vectors-commit-sha.txt`. `blockdump` exports post-states from block fixtures in `<src>` to `<dst>` for `gen_chain.py`.
+
+To generate cases and compare the sBPF core against Firedancer's VM:
+
+    scripts/vmdiff.sh <firedancer checkout> [count] [seed]
+
+The toolchain is pinned in `lean-toolchain`.
 The Firedancer commit the model corresponds to is in `PINS`.
 
 ## Layout
