@@ -14,6 +14,9 @@ the limits on nesting and on the number of instructions per transaction,
 forbids reentrancy other than direct self-recursion, and checks that the
 caller has not created or destroyed lamports so far.  Popping checks the
 same for the instruction that just ran.
+
+`prepareInstruction` builds the instruction a program invokes and checks
+that it does not ask for more privileges than the caller has.
 -/
 
 namespace Svm
@@ -33,6 +36,17 @@ the given compute units.  This is how a program invokes another one: the
 cross-program invocation syscalls and the builtin programs that invoke
 other builtins receive the executor through this interface. -/
 abbrev Invoker := TxnCtx → InstrInfo → Nat → InstrOutcome
+
+/-- An account of the instruction to invoke, as the caller names it. -/
+structure CpiMeta where
+  key : Pubkey
+  isWritable : Bool
+  isSigner : Bool
+
+structure CpiInstr where
+  programId : Pubkey
+  metas : Array CpiMeta
+  data : ByteArray
 
 namespace TxnCtx
 
@@ -72,4 +86,34 @@ def beginTopLevel (t : TxnCtx) (instr : InstrInfo) (index : Nat) : TxnCtx :=
   { t with trace := t.trace.push { instr, stackHeight := 1 }, currentIdx := index }
 
 end TxnCtx
+/-! ## Building an invoked instruction -/
+
+/-- Firedancer `fd_vm_prepare_instruction` (Agave
+`prepare_next_instruction`): the callee instruction, with the privileges
+of an account being the union over its occurrences. -/
+def prepareInstruction (t : TxnCtx) (caller : InstrInfo) (ci : CpiInstr)
+    (signers : Array ByteArray) : Except InstrError InstrInfo := do
+  let idxs ← ci.metas.mapM fun m =>
+    match t.keys.findIdx? (· = m.key) with
+    | some i => pure i
+    | none => throw .missingAccount
+  let flag (sel : CpiMeta → Bool) (idx : Nat) : Bool :=
+    (ci.metas.zip idxs).any fun (m, i) => i == idx && sel m
+  let some programIdx := t.keys.findIdx? (· = ci.programId) | throw .missingAccount
+  let callerIdx (idx : Nat) : Option Nat := caller.accounts.findIdx? (·.indexInTxn == idx)
+  let mut seen : Array Nat := #[]
+  for idx in idxs do
+    if seen.contains idx then continue
+    seen := seen.push idx
+    let some ci := callerIdx idx | throw .missingAccount
+    if flag (·.isWritable) idx && !TxnCtx.isWritableIdx caller ci then throw .privilegeEscalation
+    if flag (·.isSigner) idx && !(TxnCtx.isSignerIdx caller ci
+        || signers.contains ((t.keys[idx]?.map (·.bytes)).getD ByteArray.empty)) then
+      throw .privilegeEscalation
+  if (callerIdx programIdx).isNone then throw .missingAccount
+  let accounts := idxs.map fun idx =>
+    { indexInTxn := idx, indexInCaller := (callerIdx idx).getD 0
+      isWritable := flag (·.isWritable) idx, isSigner := flag (·.isSigner) idx : InstrAccount }
+  return { programIdx, accounts, data := ci.data }
+
 end Svm

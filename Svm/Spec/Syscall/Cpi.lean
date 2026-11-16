@@ -105,17 +105,6 @@ def liftTxn (f : TxnCtx → Except InstrError TxnCtx) : SysM Unit := do
 
 /-! ## The instruction to invoke -/
 
-/-- An account of the instruction to invoke, as the caller names it. -/
-structure CpiMeta where
-  key : Pubkey
-  isWritable : Bool
-  isSigner : Bool
-
-structure CpiInstr where
-  programId : Pubkey
-  metas : Array CpiMeta
-  data : ByteArray
-
 /-- Read the instruction at `va`.  C layout: program id pointer, metas
 pointer and count, data pointer and length.  Rust layout: metas vector,
 data vector (pointer, capacity, length each), program id. -/
@@ -182,34 +171,6 @@ def authorizedProgram (programId : Pubkey) (data : ByteArray) : Bool :=
     || programId = Pubkey.bpfLoaderDeprecated
     || (programId = Pubkey.bpfLoaderUpgradeable && !([some 3, some 4, some 5, some 7].contains tag))
     || precompiles.contains programId)
-
-/-- Firedancer `fd_vm_prepare_instruction` (Agave
-`prepare_next_instruction`): the callee instruction, with the privileges
-of an account being the union over its occurrences. -/
-def prepareInstruction (t : TxnCtx) (caller : InstrInfo) (ci : CpiInstr)
-    (signers : Array ByteArray) : Except InstrError InstrInfo := do
-  let idxs ← ci.metas.mapM fun m =>
-    match t.keys.findIdx? (· = m.key) with
-    | some i => pure i
-    | none => throw .missingAccount
-  let flag (sel : CpiMeta → Bool) (idx : Nat) : Bool :=
-    (ci.metas.zip idxs).any fun (m, i) => i == idx && sel m
-  let some programIdx := t.keys.findIdx? (· = ci.programId) | throw .missingAccount
-  let callerIdx (idx : Nat) : Option Nat := caller.accounts.findIdx? (·.indexInTxn == idx)
-  let mut seen : Array Nat := #[]
-  for idx in idxs do
-    if seen.contains idx then continue
-    seen := seen.push idx
-    let some ci := callerIdx idx | throw .missingAccount
-    if flag (·.isWritable) idx && !TxnCtx.isWritableIdx caller ci then throw .privilegeEscalation
-    if flag (·.isSigner) idx && !(TxnCtx.isSignerIdx caller ci
-        || signers.contains ((t.keys[idx]?.map (·.bytes)).getD ByteArray.empty)) then
-      throw .privilegeEscalation
-  if (callerIdx programIdx).isNone then throw .missingAccount
-  let accounts := idxs.map fun idx =>
-    { indexInTxn := idx, indexInCaller := (callerIdx idx).getD 0
-      isWritable := flag (·.isWritable) idx, isSigner := flag (·.isSigner) idx : InstrAccount }
-  return { programIdx, accounts, data := ci.data }
 
 /-! ## The caller's view of an account -/
 
