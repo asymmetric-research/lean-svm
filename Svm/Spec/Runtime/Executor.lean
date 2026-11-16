@@ -6,6 +6,7 @@ import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
 import Svm.Spec.Program.System
 import Svm.Spec.Program.LoaderV3
+import Svm.Spec.Program.Vote
 import Svm.Spec.Program.Precompile
 
 /-!
@@ -46,6 +47,9 @@ structure ExecEnv where
   heapSize : Nat := 32 * 1024
   /-- Newest entry of the blockhash queue: hash and lamports per signature. -/
   lastBlockhash : ByteArray × Nat := (ByteArray.mk (Array.replicate 32 0), 0)
+  /-- Slot of the migration to Alpenglow, once its genesis certificate
+  account exists (Firedancer `fd_alpenglow_migration_slot`). -/
+  alpenglowMigrationSlot : Option Nat := none
 
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
@@ -276,7 +280,15 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
                 allowPrefund := env.features.active .create_account_allow_prefund }
             let (res, (t'', _)) := (System.execute senv instr.data).run.run (t', instr)
             { txn := t'', cu, result := res }
-        else if k = Pubkey.voteProgram then { unsupported with unmodelled := some "vote program" }
+        else if k = Pubkey.voteProgram then
+          -- Every Firedancer entry point sets the bank's rent from the rent
+          -- sysvar.
+          let venv : Vote.Env :=
+            { features := env.features, sysvars := env.sysvars
+              bankRent := env.sysvars.rent.getD (ByteArray.mk (Array.replicate 17 0))
+              alpenglowMigrated := env.alpenglowMigrationSlot.isSome }
+          let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
+          { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
         else if k = Pubkey.zkElGamalProofProgram then
           { unsupported with unmodelled := some "zk elgamal proof program" }
         else unsupported

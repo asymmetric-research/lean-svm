@@ -155,6 +155,9 @@ def InstrFixtureCtx.execEnv (c : InstrFixtureCtx) : Except String ExecEnv := do
         let off := 8 + (n - 1) * 40
         (d.extract off (off + 32), loadLE d (off + 32) 8)
     | none => zeroHash
+  -- The instruction harness keeps the accounts in memory only, so the bank
+  -- finds no Alpenglow genesis certificate: `alpenglowMigrationSlot` stays
+  -- `none` whatever the fixture contains.
   pure { features := c.features, sysvars, slot := loadLE clock 0 8, executables := c.executables
          lastBlockhash }
 

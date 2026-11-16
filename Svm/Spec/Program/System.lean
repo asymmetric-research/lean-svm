@@ -225,14 +225,21 @@ def checkedSub (i amt : Nat) : M Unit := do
   if amt > a.lamports then throw .arithmeticOverflow
   setLamports i (a.lamports - amt)
 
-/-- Firedancer `fd_pubkey_create_with_seed`. -/
-def createWithSeed (base : Pubkey) (seed : ByteArray) (owner : Pubkey) : M Pubkey := do
-  if seed.size > 32 then custom 0
-  if owner.bytes.extract 11 32 == pdaMarkerBytes then custom 2
+/-- Firedancer `fd_pubkey_create_with_seed`: the address derived from a base
+key, a seed of at most 32 bytes and an owner. -/
+def addressWithSeed (base : Pubkey) (seed : ByteArray) (owner : Pubkey) :
+    Except InstrError Pubkey := do
+  if seed.size > 32 then throw (.custom 0)
+  if owner.bytes.extract 11 32 == pdaMarkerBytes then throw (.custom 2)
   let h := Crypto.Sha256.hash (base.bytes ++ seed ++ owner.bytes)
   let some k := Pubkey.ofBytes? h | throw .genericError
   return k
 where pdaMarkerBytes : ByteArray := "ProgramDerivedAddress".toUTF8
+
+def createWithSeed (base : Pubkey) (seed : ByteArray) (owner : Pubkey) : M Pubkey :=
+  match addressWithSeed base seed owner with
+  | .ok k => pure k
+  | .error e => throw e
 
 def verifySeedAddress (expected base : Pubkey) (seed : ByteArray) (owner : Pubkey) : M Unit := do
   if (← createWithSeed base seed owner) ≠ expected then custom errAddressWithSeedMismatch

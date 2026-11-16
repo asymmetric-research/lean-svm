@@ -345,7 +345,8 @@ def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
   let env : ExecEnv :=
     { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
       heapSize := budget.heapSize
-      lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0) }
+      lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
+      alpenglowMigrationSlot := Vote.migrationSlot bank.account }
   let (t, cu, failure, gap) :=
     runInstructions env tx writable { keys, accounts, txnInstrData := tx.instrs.map (·.data) }
       budget.unitLimit 0 tx.instrs.size
