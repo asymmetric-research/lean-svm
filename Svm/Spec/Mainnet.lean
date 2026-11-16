@@ -22,7 +22,14 @@ namespace Svm
 def assumedActive : List (Feature × Nat) :=
   [(.syscall_parameter_address_restrictions, 429840000),
    (.enable_bpf_loader_set_authority_checked_ix, 251424000),
-   (.loader_v3_minimum_extend_program_size, 432864000)]
+   (.loader_v3_minimum_extend_program_size, 432864000),
+   (.formalize_loaded_transaction_data_size, 381888000),
+   (.require_static_nonce_account, 384480000),
+   (.bls_pubkey_management_in_vote_account, 431568000),
+   (.delay_commission_updates, 428112000),
+   (.commission_rate_in_basis_points, 433296000),
+   (.alt_bn128_little_endian, 425088000),
+   (.enable_alt_bn128_g2_syscalls, 425520000)]
 
 /-- The feature set agrees with the mainnet baseline on every assumed gate. -/
 def FeatureSet.meetsBaseline (f : FeatureSet) : Bool :=
