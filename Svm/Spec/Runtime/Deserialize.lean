@@ -28,10 +28,24 @@ namespace Deserialize
 
 def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
 
+/-- Deserialization updates accounts one by one; a failure keeps the
+updates made before it. -/
+abbrev M := ExceptT InstrError (StateM TxnCtx)
+
+/-- Apply a fallible update to the accounts. -/
+def upd (f : TxnCtx → Except InstrError TxnCtx) : M Unit := do
+  match f (← get) with
+  | .ok t => set t
+  | .error e => throw e
+
+def acctOf (instr : InstrInfo) (i : Nat) : M Account := do
+  match (← get).instrAcct? instr i with
+  | some (_, a) => pure a
+  | none => throw .missingAccount
+
 /-- ABI v1 (aligned; loaders v2 and v3). -/
-def abiV1 (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (preLens : Array Nat)
-    (buf : ByteArray) : Except InstrError TxnCtx := do
-  let mut t := t
+def abiV1 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : ByteArray) :
+    M Unit := do
   let mut start := 8
   let mut seen : Array Nat := #[]
   for i in [0:instr.accounts.size] do
@@ -46,8 +60,7 @@ def abiV1 (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (preLens : Array
     let owner := buf.extract start (start + 32)
     start := start + 32
     let lamports := u64At buf start
-    let some (_, acc) := t.instrAcct? instr i | throw .missingAccount
-    if lamports ≠ acc.lamports then t ← t.setLamports instr i lamports
+    if lamports ≠ (← acctOf instr i).lamports then upd (·.setLamports instr i lamports)
     start := start + 8
     let postLen := u64At buf start
     start := start + 8
@@ -56,31 +69,28 @@ def abiV1 (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (preLens : Array
     if postLen - preLen > maxPermittedDataIncrease ∨ postLen > maxPermittedDataLength then
       throw .invalidRealloc
     let postData := buf.extract start (start + postLen)
-    let some (_, acc) := t.instrAcct? instr i | throw .missingAccount
+    let acc ← acctOf instr i
     if !cfg.vasAdjust then
       if start + postLen > buf.size then throw .invalidArgument
-      match t.canDataBeResized instr i postLen with
-      | .ok () => t ← t.setDataFromSlice instr i postData
+      match (← get).canDataBeResized instr i postLen with
+      | .ok () => upd (·.setDataFromSlice instr i postData)
       | .error e =>
         if acc.data.size ≠ postLen ∨ acc.data ≠ postData then throw e
-    else if !cfg.directMapping && (t.canDataBeChanged instr i).isOk then
+    else if !cfg.directMapping && ((← get).canDataBeChanged instr i).isOk then
       if start + postLen > buf.size then throw .invalidArgument
-      t ← t.setDataFromSlice instr i postData
+      upd (·.setDataFromSlice instr i postData)
     else if acc.data.size ≠ postLen then
-      t ← t.setDataLength instr i postLen
+      upd (·.setDataLength instr i postLen)
     start := start + (if !(cfg.vasAdjust && cfg.directMapping)
       then maxPermittedDataIncrease + preLen + alignPad else bpfAlignOfU128)
     start := start + 8
-    let some (_, acc) := t.instrAcct? instr i | throw .missingAccount
     let some ownerKey := Pubkey.ofBytes? owner | throw .invalidArgument
-    if acc.owner ≠ ownerKey then t ← t.setOwner instr i ownerKey
-  return t
+    if (← acctOf instr i).owner ≠ ownerKey then upd (·.setOwner instr i ownerKey)
 
 /-- ABI v0 (unaligned; the deprecated loader).  Lengths cannot change and
 owner changes are ignored. -/
-def abiV0 (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (preLens : Array Nat)
-    (buf : ByteArray) : Except InstrError TxnCtx := do
-  let mut t := t
+def abiV0 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : ByteArray) :
+    M Unit := do
   let mut cursor := 8
   let mut seen : Array Nat := #[]
   for i in [0:instr.accounts.size] do
@@ -90,32 +100,32 @@ def abiV0 (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (preLens : Array
     seen := seen.push idx
     cursor := cursor + 1 + 1 + 32
     let lamports := u64At buf cursor
-    let some (_, acc) := t.instrAcct? instr i | throw .missingAccount
-    if acc.lamports ≠ lamports then t ← t.setLamports instr i lamports
+    if (← acctOf instr i).lamports ≠ lamports then upd (·.setLamports instr i lamports)
     cursor := cursor + 8 + 8
     let preLen := preLens[i]!
     let postData := buf.extract cursor (cursor + preLen)
-    let some (_, acc) := t.instrAcct? instr i | throw .missingAccount
+    let acc ← acctOf instr i
     if !cfg.vasAdjust then
-      match t.canDataBeResized instr i preLen with
-      | .ok () => t ← t.setDataFromSlice instr i postData
+      match (← get).canDataBeResized instr i preLen with
+      | .ok () => upd (·.setDataFromSlice instr i postData)
       | .error e =>
         if acc.data.size ≠ preLen ∨ postData ≠ acc.data then throw e
-    else if !cfg.directMapping && (t.canDataBeChanged instr i).isOk then
-      t ← t.setDataFromSlice instr i postData
+    else if !cfg.directMapping && ((← get).canDataBeChanged instr i).isOk then
+      upd (·.setDataFromSlice instr i postData)
     else if acc.data.size ≠ preLen then
-      t ← t.setDataLength instr i preLen
+      upd (·.setDataLength instr i preLen)
     if !(cfg.vasAdjust && cfg.directMapping) then cursor := cursor + preLen
     cursor := cursor + 32 + 1 + 8
   if cursor > buf.size then throw .invalidArgument
-  return t
 
 end Deserialize
 
-/-- Write the program's output back to the accounts. -/
+/-- Write the program's output back to the accounts.  On failure the
+accounts keep the updates made up to that point. -/
 def deserializeParameters (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo)
-    (isDeprecated : Bool) (preLens : Array Nat) (buf : ByteArray) : Except InstrError TxnCtx :=
-  if isDeprecated then Deserialize.abiV0 cfg t instr preLens buf
-  else Deserialize.abiV1 cfg t instr preLens buf
+    (isDeprecated : Bool) (preLens : Array Nat) (buf : ByteArray) :
+    Except InstrError Unit × TxnCtx :=
+  ((if isDeprecated then Deserialize.abiV0 cfg instr preLens buf
+    else Deserialize.abiV1 cfg instr preLens buf).run).run t
 
 end Svm

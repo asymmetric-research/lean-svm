@@ -201,9 +201,8 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
     let status := (s'.getReg 0).toNat
     if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
     let buf := sr.bufferAfter s'.mem.input
-    match deserializeParameters cfg t instr isDeprecated sr.preLens buf with
-    | .ok t => return { txn := t, cu, result := .ok () }
-    | .error e => return { txn := t, cu, result := .error e }
+    let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
+    return { txn := t, cu, result }
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
     if let some gap := ctx'.unmodelled then
