@@ -2,7 +2,10 @@
 # Fixture directory driver
 
 Runs a per-file check over every `.fix` file below a directory and
-summarises the result.
+summarises the result.  Fixtures are checked in parallel on Lean's task
+pool, one task per fixture; the number of worker threads is the number of
+cores unless `LEAN_NUM_THREADS` says otherwise.  Results are reported in
+file order, so the output does not depend on scheduling.
 -/
 
 namespace Svm.Harness
@@ -21,16 +24,36 @@ structure Tally where
   /-- Skipped fixtures by reason category (`unmodelled`, `baseline`, ...). -/
   byReason : List (String × Nat) := []
 
+/-- Files read and handed to the task pool at a time; bounds how many
+fixtures are in memory. -/
+def parBatch : Nat := 512
+
+/-- Apply a pure function to the contents of every file, in parallel,
+keeping the order of `files`. -/
+def parMapFiles (files : Array System.FilePath) (f : ByteArray → β) : IO (Array β) := do
+  let mut out : Array β := Array.mkEmpty files.size
+  let mut i := 0
+  while i < files.size do
+    let mut tasks : Array (Task β) := #[]
+    for path in files.extract i (i + parBatch) do
+      let bytes ← IO.FS.readBinFile path
+      tasks := tasks.push (Task.spawn fun _ => f bytes)
+    for t in tasks do
+      out := out.push (← IO.wait t)
+    i := i + parBatch
+  return out
+
 /-- `check` returns mismatches (`.ok #[]` = pass); `.error` = the fixture
 could not be set up and is counted as skipped. -/
 def runDir (name : String) (dir : System.FilePath)
     (check : ByteArray → Except String (Array String)) (showMax : Nat := 10) : IO Tally := do
   let files ← fixFiles dir
+  let results ← parMapFiles files check
   let mut t : Tally := {}
   let mut shown := 0
-  for f in files do
+  for f in files, r in results do
     t := { t with total := t.total + 1 }
-    match check (← IO.FS.readBinFile f) with
+    match r with
     | .error e =>
       let cat := (e.splitOn ":").headD e
       let n := (t.byReason.lookup cat).getD 0
