@@ -1,0 +1,261 @@
+diff --git a/src/discof/replay/fd_replay_tile.c b/src/discof/replay/fd_replay_tile.c
+index 50e9f5e438..142fb816bf 100644
+--- a/src/discof/replay/fd_replay_tile.c
++++ b/src/discof/replay/fd_replay_tile.c
+@@ -1859,6 +1859,10 @@ replay_block_complete( fd_replay_tile_t *        ctx,
+   if( FD_UNLIKELY( ctx->dump_proto_ctx && ctx->dump_proto_ctx->dump_block_to_pb ) ) {
+     fd_dump_block_to_protobuf( ctx->block_dump_ctx, ctx->banks, bank, ctx->accdb, ctx->dump_proto_ctx, ctx->runtime_stack );
+     fd_block_dump_context_reset( ctx->block_dump_ctx );
++    char footer_path[ PATH_MAX ];
++    snprintf( footer_path, PATH_MAX, "%s/block-%lu.footer", ctx->dump_proto_ctx->dump_proto_output_dir, bank->f.slot );
++    fd_alpenglow_dump_footer( bank, ctx->accdb, footer, footer_path );
++    { extern int fd_hashes_trace; fd_hashes_trace = 0; }
+   }
+   return 0;
+ }
+@@ -2771,6 +2775,7 @@ dispatch_task( fd_replay_tile_t *  ctx,
+          be used in backtest. */
+       if( FD_UNLIKELY( ctx->dump_proto_ctx && ctx->dump_proto_ctx->dump_block_to_pb ) ) {
+         fd_dump_block_to_protobuf_collect_tx( ctx->block_dump_ctx, txn_p );
++        { extern int fd_hashes_trace; static ulong trace_slot = 0UL; if( !trace_slot ) { char const * e = getenv( "FD_TRACE_SLOT" ); trace_slot = e ? strtoul( e, NULL, 10 ) : ULONG_MAX; } fd_hashes_trace = bank->f.slot==trace_slot; }
+       }
+ 
+       bank->refcnt++;
+diff --git a/src/flamenco/alpenglow/fd_alpenglow.c b/src/flamenco/alpenglow/fd_alpenglow.c
+index 07a3723ecc..38474f29a8 100644
+--- a/src/flamenco/alpenglow/fd_alpenglow.c
++++ b/src/flamenco/alpenglow/fd_alpenglow.c
+@@ -1,4 +1,5 @@
+ #include "fd_alpenglow.h"
++#include <stdio.h>
+ #include "fd_vote_queue.h"
+ #include "../rewards/fd_epoch_inflation_account.h"
+ 
+@@ -888,3 +889,83 @@ fd_alpenglow_rewards_apply( fd_bank_t *               bank,
+ 
+   return 0;
+ }
++
++/* svm-replay: sidecar for the block dump.  Everything the footer needs
++   that the block context does not carry, plus the bank's results. */
++
++static void
++dump_acc( FILE * f, fd_bank_t * bank, fd_accdb_t * accdb, fd_pubkey_t const * key ) {
++  fd_acc_t acc = fd_accdb_read_one( accdb, bank->accdb_fork_id, key->uc );
++  ulong lamports = acc.lamports; ulong len = lamports ? acc.data_len : 0UL; uchar ex = lamports ? (uchar)!!acc.executable : 0;
++  fwrite( key->uc, 32UL, 1UL, f ); fwrite( &lamports, 8UL, 1UL, f );
++  if( lamports ) fwrite( acc.owner, 32UL, 1UL, f ); else { uchar z[32]={0}; fwrite( z, 32UL, 1UL, f ); }
++  fwrite( &ex, 1UL, 1UL, f ); fwrite( &len, 8UL, 1UL, f );
++  if( len ) fwrite( acc.data, 1UL, len, f );
++  fd_accdb_unread_one( accdb, &acc );
++}
++
++void
++fd_alpenglow_dump_footer( fd_bank_t *               bank,
++                          fd_accdb_t *              accdb,
++                          fd_block_footer_t const * footer,
++                          char const *              path ) {
++  FILE * f = fopen( path, "wb" );
++  if( !f ) return;
++# define W(x) fwrite( &(x), sizeof(x), 1UL, f )
++  fwrite( "FDFOOT01", 8UL, 1UL, f );
++  ulong slot = bank->f.slot; W( slot );
++  fwrite( bank->f.bank_hash.uc, 32UL, 1UL, f );
++  fwrite( fd_bank_lthash_locking_query( bank )->bytes, FD_LTHASH_LEN_BYTES, 1UL, f );
++  fd_bank_lthash_end_locking_query( bank );
++  ulong cap = bank->f.capitalization; W( cap );
++  uchar has_footer = !!footer; W( has_footer );
++  if( !footer ) { fclose( f ); return; }
++  ulong t = footer->block_producer_time_nanos; W( t );
++  fwrite( footer->bank_hash.uc, 32UL, 1UL, f );
++
++  fd_alpenglow_rewards_plan_t plan[1];
++  int err = fd_alpenglow_rewards_plan( bank, accdb, footer, plan );
++  uchar plan_ok = !err; W( plan_ok );
++  if( err ) { fclose( f ); return; }
++  uchar has_reward = (uchar)plan->has_reward; W( has_reward );
++  W( plan->reward_slot ); W( plan->reward_ts_ns ); W( plan->total_stake ); W( plan->max_reward );
++  W( plan->slots_per_epoch ); W( plan->migration_epoch ); W( plan->current_epoch );
++  uchar has_final = (uchar)plan->has_final; W( has_final );
++  W( plan->final_slot ); W( plan->final_ts_ns );
++  fwrite( plan->leader_vote_pubkey.uc, 32UL, 1UL, f );
++
++  fd_vote_stakes_t * vote_stakes = fd_bank_vote_stakes( bank );
++  static FD_TL fd_pubkey_t keys[ 2UL*FD_VOTOR_VAT_MAX ];
++  ulong key_cnt = 0UL;
++  for( ulong pass=0UL; pass<2UL; pass++ ) {
++    int on        = pass ? plan->has_final : plan->has_reward;
++    int iter_kind = pass ? plan->final_kind : plan->reward_kind;
++    long pos = ftell( f );
++    uint cnt = 0U; W( cnt );
++    if( !on ) continue;
++    uchar __attribute__((aligned(FD_VOTE_STAKES_ITER_ALIGN))) iter_mem[ FD_VOTE_STAKES_ITER_FOOTPRINT ];
++    for( fd_vote_stakes_iter_t * iter = fd_vote_stakes_iter_init( vote_stakes, bank->vote_stakes_fork_id, iter_kind, iter_mem );
++         !fd_vote_stakes_iter_done( vote_stakes, bank->vote_stakes_fork_id, iter_kind, iter );
++         fd_vote_stakes_iter_next( vote_stakes, bank->vote_stakes_fork_id, iter_kind, iter ) ) {
++      fd_vote_stakes_ele_t ele[1];
++      fd_vote_stakes_iter_ele( vote_stakes, bank->vote_stakes_fork_id, iter_kind, iter, ele );
++      if( ele->rank==FD_VOTE_STAKES_ALPENGLOW_RANK_NULL ) continue;
++      if( !fd_bls_set_test( pass ? plan->final_set : plan->reward_set, (ulong)ele->rank ) ) continue;
++      fwrite( ele->pubkey.uc, 32UL, 1UL, f ); W( ele->stake );
++      keys[ key_cnt++ ] = ele->pubkey;
++      cnt++;
++    }
++    long end = ftell( f );
++    fseek( f, pos, SEEK_SET ); W( cnt ); fseek( f, end, SEEK_SET );
++  }
++
++  /* Accounts the footer writes, as they are after the block. */
++  fd_pubkey_t alpenclock; fd_alpenglow_pda( "alpenclock", &alpenclock );
++  uint post_cnt = (uint)( key_cnt+3UL ); W( post_cnt );
++  dump_acc( f, bank, accdb, &fd_sysvar_clock_id );
++  dump_acc( f, bank, accdb, &alpenclock );
++  dump_acc( f, bank, accdb, &plan->leader_vote_pubkey );
++  for( ulong i=0UL; i<key_cnt; i++ ) dump_acc( f, bank, accdb, keys+i );
++# undef W
++  fclose( f );
++}
+diff --git a/src/flamenco/alpenglow/fd_alpenglow.h b/src/flamenco/alpenglow/fd_alpenglow.h
+index 932dbb58d0..fdb4322a11 100644
+--- a/src/flamenco/alpenglow/fd_alpenglow.h
++++ b/src/flamenco/alpenglow/fd_alpenglow.h
+@@ -203,6 +203,12 @@ fd_alpenglow_rewards_apply( fd_bank_t *               bank,
+                             fd_footer_cache_t *       cache,
+                             fd_block_footer_t const * footer );
+ 
++void
++fd_alpenglow_dump_footer( fd_bank_t *               bank,
++                          fd_accdb_t *              accdb,
++                          fd_block_footer_t const * footer,
++                          char const *              path );
++
+ FD_PROTOTYPES_END
+ 
+ #endif /* HEADER_fd_src_flamenco_alpenglow_fd_alpenglow_h */
+diff --git a/src/flamenco/runtime/fd_hashes.c b/src/flamenco/runtime/fd_hashes.c
+index 27131465a5..6c157eb794 100644
+--- a/src/flamenco/runtime/fd_hashes.c
++++ b/src/flamenco/runtime/fd_hashes.c
+@@ -3,6 +3,19 @@
+ #include "../../ballet/sha256/fd_sha256.h"
+ #include "../capture/fd_capture_ctx.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++int fd_hashes_trace = 0; /* svm-replay: log every account hashed while set */
++static void
++trace_account( uchar const * pubkey, ulong lamports, ulong data_len ) {
++  static FILE * f = NULL;
++  if( !f ) { char const * path = getenv( "FD_TRACE_LTHASH" ); if( !path ) return; f = fopen( path, "a" ); if( !f ) return; }
++  char line[ 128 ]; int n = 0;
++  for( ulong i=0UL; i<32UL; i++ ) n += snprintf( line+n, sizeof(line)-(ulong)n, "%02x", pubkey[ i ] );
++  n += snprintf( line+n, sizeof(line)-(ulong)n, " %lu %lu\n", lamports, data_len );
++  fwrite( line, 1UL, (ulong)n, f ); fflush( f );
++}
++
+ static fd_blake3_t *
+ account_lthash_init( fd_blake3_t * b3,
+                      uchar const   pubkey[ static FD_HASH_FOOTPRINT ],
+@@ -17,6 +30,7 @@ account_lthash_init( fd_blake3_t * b3,
+   fd_blake3_append( b3, &lamports, sizeof( ulong ) );
+   fd_blake3_append( b3, data, data_len );
+   fd_blake3_append( b3, &executable_flag, sizeof( uchar ) );
++  if( FD_UNLIKELY( fd_hashes_trace ) ) trace_account( pubkey, lamports, data_len );
+   fd_blake3_append( b3, owner, FD_HASH_FOOTPRINT );
+   fd_blake3_append( b3, pubkey, FD_HASH_FOOTPRINT );
+   return b3;
+diff --git a/src/flamenco/runtime/tests/fd_dump_pb.c b/src/flamenco/runtime/tests/fd_dump_pb.c
+index 8e036dc03e..be922d4607 100644
+--- a/src/flamenco/runtime/tests/fd_dump_pb.c
++++ b/src/flamenco/runtime/tests/fd_dump_pb.c
+@@ -8,6 +8,8 @@
+ #include "../fd_bank.h"
+ #include "../fd_runtime.h"
+ #include "../fd_alut.h"
++#include "../../alpenglow/fd_alpenglow.h"
++#include "../../rewards/fd_epoch_inflation_account.h"
+ #include "../program/fd_precompiles.h"
+ #include "../fd_runtime_stack_tmpl.h"
+ #include "../sysvar/fd_sysvar_stake_history.h"
+@@ -548,7 +550,7 @@ add_lut_accounts_to_dumped_accounts( fd_accdb_t *                accdb,
+ 
+   /* Decode the ALUT account and dump all pubkeys within the lookup
+      table. */
+-  if( lut_account.data_len<FD_LOOKUP_TABLE_META_SIZE || (lut_account.data_len&0x1fUL) ) {
++  if( lut_account.data_len<FD_LOOKUP_TABLE_META_SIZE || ((lut_account.data_len-FD_LOOKUP_TABLE_META_SIZE)&0x1fUL) ) {
+     fd_accdb_unread_one( accdb, &lut_account );
+     return;
+   }
+@@ -638,6 +640,13 @@ create_block_context_protobuf_from_block( fd_block_dump_ctx_t * dump_ctx,
+     }
+   }
+ 
++  { /* svm-replay: accounts the footer reads */
++    fd_pubkey_t k;
++    fd_alpenglow_pda( "alpenclock",  &k ); add_account_to_dumped_accounts( dumped_accounts, &k );
++    fd_alpenglow_pda( "carlgration", &k ); add_account_to_dumped_accounts( dumped_accounts, &k );
++    k = fd_epoch_inflation_account_address(); add_account_to_dumped_accounts( dumped_accounts, &k );
++  }
++
+   /* Dump sysvars */
+   for( ulong i=0UL; i<num_sysvar_entries; i++ ) {
+     add_account_to_dumped_accounts( dumped_accounts, fd_dump_sysvar_ids[i] );
+@@ -654,7 +663,7 @@ create_block_context_protobuf_from_block( fd_block_dump_ctx_t * dump_ctx,
+        !fd_stake_delegations_iter_done( iter );
+        fd_stake_delegations_iter_next( iter ) ) {
+     fd_stake_delegation_t const * stake_delegation = fd_stake_delegations_iter_ele( iter );
+-    add_account_to_dumped_accounts( dumped_accounts, &stake_delegation->stake_account );
++    if( getenv( "FD_DUMP_STAKE_ACCOUNTS" ) ) add_account_to_dumped_accounts( dumped_accounts, &stake_delegation->stake_account );
+   }
+   fd_stake_delegations_view_end( stake_delegations,
+                                  stake_delegations_history,
+@@ -679,6 +688,8 @@ create_block_context_protobuf_from_block( fd_block_dump_ctx_t * dump_ctx,
+     fd_vote_stakes_ele_t ele[1];
+     fd_vote_stakes_iter_ele( vote_stakes, fork_id, FD_VOTE_STAKES_ITER_T_1, iter, ele );
+     add_account_to_dumped_accounts( dumped_accounts, &ele->pubkey );
++    add_account_to_dumped_accounts( dumped_accounts, &ele->node_account );
++    add_account_to_dumped_accounts( dumped_accounts, &ele->block_collector );
+ 
+     fd_exec_test_prev_vote_account_t * acc = &va_t1[ va_t1_cnt++ ];
+     fd_memcpy( acc->address,     &ele->pubkey,       sizeof(fd_pubkey_t) );
+@@ -708,6 +719,8 @@ create_block_context_protobuf_from_block( fd_block_dump_ctx_t * dump_ctx,
+     fd_vote_stakes_ele_t ele[1];
+     fd_vote_stakes_iter_ele( vote_stakes, fork_id, FD_VOTE_STAKES_ITER_T_2, iter, ele );
+     add_account_to_dumped_accounts( dumped_accounts, &ele->pubkey );
++    add_account_to_dumped_accounts( dumped_accounts, &ele->node_account );
++    add_account_to_dumped_accounts( dumped_accounts, &ele->block_collector );
+ 
+     fd_exec_test_prev_vote_account_t * acc = &va_t2[ va_t2_cnt++ ];
+     fd_memcpy( acc->address,     &ele->pubkey,       sizeof(fd_pubkey_t) );
+@@ -779,6 +792,31 @@ create_block_context_protobuf_from_block( fd_block_dump_ctx_t * dump_ctx,
+     fd_accdb_unread_one( accdb, &acc );
+   }
+ 
++  { /* svm-replay: post-state of the same accounts, as the block left them */
++    char const * dir = getenv( "FD_DUMP_POST_DIR" );
++    if( dir ) {
++      char path[ PATH_MAX ];
++      snprintf( path, PATH_MAX, "%s/block-%lu.post", dir, bank->f.slot );
++      FILE * pf = fopen( path, "wb" );
++      if( pf ) {
++        for( fd_dump_account_key_iter_t * iter = fd_dump_account_key_iter_init( dumped_accounts_iter_, dumped_accounts );
++             !fd_dump_account_key_iter_done( iter );
++             fd_dump_account_key_iter_next( iter ) ) {
++          fd_pubkey_t const * pubkey = fd_dump_account_key_iter_ele( iter );
++          fd_acc_t acc = fd_accdb_read_one( accdb, bank->accdb_fork_id, pubkey->uc );
++          ulong lamports = acc.lamports; ulong len = lamports ? acc.data_len : 0UL; uchar ex = lamports ? (uchar)!!acc.executable : 0;
++          uchar z[32] = {0};
++          fwrite( pubkey->uc, 32UL, 1UL, pf ); fwrite( &lamports, 8UL, 1UL, pf );
++          fwrite( lamports ? acc.owner : z, 32UL, 1UL, pf );
++          fwrite( &ex, 1UL, 1UL, pf ); fwrite( &len, 8UL, 1UL, pf );
++          if( len ) fwrite( acc.data, 1UL, len, pf );
++          fd_accdb_unread_one( accdb, &acc );
++        }
++        fclose( pf );
++      }
++    }
++  }
++
+   /* BlockContext -> bank */
+   block_context->has_bank = true;
+   fd_exec_test_block_bank_t * block_bank = &block_context->bank;
