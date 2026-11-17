@@ -1,0 +1,34 @@
+{
+  "artifact": "spl_p_token-1.0.0.so",
+  "sha256": "8190d3f7ceb6cb7a7a8d8924bff89f9f611e15ce1f806f2b6237f3311a98f697",
+  "artifact_repository": "https://github.com/anza-xyz/agave",
+  "artifact_commit": "e2e0c9e72d848aa53cb4b4139ba81efb662fb92f",
+  "artifact_path": "program-binaries/src/programs/spl_p_token-1.0.0.so",
+  "program_id": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "deployed_binary_identity_verified": false,
+  "source_inspected_repository": "https://github.com/solana-program/token",
+  "source_inspected_commit": "57bd873fdec3f6c7585068b190f6122e998cd4df",
+  "source_matches_artifact_verified": false,
+  "svm_base_commit": "04e8842cdcc3c3dcbbe0d3ca9bae40fa929d9f53",
+  "full_no_loss_proof": false,
+  "transfer_block": {
+    "text_pc": 5183,
+    "words": [
+      "0x231f",
+      "0xa0317b",
+      "0x29a81379",
+      "0x230f",
+      "0x29a8317b"
+    ]
+  },
+  "open_obligations": [
+    "reachable-state initialization and supply invariant",
+    "all instruction paths and dispatch",
+    "owner/delegate/multisig authorization including system/incinerator exceptions",
+    "account serialization, aliasing, memory separation, and deserialization",
+    "ELF loading and relocation connection to the complete program theorem",
+    "wrapped SOL lifecycle, rent changes, and backing invariant",
+    "batch instructions and arbitrary transaction sequences",
+    "production-validator equivalence and deployed-artifact identity"
+  ]
+}

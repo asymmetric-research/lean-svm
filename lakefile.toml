@@ -26,3 +26,7 @@ roots = ["Svm.Conformance", "Svm.Harness"]
 [[lean_exe]]
 name = "svm-test"
 root = "Main"
+
+[[lean_exe]]
+name = "p-token-check"
+root = "PTokenMain"
