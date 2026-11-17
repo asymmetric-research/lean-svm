@@ -55,6 +55,53 @@ def main (args : List String) : IO UInt32 := do
     let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 30
     let t ← runDir "block" dir BlockTest.check (showMax := shown)
     return if t.failed == 0 && t.total > 0 then 0 else 1
+  | ["mainnet", dir] => do
+    -- Blocks dumped from a ledger replay: `block-<slot>.blockctx` with its
+    -- `block-<slot>.footer`.
+    let names := (← System.FilePath.readDir dir).map (·.fileName) |>.filter (·.endsWith ".blockctx")
+    let names := names.qsort (· < ·)
+    let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 12
+    let par := ((← IO.getEnv "SVM_PAR").bind String.toNat?).getD 8
+    let mut failed := 0
+    let mut skipped := 0
+    let mut rest := names.toList
+    while !rest.isEmpty do
+      let batch := rest.take par
+      rest := rest.drop par
+      let mut tasks := #[]
+      for n in batch do
+        let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
+        let side ← IO.FS.readBinFile (dir ++ "/" ++ (n.dropRight ".blockctx".length) ++ ".footer")
+        let postPath := dir ++ "/" ++ (n.dropRight ".blockctx".length) ++ ".post"
+        let post ← if ← System.FilePath.pathExists postPath then some <$> IO.FS.readBinFile postPath else pure none
+        tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.check ctx side post)
+      for (n, t) in tasks do
+        match t.get with
+        | .error e => skipped := skipped + 1; IO.eprintln s!"skip {n}: {e}"
+        | .ok errs =>
+          if errs.isEmpty then IO.println s!"ok {n}"
+          else
+            failed := failed + 1
+            IO.eprintln s!"FAIL {n}:"
+            for e in errs.toList.take shown do IO.eprintln s!"  {e}"
+      (← IO.getStdout).flush
+    IO.println s!"mainnet: {names.size} blocks, {failed} mismatches, {skipped} skipped"
+    return if failed == 0 && skipped == 0 && names.size > 0 then 0 else 1
+  | ["mainnet-trace", ctxPath, sidePath, txDir] => do
+    -- Find where a dumped block and the model part ways: `txDir` holds the
+    -- transaction fixtures Firedancer dumped for the same slot.
+    let mut pre : Std.HashMap ByteArray (Array AcctState) := {}
+    for e in ← System.FilePath.readDir txDir do
+      match MainnetBlock.fixturePre (← IO.FS.readBinFile e.path) with
+      | .ok (sig, accts) => pre := pre.insert sig accts
+      | .error err => IO.eprintln s!"{e.fileName}: {err}"
+    IO.println s!"{pre.size} transaction fixtures"
+    match MainnetBlock.traceBlock (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) pre with
+    | .error e => IO.eprintln s!"error: {e}"; return 1
+    | .ok lines =>
+      for l in lines.toList.take 60 do IO.println l
+      IO.println s!"{lines.size} lines"
+      return 0
   | ["blockdump", src, dst] => do
     -- Post-states of the block fixtures in `src`, for `gen_chain.py`.
     IO.FS.createDirAll dst

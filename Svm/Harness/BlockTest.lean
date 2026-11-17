@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import Svm.Harness.TxnTest
 
 /-!
@@ -28,12 +29,26 @@ structure Run where
   keys : Array Pubkey
   leaderStakes : Array VoteStake
   epochSchedule : ByteArray
+  /-- What the probe reported, transaction by transaction. -/
+  trace : Array String := #[]
 
-def run (bytes : ByteArray) : Except String Run := do
-  let some fx := Pb.decode bytes | throw "undecodable fixture"
-  let some input := fx.sub 2 | throw "bad input"
-  if !fx.has 3 then throw "noeffects: fixture has no effects"
-  let some out := fx.sub 3 | throw "bad output"
+/-- A block context, parsed: the bank before the slot and the block. -/
+structure Setup where
+  bank : SlotBank
+  txns : Array Txn
+  /-- First signature of each transaction. -/
+  sigs : Array ByteArray
+  /-- The block hash. -/
+  poh : ByteArray
+  keys : Array Pubkey
+  leaderStakes : Array VoteStake
+  epochSchedule : ByteArray
+
+/-- Execute a block context.  `ownParent`: the harness makes the bank its
+own parent, so lookup tables and program data are read as the previous
+transaction left them; a real block reads them as of the end of the parent
+slot.  `footer`: the block footer, if the block has one. -/
+def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup := do
   let some bankm := input.sub 6 | throw "bad bank"
   let some fmsg := bankm.sub 16 | throw "bad features"
   let features ← parseFeatures fmsg
@@ -41,12 +56,11 @@ def run (bytes : ByteArray) : Except String Run := do
     throw s!"baseline: fixture disables {repr features.baselineViolations}, active on mainnet"
   let some acctMsgs := input.subs 2 | throw "bad accounts"
   let accts ← acctMsgs.mapM parseAcct
-  let store (k : Pubkey) : Option Account :=
-    match accts.find? (·.address = k) with
-    | some a => if a.lamports = 0 then none else
-        some { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner
-               executable := a.executable }
-    | none => none
+  let table : Std.HashMap ByteArray Account := accts.foldr (init := {}) fun a t =>
+    if a.lamports = 0 then t.erase a.address.bytes else
+      t.insert a.address.bytes { lamports := a.lamports, data := a.data.getD ByteArray.empty
+                                 owner := a.owner, executable := a.executable }
+  let store (k : Pubkey) : Option Account := table[k.bytes]?
   let some rent := (store Pubkey.sysvarRent).map (·.data) | throw "fixture lacks rent"
   let some epochSchedule := (store Pubkey.sysvarEpochSchedule).map (·.data)
     | throw "fixture lacks an epoch schedule"
@@ -77,7 +91,11 @@ def run (bytes : ByteArray) : Except String Run := do
       lthash := bankm.bytes 12
       parentBankHash := bankm.bytes 11
       parentSignatureCount := bankm.nat 13
-      leaderStakes }
+      leaderStakes
+      -- A dumped block does not carry the hard forks; the last restart slot
+      -- the parent stored stands in for them.
+      hardForks := if ownParent then [] else
+        ((store Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map (loadLE ·.data 0 8) }
   if bank.lthash.size ≠ LtHash.size || bank.parentBankHash.size ≠ 32 then throw "bad parent hashes"
   if bank.slot = 0 then throw "unmodelled: genesis slot"
   if bank.epoch ≠ bank.parentEpoch then throw "unmodelled: new epoch"
@@ -85,21 +103,43 @@ def run (bytes : ByteArray) : Except String Run := do
     throw "unmodelled: feature activation before a new epoch"
   if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
     throw "unmodelled: partitioned epoch rewards"
-  let poh := bankm.bytes 10
+  return { bank, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
+           keys := accts.map (·.address), leaderStakes, epochSchedule }
+
+def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
+    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
+    Except String Run := do
+  let { bank, txns, sigs, poh, keys, leaderStakes, epochSchedule } ← setupCtx input ownParent
   -- The harness makes the bank its own parent, so lookup tables and program
   -- data are read as the previous transaction left them, not as of the end
   -- of the parent slot.  The block is therefore run step by step here
   -- (`executeBlock` composes the same steps with a fixed parent state).
   let some prepared := bank.prepare
     | throw "unmodelled: block not executable (malformed sysvars)"
-  let (b, results) := txns.foldl (init := (prepared, (#[] : Array TxnOutcome))) fun (b, rs) tx =>
-    let r := executeTxn { b.toBank with parentAccount := b.account } tx
-    (b.commit tx r, rs.push r)
+  let (b, results, trace) := (txns.zipIdx).foldl
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String))) fun (b, rs, tr) (tx, i) =>
+    let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
+    let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
+    let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
+    (b.commit tx r, rs.push r, tr)
   if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
+  let b ← match footer with
+    | none => pure b
+    | some f => match Alpenglow.apply b f with
+      | .error gap => throw s!"unmodelled: {gap}"
+      | .ok none => throw "unmodelled: block not executable (no clock for the footer)"
+      | .ok (some b) => pure b
   let some (b, bankHash) := b.finalize poh
     | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
   return { out, o := { bank := b, bankHash, results := results.toList }
-           keys := accts.map (·.address), leaderStakes, epochSchedule }
+           keys, leaderStakes, epochSchedule, trace }
+
+def run (bytes : ByteArray) : Except String Run := do
+  let some fx := Pb.decode bytes | throw "undecodable fixture"
+  let some input := fx.sub 2 | throw "bad input"
+  if !fx.has 3 then throw "noeffects: fixture has no effects"
+  let some out := fx.sub 3 | throw "bad output"
+  runCtx input out
 
 def check (bytes : ByteArray) : Except String (Array String) := do
   let { out, o, leaderStakes, epochSchedule, .. } ← run bytes
