@@ -28,15 +28,15 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
 | Curve syscalls at the edges of the point encodings (BN254, BLS12-381, curve25519) | generated (`gen_curve.py`), 3000 fixtures | 3000 / 3000 |
+| Modular exponentiation syscall: arithmetic, padded encodings, CU boundaries, memory faults and output aliasing | generated (`gen_big_mod_exp.py`), Firedancer as oracle | 1220 / 1220, none skipped |
 | Transaction rules at their boundaries: fee payer, blockhash age, durable nonces and their rollback, compute budget | generated (`gen_txn.py`), 6000 fixtures | 6000 / 6000 |
 | Mainnet transactions: every transaction of slots 459 690 635 to 459 691 200 (567 slots after a snapshot), dumped by Firedancer during a backtest whose bank hashes all matched | Firedancer `[capture] dump_txn_as_fixture` on a mainnet ledger, 360 108 fixtures | 360 108 / 360 108, none skipped |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
 Skipped fixtures reach a part of the runtime the model does not define
 yet; the executor reports this explicitly (`InstrOutcome.unmodelled`) and
-never approximates.  Not modelled yet: `sol_big_mod_exp` and the secp256r1
-curve syscalls (neither has a feature account on mainnet), the zk ElGamal
-proof program, the V5 vote state (SIMD-0674), and everything that happens
+never approximates.  Not modelled yet: the secp256r1 curve syscalls, the zk
+ElGamal proof program, the V5 vote state (SIMD-0674), and everything that happens
 when a slot starts a new epoch (feature activation, stake activation,
 rewards and their partitioned distribution).
 
@@ -94,6 +94,10 @@ come from Firedancer's own fuzz harness (`libfd_exec_sol_compat.so`):
 * `gen_txn.py`: small system-program transactions at the boundaries of the
   fee, rent, age, nonce and compute budget rules;
 * `gen_curve.py`: the curve syscalls at the edges of the point encodings;
+* `gen_big_mod_exp.py`: modular exponentiation with 220 deterministic
+  boundary cases and 1000 random cases (seed 1), including empty operands,
+  exponent padding, maximum lengths, invalid moduli, CU exhaustion, memory
+  faults, output aliasing and validation order;
 * `gen_block.py`: public block fixtures with the per-slot state varied (fee
   rate governor, sysvar balances and contents, missing sysvar accounts, the
   incinerator, the blockhash queue, the accounts of the possible leaders).

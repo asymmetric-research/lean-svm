@@ -4,6 +4,7 @@ import Svm.Spec.Syscall.Secp256k1
 import Svm.Spec.Syscall.Curve
 import Svm.Spec.Syscall.AltBn128
 import Svm.Spec.Syscall.Poseidon
+import Svm.Spec.Syscall.BigModExp
 import Svm.Spec.Syscall.Runtime
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Syscall.Cpi
@@ -48,6 +49,7 @@ def table (invoke : Invoker) : List (String × Syscall) :=
     ("sol_alt_bn128_group_op", altBn128GroupOp),
     ("sol_alt_bn128_compression", altBn128Compression),
     ("sol_poseidon", poseidon),
+    ("sol_big_mod_exp", bigModExp),
     ("sol_create_program_address", createProgramAddress),
     ("sol_try_find_program_address", tryFindProgramAddress),
     ("sol_get_clock_sysvar", getClock),
@@ -65,7 +67,7 @@ def table (invoke : Invoker) : List (String × Syscall) :=
     ("sol_invoke_signed_rust", invokeSigned .rust invoke) ]
 
 def unmodelled : List String :=
-  [ "sol_big_mod_exp" ]
+  []
 
 def byName? (invoke : Invoker) (name : String) : Option Syscall :=
   ((table invoke).find? (·.1 == name)).map (·.2)
