@@ -81,6 +81,9 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
   let bank : SlotBank :=
     { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
       account := store, parentAccount := store, rent, epochSchedule
+      -- The fixture harness starts with 400 ms limits and the supplied
+      -- genesis duration; feature reductions replace both when effective.
+      slotParamsDefault := { nsPerSlot := loadLE (bankm.bytes 7) 0 16 }
       blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2)
       feeRateGovernor :=
         { targetLamportsPerSignature := frg.nat 1, targetSignaturesPerSlot := frg.nat 2

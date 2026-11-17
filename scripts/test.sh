@@ -6,4 +6,5 @@ cd "$(dirname "$0")/.."
 FD="${1:?usage: scripts/test.sh <path to firedancer checkout>}"
 scripts/check_layers.sh
 lake build
+scripts/test_slot_limits.sh "$FD"
 .lake/build/bin/svm-test instr "$FD/src/flamenco/vm/instr_test"

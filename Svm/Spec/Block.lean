@@ -53,6 +53,8 @@ structure SlotBank where
   rent : ByteArray
   /-- Bincode `EpochSchedule`. -/
   epochSchedule : ByteArray
+  /-- Genesis slot parameters, before feature-driven reductions. -/
+  slotParamsDefault : SlotParams := {}
   /-- Recent blockhashes with their lamports per signature, oldest first. -/
   blockhashQueue : Array (ByteArray × Nat)
   feeRateGovernor : FeeRateGovernor
@@ -78,45 +80,6 @@ structure SlotBank where
   signatureCount : Nat := 0
   executionFees : Nat := 0
   priorityFees : Nat := 0
-
-namespace EpochSchedule
-
-/-- `MINIMUM_SLOTS_PER_EPOCH`. -/
-def minSlotsPerEpoch : Nat := 32
-
-def slotsPerEpoch (s : ByteArray) : Nat := loadLE s 0 8
-def leaderScheduleSlotOffset (s : ByteArray) : Nat := loadLE s 8 8
-def firstNormalEpoch (s : ByteArray) : Nat := loadLE s 17 8
-def firstNormalSlot (s : ByteArray) : Nat := loadLE s 25 8
-
-/-- Firedancer `fd_slot_to_epoch`: during warmup epochs double in length,
-starting at 32 slots. -/
-def epochOf (s : ByteArray) (slot : Nat) : Nat :=
-  if slot < firstNormalSlot s then
-    Nat.log2 (minSlotsPerEpoch + slot) + 1 - Nat.log2 minSlotsPerEpoch - 1
-  else if slotsPerEpoch s = 0 then firstNormalEpoch s
-  else firstNormalEpoch s + (slot - firstNormalSlot s) / slotsPerEpoch s
-
-/-- Firedancer `fd_slot_to_leader_schedule_epoch`. -/
-def leaderScheduleEpochOf (s : ByteArray) (slot : Nat) : Nat :=
-  if slot < firstNormalSlot s then epochOf s slot + 1
-  else if slotsPerEpoch s = 0 then firstNormalEpoch s
-  else firstNormalEpoch s
-    + (slot - firstNormalSlot s + leaderScheduleSlotOffset s) % 2 ^ 64 / slotsPerEpoch s
-
-/-- Firedancer `fd_epoch_slot0`: the first slot of an epoch. -/
-def firstSlotOf (s : ByteArray) (epoch : Nat) : Nat :=
-  if epoch ≤ firstNormalEpoch s then
-    min ((2 ^ epoch - 1) * minSlotsPerEpoch) (2 ^ 64 - 1)
-  else min ((epoch - firstNormalEpoch s) * slotsPerEpoch s + firstNormalSlot s) (2 ^ 64 - 1)
-
-/-- Firedancer `fd_epoch_slot_cnt`: the number of slots of an epoch. -/
-def slotsIn (s : ByteArray) (epoch : Nat) : Nat :=
-  if epoch < firstNormalEpoch s then
-    (if epoch + 5 < 64 then 2 ^ (epoch + 5) else 2 ^ 64 - 1)
-  else slotsPerEpoch s
-
-end EpochSchedule
 
 namespace SlotBank
 
@@ -161,6 +124,10 @@ def toppedUp (b : SlotBank) (a : Account) : Account :=
 
 def epoch (b : SlotBank) : Nat := EpochSchedule.epochOf b.epochSchedule b.slot
 def parentEpoch (b : SlotBank) : Nat := EpochSchedule.epochOf b.epochSchedule b.parentSlot
+
+/-- Effective parameters for this slot, including delayed reductions. -/
+def slotParams (b : SlotBank) : SlotParams :=
+  SlotParams.atSlot b.slotParamsDefault b.features b.epochSchedule b.slot
 
 /-! ## Prepare -/
 
@@ -302,7 +269,7 @@ def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : SlotBank :=
     let b := b.commitAccounts tx.numSignatures o
     let writable := (List.range o.keys.size).filterMap fun i =>
       if o.writable.getD i false then o.keys[i]? else none
-    match b.cost.tryAdd b.features writable (txnCost b.features tx o) with
+    match b.cost.tryAdd b.features b.slotParams writable (txnCost b.features tx o) with
     | some cost => { b with cost }
     | none => { b with costExceeded := true }
 

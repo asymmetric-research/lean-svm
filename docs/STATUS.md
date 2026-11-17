@@ -24,6 +24,7 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Signature precompiles (ed25519, secp256k1, secp256r1), curve arithmetic in pure Lean | `instr/precompile` | 19 292 / 19 292 |
 | CPI and program execution in the three account-mapping modes; loader instructions that get past their first check | generated, Firedancer as oracle (`scripts/gen_oracles.sh`), 35 948 fixtures | 35 948 / 35 948 |
 | Blocks within an epoch: slot sysvars, transaction commit, cost limits, leader schedule, fee payout, accounts lattice hash, bank hash | `block` fixtures | 539 match, 72 skipped (68 unmodelled, 4 baseline) |
+| Slot-time reductions and cost admission: delayed activation, warmup epochs, all gate combinations, custom genesis durations, 100M scaling and exact limit boundaries | Firedancer's slot-parameter lookup and cost tracker (`scripts/test_slot_limits.sh`) | 26 880 / 26 880 |
 | Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 27 000 fixtures | 26 628 match, 372 skipped (V5 vote state) |
 | Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
@@ -57,6 +58,16 @@ with `gen_chain.py`: the model's state after a block is given to Firedancer
 as the pre-state of a following block, and `svm-test chain` runs both
 blocks through `executeBlocks` and compares the second bank hash with
 Firedancer's (534 pairs match, 1 skipped).
+
+Slot cost limits use the effective 400/350/300/250/200 ms parameters.
+Reduction gates take effect at the next epoch boundary; `FeatureSet.activationSlot`
+supplies their activation history (fixture feature lists activate at zero).
+The 100M feature scales block and writable-account compute limits only.
+`scripts/test_slot_limits.sh <firedancer>` compiles the reference C functions,
+compares their parameters and cost-admission decisions, and checks that
+`SlotBank.commit` enforces the selected block limit. It also runs in `scripts/test.sh`.
+The oracle detects mutations that remove the epoch delay, make commit use
+the default limits, or incorrectly apply 100M scaling to the data-size limit.
 
 Fixtures are replayed in parallel (one task per fixture, results in file
 order); `LEAN_NUM_THREADS` sets the number of threads.
@@ -143,8 +154,9 @@ Mutants that still survive, with the reason as argued (not proved):
   are equivalent to the model: leaving out validators without stake (they
   are never drawn), and the fee split for an odd signature fee (it is
   always a multiple of 5000).
-* Cost model: the four block limits and the costs of a transaction without
-  effect and of secp256k1 signatures are not reached by any block fixture.
+* Cost model: the limits are covered by the direct slot-limit oracle above,
+  but are not reached by the block fixtures. The costs of a transaction without
+  effect and of secp256k1 signatures are also not reached by any block fixture.
 * Crypto syscalls, after `gen_curve.py` (off-subgroup points, coordinates
   of `p` or more, flag bits, scalars at the group order, wrong lengths,
   both byte orders; it killed 6 of 9 mutants the public fixtures left):

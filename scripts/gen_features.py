@@ -51,14 +51,17 @@ out.append("end Feature\n")
 out.append("""/-- The set of active feature gates. -/
 structure FeatureSet where
   active : Feature → Bool
+  /-- Activation slot of an active gate. Fixture feature lists activate at
+  slot zero; replay callers can supply the actual activation history. -/
+  activationSlot : Feature → Nat := fun _ => 0
 
 namespace FeatureSet
 
-def none : FeatureSet := ⟨fun _ => false⟩
+def none : FeatureSet := { active := fun _ => false }
 
-def all : FeatureSet := ⟨fun _ => true⟩
+def all : FeatureSet := { active := fun _ => true }
 
-def ofList (fs : List Feature) : FeatureSet := ⟨fun f => fs.contains f⟩
+def ofList (fs : List Feature) : FeatureSet := { active := fun f => fs.contains f }
 
 end FeatureSet
 

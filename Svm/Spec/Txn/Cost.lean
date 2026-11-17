@@ -1,4 +1,5 @@
 import Svm.Spec.Txn.Execute
+import Svm.Spec.SlotParams
 
 /-!
 # Transaction cost
@@ -31,11 +32,6 @@ def instrDataBytesPerUnit : Nat := 4
 def accountDataCostPageSize : Nat := 32 * 1024
 /-- Cost of one such page. -/
 def accountDataPageCost : Nat := 8
-
-/-- Block limits (the 400 ms slot parameters). -/
-def maxBlockUnits : Nat := 60000000
-def maxWritableAccountUnits : Nat := 24000000
-def maxBlockAccountsDataSizeDelta : Nat := 100000000
 
 structure TxnCost where
   /-- Sum of the cost components. -/
@@ -110,22 +106,25 @@ structure CostTracker where
 
 namespace CostTracker
 
-def blockCostLimit (features : FeatureSet) : Nat :=
-  if features.active .raise_block_limits_to_100m then maxBlockUnits * 100 / 60 else maxBlockUnits
+/-- `fd_cost_tracker_init`: the 100M feature scales the effective slot's
+compute limits, but does not scale its account-data allocation limit. -/
+def blockCostLimit (features : FeatureSet) (params : SlotParams) : Nat :=
+  if features.active .raise_block_limits_to_100m then min (params.maxBlockUnits * 100) (2 ^ 64 - 1) / 60
+  else params.maxBlockUnits
 
-def accountCostLimit (features : FeatureSet) : Nat :=
-  if features.active .raise_block_limits_to_100m then maxWritableAccountUnits * 100 / 60
-  else maxWritableAccountUnits
+def accountCostLimit (features : FeatureSet) (params : SlotParams) : Nat :=
+  if features.active .raise_block_limits_to_100m then min (params.maxWritableAccountUnits * 100) (2 ^ 64 - 1) / 60
+  else params.maxWritableAccountUnits
 
 /-- Firedancer `fd_cost_tracker_try_add_cost`: `none` if the transaction
 does not fit in the block.  `writable` are the accounts it may write. -/
-def tryAdd (t : CostTracker) (features : FeatureSet) (writable : List Pubkey) (c : TxnCost) :
+def tryAdd (t : CostTracker) (features : FeatureSet) (params : SlotParams) (writable : List Pubkey) (c : TxnCost) :
     Option CostTracker :=
-  let limit := accountCostLimit features
+  let limit := accountCostLimit features params
   let costOf (k : Pubkey) : Option Nat := (t.accountCost.find? (·.1 = k)).map (·.2)
-  if t.blockCost + c.units > blockCostLimit features then none
+  if t.blockCost + c.units > blockCostLimit features params then none
   else if c.units > limit then none
-  else if t.allocatedDataSize + c.allocatedDataSize > maxBlockAccountsDataSizeDelta then none
+  else if t.allocatedDataSize + c.allocatedDataSize > params.maxBlockAccountsDataSizeDelta then none
   else if writable.any fun k => (costOf k).any fun x => x + c.units > limit then none
   else
     some { blockCost := t.blockCost + c.units
