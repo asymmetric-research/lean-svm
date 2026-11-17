@@ -28,6 +28,7 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
 | Curve syscalls at the edges of the point encodings (BN254, BLS12-381, curve25519) | generated (`gen_curve.py`), 3000 fixtures | 3000 / 3000 |
+| Transaction rules at their boundaries: fee payer, blockhash age, durable nonces and their rollback, compute budget | generated (`gen_txn.py`), 6000 fixtures | 6000 / 6000 |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
 Skipped fixtures reach a part of the runtime the model does not define
@@ -89,6 +90,8 @@ come from Firedancer's own fuzz harness (`libfd_exec_sol_compat.so`):
 * `gen_vote.py`: a slot history, a clock and a vote account whose tower was
   built by voting on that history, then any vote program instruction that
   continues it, perturbed at the boundaries the program checks;
+* `gen_txn.py`: small system-program transactions at the boundaries of the
+  fee, rent, age, nonce and compute budget rules;
 * `gen_curve.py`: the curve syscalls at the edges of the point encodings;
 * `gen_block.py`: public block fixtures with the per-slot state varied (fee
   rate governor, sysvar balances and contents, missing sysvar accounts, the
@@ -146,15 +149,16 @@ Mutants that still survive, with the reason as argued (not proved):
   is equivalent to the model (the coordinate is out of range anyway).
 * Account rules: the 10 MiB size limit and the per-transaction growth limit
   of `canDataBeResized` are not reached.
-* Transactions (public `txn` fixtures only; no generator yet): the 64
-  account limit, "nonce already advanced", the exact blockhash age limit,
-  fee payers with data of a size other than 0 or 80, the fee payer's rent
-  check, the zero loaded size of the instructions sysvar and its writable
-  flag bit, the incinerator exemption, the unbalanced-transaction check, the
-  lookup table size limit, and the vote program's compute allowance are not
-  exercised.  Firedancer's `txn_will_fail` shortcut (it loads fewer accounts
-  when a transaction is certain to fail) is not modelled; it is argued, not
-  shown, to be unobservable.
+* Transactions, after `gen_txn.py` (it killed 14 of 19 mutants in rules the
+  public fixtures never reach: blockhash age, durable nonces, the fee
+  payer's rent check, the incinerator exemption, transactions without
+  effect): the 64 account limit needs an address lookup table to reach
+  (64 keys do not fit in a packet) and is not exercised, nor is a durable
+  nonce account that is not writable in the first generated set.  The
+  unbalanced-transaction check cannot be triggered through the programs
+  modelled so far.  Firedancer's `txn_will_fail` shortcut (it loads fewer
+  accounts when a transaction is certain to fail) is not modelled; it is
+  argued, not shown, to be unobservable.
 
 ## Conventions
 

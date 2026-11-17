@@ -29,6 +29,7 @@ TV="$(cd "${2:?}" && pwd)"
 OUT="${3:-$HOME/.cache/svm-lean/generated}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 VAS=virtual_address_space_adjustments
+TXN_TEMPLATE=0020f0a611cb3456c2101c3fab7faa48b51ecfc7_420478.fix
 DM=account_data_direct_mapping
 # First fixture of a directory (no pipe: `ls | head` dies of SIGPIPE under
 # pipefail).
@@ -81,6 +82,11 @@ $vote "$OUT/genvote-mainnet" 4000 3 =mainnet
 $vote "$OUT/genvote4" 3000 5 ~custom_commission_collector
 curve="python3 $here/tools/fd_oracle/gen_curve.py $FD $(first "$TV/syscall/fixtures/alt_bn128")"
 $curve "$OUT/gencurve" 3000 1
+# A transaction fixture that carries the rent, clock, slot hashes and recent
+# blockhashes sysvars.
+txn="python3 $here/tools/fd_oracle/gen_txn.py $FD $TV/txn/fixtures/$TXN_TEMPLATE"
+$txn "$OUT/gentxn" 3000 1 ~relax_fee_payer_constraint ~relax_post_exec_min_balance_check
+$txn "$OUT/gentxn2" 3000 2 ~relax_fee_payer_constraint ~relax_post_exec_min_balance_check ~define_ltds_fee_only_semantics
 blk="python3 $here/tools/fd_oracle/gen_block.py $FD $TV/block/fixtures"
 $blk "$OUT/genblock" 300 1 ~custom_commission_collector ~relax_post_exec_min_balance_check
 $blk "$OUT/genblock2" 3000 2 ~custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
@@ -88,6 +94,7 @@ $blk "$OUT/genblock3" 1500 3 ~custom_commission_collector ~relax_post_exec_min_b
 $blk "$OUT/genblock4" 1500 4 custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
 t="$here/.lake/build/bin/svm-test"
 for d in genvote genvote2 genvote3 genvote4 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
+for d in gentxn gentxn2; do "$t" txn "$OUT/$d" 2>&1 | tail -1; done
 "$t" syscall "$OUT/gencurve" 2>&1 | tail -1
 for d in genblock genblock2 genblock3 genblock4; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 # Second slots: the model's state after each public block becomes the input
