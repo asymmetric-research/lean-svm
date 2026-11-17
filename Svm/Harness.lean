@@ -11,3 +11,4 @@ import Svm.Harness.InstrExec
 import Svm.Harness.TxnTest
 import Svm.Harness.BlockTest
 import Svm.Harness.MainnetBlock
+import Svm.Harness.Bench

@@ -1,0 +1,29 @@
+# Block replay benchmark
+
+How long the model takes to replay a mainnet block and arrive at its bank
+hash.  One thread, one block per process.
+
+    python3 tools/bench/bench.py run --label "what changed" [--reps 3] [--perf]
+    python3 tools/bench/bench.py report        # writes bench/report.html
+    python3 tools/bench/bench.py list
+
+* `blocks.json` lists the blocks with their SHA-256.  The files are large
+  and live outside the repository, in `$SVM_BENCH_BLOCKS` or
+  `~/.cache/svm-lean/bench-blocks`.  They are block dumps made by Firedancer
+  with `tools/fd_oracle/replay_dump.patch` (`[capture] dump_block_to_pb`):
+  `block-<slot>.blockctx` and `block-<slot>.footer`.
+* `results/` holds one JSON file per run: the git commit, machine and
+  toolchain, the time of every phase per repetition, and per transaction the
+  fastest time seen, with its compute units and programs.  Runs are compared
+  by block name, so a block must not change under the same name.
+* `report.html` is generated from all of `results/`.  Pick a run and a
+  baseline; it shows the totals over time, the phases, each transaction's
+  time against its compute units, the cost per program and the slowest
+  transactions with their change against the baseline.
+
+A run checks the bank hash of every block.  A result with a mismatch is
+recorded and marked invalid: a faster model that computes something else is
+not an improvement.
+
+Times vary with the machine; compare runs from the same host.  `--cpu N`
+chooses the core the process is pinned to.

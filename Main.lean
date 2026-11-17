@@ -102,6 +102,11 @@ def main (args : List String) : IO UInt32 := do
       for l in lines.toList.take 60 do IO.println l
       IO.println s!"{lines.size} lines"
       return 0
+  | ["bench", ctxPath, sidePath] => do
+    -- Time one dumped mainnet block; JSON on standard output
+    -- (`tools/bench/bench.py`).
+    IO.println (← Bench.run (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath))
+    return 0
   | ["blockdump", src, dst] => do
     -- Post-states of the block fixtures in `src`, for `gen_chain.py`.
     IO.FS.createDirAll dst

@@ -1,0 +1,23 @@
+{
+ "source": "mainnet, dumped by Firedancer a99731d6f2 with tools/fd_oracle/replay_dump.patch from the snapshot at slot 459690634",
+ "blocks": [
+  {
+   "name": "typical-635",
+   "slot": 459690635,
+   "ctx": "block-459690635.blockctx",
+   "footer": "block-459690635.footer",
+   "ctx_sha256": "2126cd1dfb6fbe51650d05de86cc291deea7114800802a0e9c6d3b8884869a21",
+   "footer_sha256": "141700a08f89822e6ae9bca743788674ca42e9aa42d7bfccd6f873275a92b808",
+   "description": "446 transactions, about the median of the range; footer with a reward certificate (663 signers) and a finalization certificate"
+  },
+  {
+   "name": "empty-636",
+   "slot": 459690636,
+   "ctx": "block-459690636.blockctx",
+   "footer": "block-459690636.footer",
+   "ctx_sha256": "74d76ec80b67042e9684f9f1010524670fdf1a2cd62eae0e2b23f309188062e3",
+   "footer_sha256": "5919b8d025c2e1f8cdb86effa421a4d48529ffde21c9748693d5f5cfc8358c91",
+   "description": "no transactions; per-slot bookkeeping and a footer with a finalization certificate (452 signers)"
+  }
+ ]
+}
