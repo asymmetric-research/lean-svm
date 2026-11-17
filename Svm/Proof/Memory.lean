@@ -1,6 +1,34 @@
 import Svm.Spec.Sbpf.Memory
 
+/-! Little-endian fields and the effects of writes in the sBPF memory model. -/
+
 namespace Svm
+
+/-- Read an eight-byte little-endian field as an sBPF register value. -/
+def readU64LE (b : ByteArray) (off : Nat) : U64 := loadLE64 b off 8
+
+@[simp] theorem readU64LE_toNat (b : ByteArray) (off : Nat) :
+    (readU64LE b off).toNat = loadLE b off 8 :=
+  loadLE64_toNat b off 8 (by decide)
+
+/-- The VM's machine-word load equals the mathematical field reduced to 64 bits. -/
+theorem loadLE64_eq_ofNat (b : ByteArray) (off n : Nat) :
+    loadLE64 b off n = UInt64.ofNat (loadLE b off n) := by
+  induction n generalizing off with
+  | zero => rfl
+  | succ n ih => simp [loadLE64, loadLE, ih, UInt64.ofNat_add, UInt64.ofNat_mul]
+
+/-- The VM's in-place word store writes exactly the bytes of the specification. -/
+theorem storeLE64_eq_storeLE (b : ByteArray) (off : Nat) (v : U64) (n : Nat) :
+    storeLE64 b off v n = storeLE b off v.toNat n := by
+  induction n generalizing b off v with
+  | zero => rfl
+  | succ n ih =>
+    have low : v.toUInt8 = UInt8.ofNat (v.toNat % 256) := UInt8.toNat_inj.mp (by simp)
+    have high : (v >>> 8).toNat = v.toNat / 256 := by
+      rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+      rfl
+    rw [storeLE64, storeLE, ih, low, high]
 
 @[simp] theorem storeLE_size (b : ByteArray) (off value n : Nat) :
     (storeLE b off value n).size = b.size := by
@@ -14,6 +42,29 @@ private theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
   by_cases h : i < xs.size
   · rw [getElem!_pos xs i h, getElem!_pos (ByteArray.mk xs) i h]; rfl
   · rw [getElem!_neg xs i h, getElem!_neg (ByteArray.mk xs) i h]
+
+/-- A field wholly inside an extracted account-data slice has the same
+value at its absolute offset in the serialization buffer. -/
+theorem loadLE_extract (b : ByteArray) (start stop off n : Nat)
+    (h : off + n ≤ (b.extract start stop).size) :
+    loadLE (b.extract start stop) off n = loadLE b (start + off) n := by
+  induction n generalizing off with
+  | zero => rfl
+  | succ n ih =>
+    have hi : off < (b.extract start stop).size := by omega
+    have hb : start + off < b.size := by
+      rw [ByteArray.size_extract] at hi
+      omega
+    simp only [loadLE, getByte_eq, getElem!_pos (b.extract start stop) off hi,
+      getElem!_pos b (start + off) hb,
+      ByteArray.getElem_extract hi, ih (off + 1) (by omega), Nat.add_assoc]
+
+/-- Read a full register-sized field using an account-relative offset. -/
+theorem readU64LE_extract (b : ByteArray) (start stop off : Nat)
+    (bounds : off + 8 ≤ (b.extract start stop).size) :
+    readU64LE (b.extract start stop) off = readU64LE b (start + off) := by
+  apply UInt64.toNat_inj.mp
+  simpa only [readU64LE_toNat] using loadLE_extract b start stop off 8 bounds
 
 /-- Every byte outside the written interval is preserved. -/
 theorem getByte_storeLE_outside (b : ByteArray) (off value n i : Nat)
@@ -34,25 +85,125 @@ theorem loadLE_storeLE_disjoint (b : ByteArray) (w value nw r nr : Nat)
     simp only [loadLE]
     rw [getByte_storeLE_outside _ _ _ _ _ (by omega), ih _ (by omega)]
 
-/-- Reading an in-bounds little-endian write returns the original value
-when the value fits in the field. -/
+/-- An in-bounds write stores the low `n` bytes, including when a narrow
+field truncates its input. -/
+theorem loadLE_storeLE (b : ByteArray) (off value n : Nat) (hb : off+n ≤ b.size) :
+    loadLE (storeLE b off value n) off n = value % 256^n := by
+  induction n generalizing b off value with
+  | zero => rw [loadLE, Nat.pow_zero, Nat.mod_one]
+  | succ n ih =>
+    rw [storeLE, loadLE, getByte_storeLE_outside _ _ _ _ _ (Or.inl (by omega)),
+      getByte_eq, ByteArray.getElem!_set!_self _ _ _ (by omega),
+      ih _ _ _ (by rw [ByteArray.size_set!]; omega)]
+    have power : 256^(n+1) = 256 * 256^n := Nat.pow_succ'
+    rw [UInt8.toNat_ofNat', power, Nat.mod_mul (a := 256) (b := 256^n)]
+    simp
+
+/-- Reading an in-bounds write returns the original value when it fits. -/
 theorem loadLE_storeLE_self (b : ByteArray) (off value n : Nat)
     (hb : off+n ≤ b.size) (hfit : value < 256^n) :
     loadLE (storeLE b off value n) off n = value := by
-  induction n generalizing b off value with
-  | zero =>
-    change 0 = value
-    have : value < 1 := hfit
-    omega
-  | succ n ih =>
-    have hdiv : value/256 < 256^n :=
-      (Nat.div_lt_iff_lt_mul (by decide)).2 (by simpa only [Nat.pow_succ] using hfit)
-    rw [storeLE, loadLE, getByte_storeLE_outside _ _ _ _ _ (Or.inl (by omega)),
-      getByte_eq, ByteArray.getElem!_set!_self _ _ _ (by omega),
-      ih _ _ _ (by rw [ByteArray.size_set!]; omega) hdiv]
-    have hlo : (UInt8.ofNat (value % 256)).toNat = value % 256 := by
-      change (value % 256) % 256 = value % 256
-      exact Nat.mod_mod _ _
-    rw [hlo, Nat.mod_add_div]
+  rw [loadLE_storeLE _ _ _ _ hb, Nat.mod_eq_of_lt hfit]
 
+namespace Memory
+
+/-- Select the first input region whose reserved end lies past the address.
+The premises use region descriptors and work with copied or directly mapped data. -/
+theorem inputIdx_eq_of_bounds {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
+    (offset : Nat) (inside : offset < r.vaddrOffset + r.addressSpaceReserved)
+    (earlier : ∀ j < i, ∀ q : InputRegion, m.input[j]? = some q →
+      q.vaddrOffset + q.addressSpaceReserved ≤ offset) : m.inputIdx offset = i := by
+  obtain ⟨bound, eq⟩ := Array.getElem?_eq_some_iff.mp slot
+  have found : (m.input.findIdx? fun q => offset < q.vaddrOffset + q.addressSpaceReserved) = some i := by
+    apply Array.findIdx?_eq_some_iff_getElem.mpr
+    refine ⟨bound, by simpa [eq] using inside, ?_⟩
+    intro j hj
+    have h := earlier j hj _ (Array.getElem?_eq_some_getElem _ j (Nat.lt_trans hj bound))
+    simpa using h
+  simp [inputIdx, found]
+
+private theorem input_address_parts (off : Nat) (addrFits : off < 2^32) :
+    ((inputRegionStart + UInt64.ofNat off) >>> 32).toNat = 4 ∧
+    ((inputRegionStart + UInt64.ofNat off) &&& 0xffffffff).toNat = off := by
+  have addr : (inputRegionStart + UInt64.ofNat off).toNat = 4 * 2^32 + off := by
+    have base : inputRegionStart.toNat = 4 * 2^32 := by decide
+    rw [UInt64.toNat_add, base, UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  constructor
+  · rw [UInt64.toNat_shiftRight, addr, Nat.shiftRight_eq_div_pow]
+    change (4 * 2^32 + off) / 2^32 = 4
+    omega
+  · rw [UInt64.toNat_and, addr]
+    change (4 * 2^32 + off) &&& (2^32 - 1) = off
+    rw [Nat.and_two_pow_sub_one_eq_mod]
+    omega
+
+/-- Translate an account-relative field in a selected input region. Bounds
+use the region's current data length, and only writes require permission. -/
+theorem translate_input {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
+    (cfg : MemCfg) (off n : Nat) (write : Bool) (addrFits : r.vaddrOffset + off < 2^32)
+    (selected : m.inputIdx (r.vaddrOffset + off) = i) (room : off + n ≤ r.data.size)
+    (perm : write = true → r.writable = true) :
+    m.translate cfg (inputRegionStart + UInt64.ofNat (r.vaddrOffset + off)) n write =
+      some ⟨.input i, off⟩ := by
+  obtain ⟨seg, low⟩ := input_address_parts _ addrFits
+  have fits : ¬ r.data.size - off < n := by omega
+  cases write <;>
+    simp_all [translate, -UInt64.toNat_shiftRight, -UInt64.toNat_and]
+
+/-- Read back a write in any existing input region. `off` is relative to
+the region returned by address translation. -/
+theorem load_store_input {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
+    (off n : Nat) (v : U64) (bounds : off + n ≤ r.data.size) :
+    (m.store ⟨.input i, off⟩ n v).load ⟨.input i, off⟩ n = UInt64.ofNat (v.toNat % 256^n) := by
+  simp [load, store, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+    loadLE_storeLE _ _ _ _ bounds]
+
+/-- A translated store preserves every other backing buffer, including
+other input regions in segmented and direct-mapped layouts. -/
+theorem bytes_store_of_ne (m : Memory) (w : Loc) (n : Nat) (v : U64) (r : RegionId)
+    (h : w.region ≠ r) : (m.store w n v).bytes r = m.bytes r := by
+  obtain ⟨region, off⟩ := w
+  cases region <;> cases r <;>
+    simp_all [store, bytes, Array.getElem?_modify]
+
+/-- A read disjoint from a store observes the original value. Two locations
+in the same region are disjoint when their byte intervals do not overlap. -/
+theorem load_store_disjoint {m : Memory} {w : Loc} {nw : Nat} {v : U64} {r : Loc} {nr : Nat}
+    (h : w.region ≠ r.region ∨ r.off + nr ≤ w.off ∨ w.off + nw ≤ r.off) :
+    (m.store w nw v).load r nr = m.load r nr := by
+  by_cases regions : w.region = r.region
+  · obtain ⟨wr, wo⟩ := w
+    obtain ⟨rr, ro⟩ := r
+    change wr = rr at regions
+    subst rr
+    have apart : ro + nr ≤ wo ∨ wo + nw ≤ ro := h.resolve_left (by simp)
+    cases wr with
+    | unmapped | rodata => rfl
+    | stack | heap =>
+      simp [store, load, bytes, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+        loadLE_storeLE_disjoint _ _ _ _ _ _ apart]
+    | input i =>
+      cases slot : m.input[i]? <;>
+        simp [store, load, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+          loadLE_storeLE_disjoint _ _ _ _ _ _ apart]
+  · simp only [load, bytes_store_of_ne _ _ _ _ _ regions]
+
+/-- A write that already translates needs no account-data growth, for
+either setting of virtual-address-space adjustment. -/
+theorem growForWrite_eq_of_translate {cfg : MemCfg} {m : Memory} {addr : U64} {n : Nat}
+    {loc : Loc} (h : m.translate cfg addr n true = some loc) :
+    m.growForWrite cfg addr n = m := by
+  by_cases region : addr >>> 32 = 4
+  · cases slot : m.input[m.inputIdx ((addr &&& 0xffffffff).toNat)]? with
+    | none => simp [growForWrite, region, slot, -UInt64.toNat_and]
+    | some r =>
+      have fits : n ≤ r.data.size - ((addr &&& 0xffffffff).toNat - r.vaddrOffset) := by
+        apply Nat.le_of_not_gt
+        intro tooLarge
+        simp [translate, region, slot, tooLarge, -UInt64.toNat_and] at h
+      simp [growForWrite, region, slot, fits, -UInt64.toNat_and]
+  · simp [growForWrite, region]
+
+end Memory
 end Svm

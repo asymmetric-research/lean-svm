@@ -28,7 +28,8 @@ if actual != expected:
     raise SystemExit("FAIL: transfer window differs from manifest")
 source = (ROOT / "Svm/Examples/PToken/TransferBlock.lean").read_text()
 window = re.search(r"def transferWords[^=]*:=\s*#\[(.*?)\]", source, re.S)
-if window is None or [int(w, 16) for w in re.findall(r"(0x[0-9a-f]+)#64", window[1])] != actual:
+words = [word.strip() for word in window[1].split(",")] if window else []
+if not all(re.fullmatch(r"0x[0-9a-fA-F]+", w) for w in words) or [int(w, 16) for w in words] != actual:
     raise SystemExit("FAIL: Lean transferWords differ from pinned ELF")
 for s in sections:
     if s[1] == 9:  # SHT_REL: relocation offsets must not touch this window.

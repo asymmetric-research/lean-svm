@@ -16,7 +16,7 @@ def SupplyInvariant (source destination supply : U64) (rest : Nat) : Prop :=
 theorem transfer_credit_fits (source destination supply amount : U64) (rest : Nat)
     (hinv : SupplyInvariant source destination supply rest)
     (henough : amount ≤ source) : destination.toNat + amount.toNat < 2 ^ 64 := by
-  have hs := supply.isLt
+  have hs := supply.toNat_lt
   change amount.toNat ≤ source.toNat at henough
   unfold SupplyInvariant at hinv
   omega
@@ -32,8 +32,8 @@ theorem transfer_conserves (source destination supply amount : U64) (rest : Nat)
   change (source - amount).toNat + amount.toNat = source.toNat ∧
     (destination + amount).toNat = destination.toNat + amount.toNat ∧
     (source - amount).toNat + (destination + amount).toNat + rest = supply.toNat
-  rw [BitVec.toNat_sub_of_le henough,
-      BitVec.toNat_add_of_lt (transfer_credit_fits source destination supply amount rest hinv henough)]
+  rw [UInt64.toNat_sub_of_le _ _ henough, UInt64.toNat_add,
+    Nat.mod_eq_of_lt (transfer_credit_fits source destination supply amount rest hinv henough)]
   change amount.toNat ≤ source.toNat at henough
   unfold SupplyInvariant at hinv
   omega
@@ -52,7 +52,7 @@ theorem burn_conserves (source destination supply amount : U64) (rest : Nat)
     unfold SupplyInvariant at hinv
     omega
   unfold SupplyInvariant at *
-  rw [BitVec.toNat_sub_of_le henough, BitVec.toNat_sub_of_le hs]
+  rw [UInt64.toNat_sub_of_le _ _ henough, UInt64.toNat_sub_of_le _ _ hs]
   change amount.toNat ≤ source.toNat at henough
   change amount.toNat ≤ supply.toNat at hs
   omega
@@ -68,7 +68,7 @@ theorem mint_conserves (source destination supply amount : U64) (rest : Nat)
     unfold SupplyInvariant at hinv
     omega
   unfold SupplyInvariant at *
-  rw [BitVec.toNat_add_of_lt hd, BitVec.toNat_add_of_lt hfits]
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt hd, UInt64.toNat_add, Nat.mod_eq_of_lt hfits]
   omega
 
 /-- Wrapped SOL transfer preserves backing, including the rent reserve. -/
@@ -80,7 +80,7 @@ theorem native_transfer_backing (tokens lamports amount : U64) (reserve : Nat)
     change amount.toNat ≤ lamports.toNat
     change amount.toNat ≤ tokens.toNat at henough
     omega
-  rw [BitVec.toNat_sub_of_le henough, BitVec.toNat_sub_of_le hl]
+  rw [UInt64.toNat_sub_of_le _ _ henough, UInt64.toNat_sub_of_le _ _ hl]
   change amount.toNat ≤ tokens.toNat at henough
   omega
 
@@ -88,13 +88,13 @@ theorem native_transfer_backing (tokens lamports amount : U64) (reserve : Nat)
 theorem close_conserves (source destination : U64)
     (hfits : source.toNat + destination.toNat < 2 ^ 64) :
     (destination + source).toNat = source.toNat + destination.toNat := by
-  rw [BitVec.toNat_add_of_lt (by omega)]
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
   omega
 
 /-- Demonstrates why a proof over arbitrary individually valid accounts is
 false: a destination can wrap if the global supply condition is omitted. -/
 theorem transfer_without_supply_invariant_loses :
-    ((1#64 - 1#64).toNat + (0xffffffffffffffff#64 + 1#64).toNat) ≠
-      (1#64).toNat + (0xffffffffffffffff#64).toNat := by decide
+    (((1 : U64) - 1).toNat + ((0xffffffffffffffff : U64) + 1).toNat) ≠
+      (1 : U64).toNat + (0xffffffffffffffff : U64).toNat := by decide
 
 end Svm.Examples.PToken

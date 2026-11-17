@@ -2,10 +2,10 @@
 
 **Status: incomplete. This work does not prove that p-token cannot lose funds.**
 
-The isolated branch is `proof/p-token-funds`. Its SVM base is recorded in
-`examples/p-token/manifest.json`; it incorporates main's integer-read,
-instruction-decoding, and program-loader-cache speedups through `04e8842`.
-The original checkout is not modified by this work.
+The isolated branch is `proof/p-token-funds`. Commit `9403dd7` captures
+the performance changes from the local `main` working tree on top of
+`04e8842`, including native `UInt64` machine words and in-place VM stores.
+`examples/p-token/manifest.json` records both revisions.
 
 ## Target and meaning
 
@@ -55,9 +55,10 @@ Under the supply invariant, the two written amounts conserve the mathematical
 total. The proof specifies the resulting memory as two `Memory.store`
 operations and the next PC as 5188.
 
-This is a local block theorem, with explicit assumptions about entry registers,
-successful address translations, destination loading after the source store,
-and disabled virtual-address adjustment. `hasTransferBlock_of_words` connects the instruction
+The local theorem `transfer_block_of_translations` assumes the entry registers,
+successful address translations, and the destination load after the source store.
+It works with either setting of virtual-address adjustment because a store that
+already translates requires no growth. `hasTransferBlock_of_words` connects the instruction
 decoding to concrete words. `check_artifact.py` checks those words against the
 pinned ELF and checks that no relocation touches them; that artifact check is
 an executable check, not a Lean theorem about ELF loading.
@@ -73,13 +74,18 @@ buffer, the input base in r1, the source balance in r3, a sufficient source
 balance for the amount in r2, and the supply invariant. It proves that
 reading the final buffer gives the exact debit and credit in natural numbers.
 The buffer retains its length and every byte outside the two fields agrees
-with the original. The reusable little-endian store and disjoint-read
-lemmas are in `Svm/Proof/Memory.lean`.
+with the original.
 
-An account-level theorem still needs to derive this layout and the entry
-registers from serialization and execution, carry the result to program
-exit, and show that successful writeback updates the specified transaction
-account keys. Duplicate instruction positions can refer to one underlying
+`FlatTransfer.readback_serialized` carries those results through the runtime's
+`Serialized.bufferAfter`. Given the flat descriptor, entry state, and room for
+both 165-byte token accounts, reading offset 64 of each copied-back account-data
+slice yields the exact debit and credit. The proof applies to arbitrary bytes
+and amounts satisfying the entry hypotheses.
+
+An account-level theorem still needs to establish that serialization puts the
+specified account keys at these offsets, carry the block result to successful
+program exit, and show that the deserializer writes each slice to its resolved
+transaction account. Duplicate instruction positions can refer to one underlying
 account and require a separate self-transfer case.
 
 `Svm/Proof/Steps.lean` provides a composable finite execution-prefix relation
@@ -95,6 +101,37 @@ establishes token balance conservation inside account data.
 The axiom audit for the new theorems reports only `propext`, `Classical.choice`,
 and `Quot.sound` (or subsets). No new axioms, admissions, `native_decide`, or
 compiler-trust axioms are used in these proofs.
+
+## Using the memory proof helpers
+
+`import Svm.Proof` makes the helpers available to any program proof. For
+example, the only memory premise for reading a stored eight-byte balance
+from a resolved input region is that the field fits in that region.
+
+```lean
+import Svm.Proof
+
+open Svm
+
+example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
+    (off : Nat) (v : U64) (room : off + 8 ≤ r.data.size) :
+    (m.store ⟨.input i, off⟩ 8 v).load ⟨.input i, off⟩ 8 = v := by
+  rw [Memory.load_store_input slot off 8 v room, Nat.mod_eq_of_lt v.toNat_lt, UInt64.ofNat_toNat]
+```
+
+| Proof obligation | Helper |
+| --- | --- |
+| Read back the low bytes of a narrower field | `Memory.load_store_input` |
+| Select a segment by its reserved bounds, then translate a field within its current data length | `Memory.inputIdx_eq_of_bounds`, `Memory.translate_input` |
+| Keep a second read intact across a store in another region or a disjoint byte interval | `Memory.load_store_disjoint` |
+| Show an already-translatable store needs no account growth | `Memory.growForWrite_eq_of_translate` |
+| Translate an input-relative address and retain the flat layout across a store | `FlatInput.translate`, `FlatInput.store` |
+| Recover the whole copied buffer and read a field relative to an account slice | `FlatInput.bufferAfter`, `readU64LE_extract` |
+| Identify the transaction account updated by a successful data write and preserve every other slot | `TxnCtx.setDataFromSlice_accounts` |
+
+The optimized interpreter uses `storeLE64`. The theorem `storeLE64_eq_storeLE`
+lets program proofs reason about its output using the byte-level `storeLE`
+specification at any write width.
 
 ## Binary regressions
 
@@ -150,8 +187,9 @@ The tracing helper is diagnostic; proofs use the original interpreter.
 ## Outstanding proof work
 
 The machine-readable list is in `examples/p-token/manifest.json`. The next
-step for ordinary transfers is to prove that serialization and writeback
-relate these byte ranges to the source and destination account keys.
+step for ordinary transfers is to derive the flat descriptor and account
+offsets from successful serialization, then identify the transaction keys that
+receive the copied-back data.
 Then prove entrypoint paths, owner/delegate/multisig checks, and every
 instruction's preservation of the global supply and native-backing invariants.
 Initialization must establish those invariants, and transaction composition

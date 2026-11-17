@@ -8,7 +8,7 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != '--require-complete' ) ]]; then
 fi
 python3 scripts/p_token/check_artifact.py
 scripts/check_layers.sh
-lake build SvmExamples p-token-check
+lake build SvmProof SvmExamples p-token-check
 lake env lean scripts/p_token/Audit.lean
 .lake/build/bin/p-token-check
 python3 scripts/p_token/check_mutation.py

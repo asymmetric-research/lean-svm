@@ -47,6 +47,10 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 one is added only where a spec data structure proves too slow, together with
 a refinement theorem.
 
+`import Svm.Proof` exposes the execution, memory, and account-write lemmas.
+The p-token example shows how to read back a stored balance and preserve
+other fields. [Memory proof helpers](docs/P_TOKEN_PROOF.md#using-the-memory-proof-helpers)
+
 ## Goals
 
 - Implement the Solana runtime in Lean, including execution of multiple transactions (block execution).
