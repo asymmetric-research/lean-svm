@@ -1,12 +1,10 @@
 # lean-svm
 
-An executable Lean 4 model of the Solana runtime (SVM), written to capture
-its consensus-relevant semantics so that
+An executable Lean 4 model of the Solana runtime (SVM), written to capture its consensus-relevant semantics such that:
 
-- properties of on-chain programs can be proved against it,
+- properties of on-chain programs can be proven against it,
 - two sBPF binaries can be proven equivalent (e.g., optimized vs. reference, before vs. after an upgrade),
-- tooling (effect analysis, compute-unit bounds, symbolic execution) can be
-  built on the same definitions.
+- tooling (effect analysis, compute-unit bounds, symbolic execution) can be built on the same definitions.
 
 ## Building and testing
 
@@ -57,7 +55,7 @@ Passing these tests is a conformance goal; proving equivalence to Firedancer or 
 
 - Prove optimizations for reducing CUs: programs are compiled from Rust and are not really optimized for CUs. This Lean infrastructure could be used to introduce new optimizations that can run on the compiled code to obtain cheaper and more efficient programs, while supplying a formal proof that the two program versions are equivalent.
 
-    - (Optional) Constraint memorization, including trace constraint memorization using our model on the most frequently used programs to speed up replay.
+    - (Optional) Constrained memoization, including trace constraint memorization using our model on the most frequently used programs to speed up replay.
 
 - Prove partial equivalence between Firedancer and Agave by establishing equivalent behavior for small pieces of the runtime, such as syscalls, to support more complex proofs.
 
