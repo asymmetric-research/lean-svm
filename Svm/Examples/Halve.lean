@@ -28,8 +28,8 @@ def mkProgram (text : Array U64) : Program :=
     6: exit
 -/
 def halveRef : Program :=
-  mkProgram #[0x10bf#64, 0x13bf#64, 0x100000357#64, 0x10315#64, 0x100000017#64,
-              0x200000037#64, 0x95#64]
+  mkProgram #[0x10bf, 0x13bf, 0x100000357, 0x10315, 0x100000017,
+              0x200000037, 0x95]
 
 /--
     0: mov64 r0, r1
@@ -37,7 +37,7 @@ def halveRef : Program :=
     2: exit
 -/
 def halveOpt : Program :=
-  mkProgram #[0x10bf#64, 0x100000077#64, 0x95#64]
+  mkProgram #[0x10bf, 0x100000077, 0x95]
 
 @[sbpf] theorem halveRef_version : halveRef.version = .v0 := rfl
 @[sbpf] theorem halveOpt_version : halveOpt.version = .v0 := rfl
@@ -72,7 +72,7 @@ theorem halveRef_exits (m : Machine) (h : AtEntry m) :
     ∃ n m', ExitsIn halveRef n m m' ∧ 3 ≤ n ∧ m'.getReg 0 = m.getReg 1 >>> 1 ∧
       m'.mem = m.mem := by
   obtain ⟨hpc, hfr⟩ := h
-  by_cases hb : m.getReg 1 &&& 1#64 = 0#64
+  by_cases hb : m.getReg 1 &&& 1 = 0
   · -- even input: the subtraction is skipped
     refine ⟨6, ?m', ?hx, by omega, ?hr, ?hm⟩
     case hx =>

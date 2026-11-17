@@ -49,6 +49,16 @@ def loadProgram (f : FeatureSet) (acct : Account) : Option Elf.Loaded := do
   let l ← (Elf.load (Elf.configFor f false) elf).toOption
   if l.valid f false then some l else none
 
+/-- A program ready to run: the loaded ELF and the VM program made from it
+(Firedancer: a program cache record). -/
+structure ReadyProgram where
+  loaded : Elf.Loaded
+  program : Program
+
+/-- `loadProgram`, with the VM program for execution. -/
+def readyProgram (f : FeatureSet) (acct : Account) : Option ReadyProgram :=
+  (loadProgram f acct).map fun l => { loaded := l, program := l.toProgram f }
+
 /-- Firedancer `fd_deploy_program`: an ELF may be deployed if it loads
 under the deployment rules and passes the verifier.  `requireV3` restricts
 deployment to sBPF v3+ (`disable_sbpf_v0_v1_v2_deployment`).

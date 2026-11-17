@@ -80,7 +80,7 @@ def charge (cost : Nat) : SysM Unit := do
 def chargeMemOp (sz : Nat) : SysM Unit := charge (max memOpBaseCost (sz / cpiBytesPerUnit))
 
 def setR0 (x : Nat) : SysM Unit :=
-  modify fun s => { s with vm := { s.vm with toMachine := s.vm.toMachine.setReg 0 (BitVec.ofNat 64 x) } }
+  modify fun s => { s with vm := { s.vm with toMachine := s.vm.toMachine.setReg 0 (UInt64.ofNat x) } }
 
 def getCtx : SysM InvokeCtx := return (← get).ctx
 def modifyCtx (f : InvokeCtx → InvokeCtx) : SysM Unit := modify fun s => { s with ctx := f s.ctx }
@@ -105,15 +105,15 @@ def finishTranslate (l? : Option Loc) (vaddr sz align : Nat) (store : Bool) : Sy
 def ld (vaddr align sz : Nat) : SysM Loc := do
   if sz > longMax then throw .syscall
   let s ← get
-  finishTranslate (s.vm.mem.translate s.memCfg (BitVec.ofNat 64 vaddr) sz false) vaddr sz align false
+  finishTranslate (s.vm.mem.translate s.memCfg (UInt64.ofNat vaddr) sz false) vaddr sz align false
 
 /-- `fd_vm_mem_touch_st`: the range must be writable; may grow an account
 region. -/
 def touchSt (vaddr sz : Nat) : SysM Unit := do
   let s ← get
-  let mem := s.vm.mem.growForWrite s.memCfg (BitVec.ofNat 64 vaddr) sz
+  let mem := s.vm.mem.growForWrite s.memCfg (UInt64.ofNat vaddr) sz
   setMem mem
-  match mem.translate s.memCfg (BitVec.ofNat 64 vaddr) sz true with
+  match mem.translate s.memCfg (UInt64.ofNat vaddr) sz true with
   | some l => if l.region = .unmapped ∧ l.off = 0 then throw (.accessViolation vaddr sz true)
   | none => throw (.accessViolation vaddr sz true)
 
@@ -121,9 +121,9 @@ def touchSt (vaddr sz : Nat) : SysM Unit := do
 def st (vaddr align sz : Nat) : SysM Loc := do
   if sz > longMax then throw .syscall
   let s ← get
-  let mem := s.vm.mem.growForWrite s.memCfg (BitVec.ofNat 64 vaddr) sz
+  let mem := s.vm.mem.growForWrite s.memCfg (UInt64.ofNat vaddr) sz
   setMem mem
-  finishTranslate (mem.translate s.memCfg (BitVec.ofNat 64 vaddr) sz true) vaddr sz align true
+  finishTranslate (mem.translate s.memCfg (UInt64.ofNat vaddr) sz true) vaddr sz align true
 
 /-- `FD_VM_MEM_SLICE_HADDR_LD`: an empty slice needs no mapping. -/
 def sliceLd (vaddr align sz : Nat) : SysM (Option Loc) := do

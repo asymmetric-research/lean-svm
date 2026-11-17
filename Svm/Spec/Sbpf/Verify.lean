@@ -33,7 +33,7 @@ inductive VerifyError where
 
 /-- Opcode byte of the instruction word at index `i` (0 if out of range). -/
 def Program.opcodeAt (p : Program) (i : Nat) : Nat :=
-  ((p.text[i]?.getD 0).extractLsb' 0 8).toNat
+  (p.text[i]?.getD 0).toUInt8.toNat
 
 /-- Checks for the instruction at index `i`.  Returns the number of extra
 words to skip (1 for `lddw`). -/
@@ -42,7 +42,7 @@ def verifyInstr (p : Program) (i : Nat) (w : U64) : Except VerifyError Nat := do
   let r := RawInstr.ofWord w
   let some ins := decode v r | throw .invalidOpcode
   let checkJump (off : U16) : Except VerifyError Unit := do
-    let target : Int := (i : Int) + off.toInt + 1
+    let target : Int := (i : Int) + off.toInt16.toInt + 1
     if target < 0 ∨ target ≥ (p.text.size : Int) then throw .jumpOutOfBounds
     if p.opcodeAt target.toNat = 0 then throw .jumpToLddwTail
   let skip : Nat ←

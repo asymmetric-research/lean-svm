@@ -32,27 +32,28 @@ def maxCallDepth : Nat := 64
 def stackFrameSize : Nat := 4096
 
 /-- Murmur3 hash of "entrypoint" (`FD_SBPF_ENTRYPOINT_HASH`). -/
-def entrypointHash : U32 := 0x71e3cf81#32
+def entrypointHash : U32 := 0x71e3cf81
 
 /-- Firedancer: `fd_pchash_inverse` (`src/ballet/murmur3/fd_murmur3.h`).
 Recovers the target pc from the `imm` of a pre-v3 internal call. -/
 def pchashInverse (h : U32) : U32 :=
+  let rotr (x n : U32) : U32 := (x >>> n) ||| (x <<< (32 - n))
   let x := h
   let x := x ^^^ (x >>> 16)
-  let x := x * 0x7ed1b41d#32
+  let x := x * 0x7ed1b41d
   let x := x ^^^ (x >>> 13) ^^^ (x >>> 26)
-  let x := x * 0xa5cb9243#32
+  let x := x * 0xa5cb9243
   let x := x ^^^ (x >>> 16)
-  let x := x ^^^ 8#32
-  let x := x - 0xe6546b64#32
-  let x := x * 0xcccccccd#32
-  let x := x.rotateRight 13
-  let x := x - 0xe6546b64#32
-  let x := x * 0xcccccccd#32
-  let x := x.rotateRight 13
-  let x := x * 0x56ed309b#32
-  let x := x.rotateRight 15
-  x * 0xdee13bb1#32
+  let x := x ^^^ 8
+  let x := x - 0xe6546b64
+  let x := x * 0xcccccccd
+  let x := rotr x 13
+  let x := x - 0xe6546b64
+  let x := x * 0xcccccccd
+  let x := rotr x 13
+  let x := x * 0x56ed309b
+  let x := rotr x 15
+  x * 0xdee13bb1
 
 /-- The immutable part of a VM instance. -/
 structure Program where
@@ -131,7 +132,7 @@ structure VmState extends Machine where
 /-- Firedancer: register and execution state set up by `fd_vm_init`. -/
 def Program.initState (p : Program) (cu : Nat) (mem : Memory) (r2 : U64 := 0) : VmState :=
   let r10 := stackRegionStart +
-    BitVec.ofNat 64 (if p.version.manualStackFrameBump then stackMax else stackFrameSize)
+    UInt64.ofNat (if p.version.manualStackFrameBump then stackMax else stackFrameSize)
   let reg : Vector U64 16 := Vector.replicate 16 0
   let reg := (reg.set 1 inputRegionStart).set 2 r2 |>.set 10 r10
   { reg, pc := p.entryPc, cu, frames := [], mem }
@@ -169,7 +170,7 @@ inductive ExecResult where
 
 /-- Target of a relative jump, wrapping like the C `ulong` pc. -/
 def jumpTarget (pc : Nat) (off : U16) : Nat :=
-  (BitVec.ofNat 64 pc + off.signExtend 64 + 1).toNat
+  (UInt64.ofNat pc + sx16 off + 1).toNat
 
 /-- Firedancer: `FD_VM_INTERP_STACK_PUSH`. -/
 def pushFrame (p : Program) (m : Machine) : Except Fault Machine :=
@@ -179,7 +180,7 @@ def pushFrame (p : Program) (m : Machine) : Except Fault Machine :=
       { r6 := m.getReg 6, r7 := m.getReg 7, r8 := m.getReg 8, r9 := m.getReg 9,
         r10 := m.getReg 10, pc := m.pc }
     pure ((m.setFrames (f :: m.frames)).setReg 10
-      (m.getReg 10 + BitVec.ofNat 64 p.stackBump))
+      (m.getReg 10 + UInt64.ofNat p.stackBump))
 
 /-- Execute a decoded instruction. -/
 def exec (p : Program) (m : Machine) : Instr → ExecResult
@@ -203,12 +204,12 @@ def exec (p : Program) (m : Machine) : Instr → ExecResult
     | .ok x => .next ((m.setReg d x).advance)
     | .error f => .fault f
   | .load sz d src off =>
-    let vaddr := m.getReg src + off.signExtend 64
+    let vaddr := m.getReg src + sx16 off
     match m.mem.translate p.memCfg vaddr sz.bytes false with
     | none => .fault (.accessViolation vaddr sz.bytes false)
     | some l => .next ((m.setReg d (m.mem.load l sz.bytes)).advance)
   | .store sz d off src =>
-    let vaddr := m.getReg d + off.signExtend 64
+    let vaddr := m.getReg d + sx16 off
     let mem := m.mem.growForWrite p.memCfg vaddr sz.bytes
     match mem.translate p.memCfg vaddr sz.bytes true with
     | none => .fault (.accessViolation vaddr sz.bytes true)
@@ -218,7 +219,7 @@ def exec (p : Program) (m : Machine) : Instr → ExecResult
     let taken :=
       match w with
       | .w64 => c.eval (m.getReg d) (src.sx m)
-      | .w32 => c.eval (lo32 (m.getReg d)) (lo32 (src.sx m))
+      | .w32 => c.eval32 (lo32 (m.getReg d)) (lo32 (src.sx m))
     .next (if taken then m.setPc (jumpTarget m.pc off) else m.advance)
   | .call src imm =>
     if p.version.staticSyscalls then
@@ -226,7 +227,7 @@ def exec (p : Program) (m : Machine) : Instr → ExecResult
       if src.val = 0 then
         if p.isSyscall imm then .syscall imm m.advance else .fault .unsupportedInstruction
       else if src.val = 1 then
-        let target : Int := (m.pc : Int) + imm.toInt + 1
+        let target : Int := (m.pc : Int) + imm.toInt32.toInt + 1
         if target < 0 ∨ target ≥ (p.text.size : Int) then .fault .unsupportedInstruction
         else
           match pushFrame p m with
@@ -255,8 +256,8 @@ def exec (p : Program) (m : Machine) : Instr → ExecResult
         if p.version.callxUsesSrcReg then m.getReg src
         else if p.version.callxUsesDstReg then m'.getReg d
         else m'.getReg ⟨imm.toNat % 16, Nat.mod_lt _ (by decide)⟩
-      let region := vaddr.toNat / 2 ^ 32
-      let target := (BitVec.ofNat 64 (vaddr.toNat % 2 ^ 32) - BitVec.ofNat 64 p.textOff).toNat / 8
+      let region := (vaddr >>> 32).toNat
+      let target := ((vaddr &&& 0xffffffff) - UInt64.ofNat p.textOff).toNat / 8
       if region ≠ 1 ∨ target ≥ p.text.size then .fault .callOutsideTextSegment
       else .next (m'.setPc target)
   | .exit =>
@@ -298,6 +299,53 @@ def step (p : Program) (s : VmState) : StepResult :=
       match decode p.version (RawInstr.ofWord w) with
       | none => .fault .unsupportedInstruction { s with cu }
       | some i => (exec p s.toMachine i).withCu s.toMachine cu
+
+/-! `step` is compiled as `stepFast`, which differs for store instructions
+only: `step` keeps the state before the instruction for the fault case, so
+the memory has two owners as `exec` writes to it and every store copies
+a whole buffer.  A store can only fault before it writes; `stepFast` checks
+that first and then gives up the old state, so that the buffer is written in
+place. -/
+
+def stepFast (p : Program) (s : VmState) : StepResult :=
+  match s.cu with
+  | 0 => .fault .exceededMaxInstructions s
+  | cu + 1 =>
+    match p.text[s.pc]? with
+    | none => .fault .executionOverrun { s with cu }
+    | some w =>
+      match decode p.version (RawInstr.ofWord w) with
+      | none => .fault .unsupportedInstruction { s with cu }
+      | some (.store sz d off src) =>
+        let vaddr := s.getReg d + sx16 off
+        let v := src.sx s.toMachine
+        let mem := s.mem.growForWrite p.memCfg vaddr sz.bytes
+        match mem.translate p.memCfg vaddr sz.bytes true with
+        | none => .fault (.accessViolation vaddr sz.bytes true) { s with cu }
+        | some l =>
+          let pc := s.pc + 1
+          -- Give up the state's reference to the memory before writing.
+          let s : VmState := { s with mem := Memory.empty, cu }
+          .next { s with mem := mem.store l sz.bytes v, pc }
+      | some i => (exec p s.toMachine i).withCu s.toMachine cu
+
+@[csimp] theorem step_eq_stepFast : @step = @stepFast := by
+  funext p s
+  unfold step stepFast
+  cases s.cu with
+  | zero => rfl
+  | succ cu =>
+    simp only
+    cases p.text[s.pc]? with
+    | none => rfl
+    | some w =>
+      simp only
+      cases decode p.version (RawInstr.ofWord w) with
+      | none => rfl
+      | some i =>
+        cases i <;> first | rfl | skip
+        simp only [exec]
+        split <;> simp_all [ExecResult.withCu, Machine.setMem, Machine.advance, Machine.setPc]
 
 /-- Result of a syscall: the new VM state and environment, or a fault with
 the state reached when it occurred (effects before the failure persist). -/

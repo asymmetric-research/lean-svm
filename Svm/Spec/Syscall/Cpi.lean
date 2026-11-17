@@ -95,7 +95,7 @@ def readPubkey (l : Loc) : SysM Pubkey := do pubkeyOf (← readBytes l 32)
 def loadU64 (l : Loc) : SysM Nat := return ((← getMem).load l 8).toNat
 
 def storeU64 (l : Loc) (v : Nat) : SysM Unit := do
-  setMem ((← getMem).store l 8 (BitVec.ofNat 64 v))
+  setMem ((← getMem).store l 8 (UInt64.ofNat v))
 
 /-- Apply a fallible update to the transaction context. -/
 def liftTxn (f : TxnCtx → Except InstrError TxnCtx) : SysM Unit := do

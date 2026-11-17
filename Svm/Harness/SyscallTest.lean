@@ -74,7 +74,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
       heap := prefixInto heapMax (inv.bytes 2)
       input := sr.inputRegions txn env.instr }
   let regs : Vector U64 16 := Vector.ofFn fun i =>
-    if i.val < 12 then BitVec.ofNat 64 (vmCtx.nat (6 + i.val)) else 0
+    if i.val < 12 then UInt64.ofNat (vmCtx.nat (6 + i.val)) else 0
   let vm : VmState := { reg := regs, pc := 0, frames := [], mem, cu := env.cu }
   let memCfg : MemCfg :=
     { lowerRodata := ver.lowerRodataVaddr

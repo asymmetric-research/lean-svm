@@ -60,8 +60,8 @@ structure Bank where
   the program data of the programs a transaction runs are read from there:
   a change to either takes effect in the next slot. -/
   parentAccount : Pubkey → Option Account := account
-  /-- `loadProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
-  programLoader : Account → Option Elf.Loaded := loadProgram features
+  /-- `readyProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
+  programLoader : Account → Option ReadyProgram := readyProgram features
 
 /-- How far a transaction got. -/
 inductive TxnStage where
