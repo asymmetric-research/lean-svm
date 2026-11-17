@@ -161,4 +161,34 @@ def dump (bytes : ByteArray) : Except String ByteArray := do
     ++ u64 g.minLamportsPerSignature ++ u64 g.maxLamportsPerSignature ++ u64 g.burnPercent
     ++ b.blockhashQueue.foldl (fun acc (h, lps) => acc ++ h ++ u64 lps) (u64 b.blockhashQueue.size)
 
+/-- Two blocks in a row through `executeBlocks`: `first` is a block fixture
+and `second` the fixture `gen_chain.py` built on the model's state after
+it.  The second block is executed on the bank the first one left, without
+going through the second fixture's accounts, and compared with what
+Firedancer reported for it. -/
+def checkChain (first second : ByteArray) : Except String (Array String) := do
+  let r ← run first
+  if !r.o.valid then throw "invalid first block"
+  let some fx := Pb.decode second | throw "undecodable fixture"
+  let some input := fx.sub 2 | throw "bad input"
+  let some out := fx.sub 3 | throw "noeffects: fixture has no effects"
+  let some bankm := input.sub 6 | throw "bad bank"
+  let some txms := input.subs 1 | throw "bad txns"
+  let txns ← txms.mapM TxnTest.parseTxn
+  let blk : Block := { txns := txns.toList, blockhash := bankm.bytes 10 }
+  let some os := executeBlocks r.o.bank r.o.bankHash [(bankm.nat 4, blk)]
+    | throw "unmodelled: block not executable"
+  let some o := os.head? | throw "no outcome"
+  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
+  if EpochSchedule.epochOf r.epochSchedule (bankm.nat 4 + 1) ≠ o.bank.epoch then
+    throw "unmodelled: feature activation before a new epoch"
+  let mut errs : Array String := #[]
+  if !o.valid ≠ out.bool 1 then errs := errs.push s!"has_error {!o.valid}, expected {out.bool 1}"
+  if o.valid && !out.bool 1 then
+    if o.bank.capitalization ≠ out.nat 2 then
+      errs := errs.push s!"capitalization {o.bank.capitalization}, expected {out.nat 2}"
+    if o.bankHash ≠ out.bytes 3 then
+      errs := errs.push s!"bank hash {hex o.bankHash}, expected {hex (out.bytes 3)}"
+  return errs
+
 end Svm.Harness.BlockTest

@@ -66,6 +66,25 @@ def main (args : List String) : IO UInt32 := do
         n := n + 1
     IO.println s!"{n} post-states"
     return 0
+  | ["chain", blocks, chains] => do
+    -- `executeBlocks` over a block fixture and the block `gen_chain.py`
+    -- built on it (`<name>.chain.fix`).
+    let mut total := 0
+    let mut failed := 0
+    let mut skipped := 0
+    for f in ← fixFiles chains do
+      let name := (f.fileName.getD "").dropRight ".chain.fix".length
+      let first := System.FilePath.mk blocks / name
+      if !(← first.pathExists) then continue
+      total := total + 1
+      match BlockTest.checkChain (← IO.FS.readBinFile first) (← IO.FS.readBinFile f) with
+      | .error e => skipped := skipped + 1; if skipped ≤ 5 then IO.eprintln s!"skip {f}: {e}"
+      | .ok errs =>
+        if !errs.isEmpty then
+          failed := failed + 1
+          if failed ≤ 5 then IO.eprintln s!"FAIL {f}: {errs}"
+    IO.println s!"chain: {total} pairs, {failed} mismatches, {skipped} skipped"
+    return if failed == 0 && total > 0 then 0 else 1
   | ["serialize", dir] => do
     let t ← runDir "vm_serialization" dir SerializeTest.check
     return if t.failed == 0 && t.total > 0 then 0 else 1

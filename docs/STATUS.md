@@ -49,9 +49,11 @@ input.  Address lookup tables and the program data of invoked programs are
 read from the state the parent slot left, so a deployment or a table
 extension takes effect in the next slot; the block fixtures do not
 exercise this (their harness makes the bank its own parent).
-`executeBlocks` chains blocks within an epoch; what is tested is each step
-(`gen_chain.py` feeds the model's post-state of one block to Firedancer as
-the pre-state of the next), not yet that function end to end.
+`executeBlocks` chains blocks within an epoch.  It is checked in two ways
+with `gen_chain.py`: the model's state after a block is given to Firedancer
+as the pre-state of a following block, and `svm-test chain` runs both
+blocks through `executeBlocks` and compares the second bank hash with
+Firedancer's (534 pairs match, 1 skipped).
 
 Fixtures are replayed in parallel (one task per fixture, results in file
 order); `LEAN_NUM_THREADS` sets the number of threads.

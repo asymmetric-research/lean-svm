@@ -90,6 +90,7 @@ for d in genblock genblock2; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 "$t" blockdump "$TV/block/fixtures" "$OUT/post-block"
 python3 "$here/tools/fd_oracle/gen_chain.py" "$FD" "$TV/block/fixtures" "$OUT/post-block" "$OUT/genchain" 1
 "$t" block "$OUT/genchain" 2>&1 | tail -1
+"$t" chain "$TV/block/fixtures" "$OUT/genchain" 2>&1 | tail -1
 for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm gencpi-mainnet gencpi-mainnetp mainnet-syscall; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
 for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader \
     genprog-mainnet genprog-mainnetp genloader-mainnet mainnet-vm-programs mainnet-system \

@@ -68,7 +68,8 @@ def main():
         st = read_post(open(os.path.join(post, name), "rb").read())
         meta = next((v for f, w, v in fields(fix) if f == 1), b"")
         inp = build(rng, fix, st)
-        path = os.path.join(dst, f"chain_{seed}_{made:05d}.fix")
+        # Named after the first block, so that the pair can be replayed as a chain.
+        path = os.path.join(dst, name[:-len(".post")] + ".chain.fix")
         tried += 1
         pid = os.fork()
         if pid == 0:
