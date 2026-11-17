@@ -33,6 +33,8 @@ RECENT_BLOCKHASHES = K("SysvarRecentB1ockHashes11111111111111111111")
 LAST_RESTART_SLOT = K("SysvarLastRestartS1ot1111111111111111111111")
 INCINERATOR = K("1nc1nerator11111111111111111111111111111111")
 VOTE = K("Vote111111111111111111111111111111111111111")
+COMPUTE_BUDGET = K("ComputeBudget111111111111111111111111111111")
+NATIVE_LOADER = K("NativeLoader1111111111111111111111111111111")
 
 def parse_acct(v):
     d = dict(key=None, lamports=0, data=b"", owner=bytes(32), executable=False, rest=[])
@@ -46,7 +48,7 @@ def parse_acct(v):
     return d
 
 def enc_acct(a):
-    return acct(a["key"], a["lamports"], a["data"], a["owner"], a["executable"])
+    return acct(a["key"], max(0, a["lamports"]) & (2**64 - 1), a["data"], a["owner"], a["executable"])
 
 def epoch_of(es, slot):
     spe, _, _, fne, fns = struct.unpack_from("<QQBQQ", es)
@@ -75,7 +77,7 @@ def build(rng, fix, feats):
         bank = out
     key = lambda: rng.randbytes(32)
     for _ in range(rng.choice([1, 1, 2, 3])):
-        m = rng.randrange(15)
+        m = rng.randrange(19)
         if m == 0: setb(13, 0, rng.choice([0, 1, 1000, 20000, 2**33]))
         elif m == 1:
             t = rng.choice([0, 1, 10, 5000, 10000])
@@ -147,6 +149,55 @@ def build(rng, fix, feats):
         elif m == 13 and RECENT_BLOCKHASHES in by:
             by[RECENT_BLOCKHASHES]["data"] = rng.choice([bytes(6008), by[RECENT_BLOCKHASHES]["data"][:rng.choice([8, 48, 6007])]])
         elif m == 14: setb(6, 0, rng.choice([0, 1, 2**63, 2**64 - 1]))
+        elif m == 15 and txns:
+            # A priority fee: append the compute budget program as a read-only
+            # key and an instruction setting the price (signatures are not
+            # verified by the harness).
+            i = rng.randrange(len(txns)); tx = fields(txns[i])
+            msg = fields(next(v for f, w, v in tx if f == 1))
+            hdr = dict((f, v) for f, w, v in fields(next((v for f, w, v in msg if f == 2), b"")))
+            nkeys = sum(1 for f, w, v in msg if f == 3)
+            hdr[3] = hdr.get(3, 0) + 1
+            ix = encode([(1, 0, nkeys), (3, 2, b"\x03" + struct.pack("<Q", rng.choice([1, 1000, 10**6, 10**9])))])
+            out = []; done = False
+            for f, w, v in msg:
+                if f == 2: out.append((2, 2, encode([(k, 0, x) for k, x in sorted(hdr.items())])))
+                elif f == 5 and not done: out.append((3, 2, COMPUTE_BUDGET)); out.append((f, w, v)); done = True
+                else: out.append((f, w, v))
+            out.append((6, 2, ix))
+            # Keys must stay together and precede the blockhash in field order.
+            keys = [x for x in out if x[0] == 3]; rest = [x for x in out if x[0] != 3]
+            pos = next(k for k, x in enumerate(rest) if x[0] > 3)
+            msg2 = rest[:pos] + keys + rest[pos:]
+            txns[i] = encode([(f, w, encode(msg2) if f == 1 else v) for f, w, v in tx])
+            if COMPUTE_BUDGET not in by:
+                a = dict(key=COMPUTE_BUDGET, lamports=1, data=b"compute_budget_program", owner=NATIVE_LOADER, executable=True)
+                accts.append(a); by[COMPUTE_BUDGET] = a
+        elif m >= 17:
+            # Other stakes behind the leader schedule: several validators,
+            # equal stakes (ties are broken by vote address), zero stakes
+            # (not eligible), their own collectors.
+            n = rng.choice([2, 3, 3, 6, 20])
+            base = rng.choice([1, 1000, 10**15])
+            vals = []
+            for _ in range(n):
+                vote, node = key(), key()
+                stake = rng.choice([0, base, base, base * 2, base * rng.randrange(1, 50)])
+                v4 = rng.random() < 0.6
+                fs = [(1, 2, vote), (2, 2, node), (3, 0, stake), (4, 0, rng.choice([0, 500, 10000])), (6, 0, 2 if v4 else rng.choice([0, 1]))]
+                coll = rng.choice([node, vote, key(), key(), INCINERATOR, COMPUTE_BUDGET, SLOT_HASHES])
+                if v4: fs += [(8, 2, coll), (9, 0, rng.choice([0, 5000, 10000, 20000]))]
+                vals.append(encode(fs))
+                for k in {node, coll} - {vote}:
+                    if rng.random() < 0.85 and k not in by:
+                        a = dict(key=k, lamports=rng.choice([rent_min(0), 10**9, 1]), data=b"", owner=SYSTEM, executable=False)
+                        accts.append(a); by[k] = a
+            if all(next((x for f, w, x in fields(v) if f == 3), 0) == 0 for v in vals): continue
+            bank = [(f, w, v) for f, w, v in bank if f != 18] + [(18, 2, v) for v in vals]
+        elif m == 16 and len(es) >= 33:
+            # Only the clock's leader schedule epoch depends on this offset.
+            d = bytearray(es); struct.pack_into("<Q", d, 8, rng.choice([0, 1, struct.unpack_from("<Q", d, 0)[0] * 2, 2**63]))
+            by[EPOCH_SCHEDULE]["data"] = bytes(d)
     if any(f == 16 for f, w, v in bank):
         bank = [(f, w, feats(v) if f == 16 else v) for f, w, v in bank]
     return encode([(1, 2, t) for t in txns] + [(2, 2, enc_acct(a)) for a in accts] + [(6, 2, encode(bank))])
@@ -167,7 +218,8 @@ def main():
         tried += 1
         fix = open(os.path.join(src, rng.choice(files)), "rb").read()
         meta = next((v for f, w, v in fields(fix) if f == 1), b"")
-        inp = build(rng, fix, feats)
+        try: inp = build(rng, fix, feats)
+        except ValueError: continue
         if inp is None: continue
         path = os.path.join(dst, f"block_{seed}_{made:05d}.fix")
         pid = os.fork()

@@ -82,9 +82,11 @@ $vote "$OUT/genvote4" 3000 5 ~custom_commission_collector
 blk="python3 $here/tools/fd_oracle/gen_block.py $FD $TV/block/fixtures"
 $blk "$OUT/genblock" 300 1 ~custom_commission_collector ~relax_post_exec_min_balance_check
 $blk "$OUT/genblock2" 3000 2 ~custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
+$blk "$OUT/genblock3" 1500 3 ~custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
+$blk "$OUT/genblock4" 1500 4 custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
 t="$here/.lake/build/bin/svm-test"
 for d in genvote genvote2 genvote3 genvote4 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
-for d in genblock genblock2; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
+for d in genblock genblock2 genblock3 genblock4; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 # Second slots: the model's state after each public block becomes the input
 # of a following block, which Firedancer executes.
 "$t" blockdump "$TV/block/fixtures" "$OUT/post-block"

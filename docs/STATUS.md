@@ -25,7 +25,7 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | CPI and program execution in the three account-mapping modes; loader instructions that get past their first check | generated, Firedancer as oracle (`scripts/gen_oracles.sh`), 35 948 fixtures | 35 948 / 35 948 |
 | Blocks within an epoch: slot sysvars, transaction commit, cost limits, leader schedule, fee payout, accounts lattice hash, bank hash | `block` fixtures | 539 match, 72 skipped (68 unmodelled, 4 baseline) |
 | Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 27 000 fixtures | 26 854 match, 146 skipped (V5 vote state) |
-| Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 3300 fixtures | 2994 match, 306 skipped (300 unmodelled, 6 baseline) |
+| Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
@@ -123,6 +123,18 @@ Mutants that still survive, with the reason as argued (not proved):
   number of slots and lockouts are implied by the 1232-byte limit on
   instruction data, the grace period comparison, and the too-small check
   after the account was grown.
+* Blocks, after the generated fixtures (the public ones alone left 29 of 47
+  mutants alive; almost all of them have a single staked validator, so the
+  leader schedule was invisible until `gen_block.py` varied the stakes):
+  the executable flag in an account's hash (no block changes an executable
+  account), the signature count of a transaction without effect, the
+  rollback of a durable nonce, and eviction from the blockhash queue
+  (visible only through a later transaction's age) are not exercised.  Two
+  are equivalent to the model: leaving out validators without stake (they
+  are never drawn), and the fee split for an odd signature fee (it is
+  always a multiple of 5000).
+* Cost model: the four block limits and the costs of a transaction without
+  effect and of secp256k1 signatures are not reached by any block fixture.
 * Account rules: the 10 MiB size limit and the per-transaction growth limit
   of `canDataBeResized` are not reached.
 * Transactions (public `txn` fixtures only; no generator yet): the 64
