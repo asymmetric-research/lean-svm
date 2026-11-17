@@ -720,10 +720,8 @@ def load (cfg : Config) (b : ByteArray) : Except ElfError Loaded := do
   else loadLenient cfg v b
 
 /-- The instruction words of a loaded program. -/
-def Loaded.textWords (l : Loaded) : Array (BitVec 64) :=
-  (Array.range l.textCnt).map fun i =>
-    -- Eight bytes are below `2 ^ 64`; no reduction is needed.
-    BitVec.ofNatLT (rd l.image (l.textAt + 8 * i) 8) (rd_lt _ _ 8)
+def Loaded.textWords (l : Loaded) : Array UInt64 :=
+  (Array.range l.textCnt).map fun i => rd64 l.image (l.textAt + 8 * i) 8
 
 end Svm.Elf
 

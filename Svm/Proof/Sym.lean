@@ -68,8 +68,29 @@ attribute [sbpf] SbpfVersion.manualStackFrameBump SbpfVersion.stackFrameGaps Sbp
   SbpfVersion.moveMemoryIxClasses SbpfVersion.staticSyscalls SbpfVersion.stricterElfHeaders
   SbpfVersion.lowerRodataVaddr SbpfVersion.enableJmp32 SbpfVersion.callxUsesDstReg SbpfVersion.geV3
 
-attribute [sbpf] exec aluEval negEval pqrEval endianEval Cond.eval Operand.sx Operand.zx
-  Operand.isImm jumpTarget sx32 zx32 lo32 pure Except.pure bind Except.bind
+attribute [sbpf] exec aluEval negEval pqrEval endianEval Cond.eval Cond.eval32 Operand.sx Operand.zx
+  Operand.isImm jumpTarget lo32 pure Except.pure bind Except.bind
+
+/-! Immediates and offsets are literals in a concrete program; their
+extensions to 64 bits are evaluated, not unfolded. -/
+
+open Lean Meta Simp in
+dsimproc [sbpf] reduceSx32 (sx32 _) := fun e => do
+  unless e.isAppOfArity ``sx32 1 do return .continue
+  let some (n, _) ← getOfNatValue? e.appArg! ``UInt32 | return .continue
+  return .done (toExpr (sx32 (UInt32.ofNat n)))
+
+open Lean Meta Simp in
+dsimproc [sbpf] reduceZx32 (zx32 _) := fun e => do
+  unless e.isAppOfArity ``zx32 1 do return .continue
+  let some (n, _) ← getOfNatValue? e.appArg! ``UInt32 | return .continue
+  return .done (toExpr (zx32 (UInt32.ofNat n)))
+
+open Lean Meta Simp in
+dsimproc [sbpf] reduceSx16 (sx16 _) := fun e => do
+  unless e.isAppOfArity ``sx16 1 do return .continue
+  let some (n, _) ← getOfNatValue? e.appArg! ``UInt16 | return .continue
+  return .done (toExpr (sx16 (UInt16.ofNat n)))
 
 /-- `ExitsIn.next` with the pc as an explicit equation, so that the
 instruction lemma fixes it. -/

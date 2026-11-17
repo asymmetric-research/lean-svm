@@ -54,7 +54,7 @@ def runCase (line : String) : Except String String := do
   let heap ← num heap
   let cnt ← num cnt
   if rest.length ≠ cnt + 13 then throw "wrong token count"
-  let text ← (rest.take cnt).toArray.mapM fun s => do pure (BitVec.ofNat 64 (← num s))
+  let text ← (rest.take cnt).toArray.mapM fun s => do pure (UInt64.ofNat (← num s))
   let regs ← ((rest.drop cnt).take 12).toArray.mapM num
   let some input := hexBytes? (rest.getD (cnt + 12) "-") | throw "bad input hex"
   let p : Program :=
@@ -67,7 +67,7 @@ def runCase (line : String) : Except String String := do
       input := #[{ vaddrOffset := 0, data := input, addressSpaceReserved := input.size,
                    writable := true }] }
   let s := p.initState cu mem
-  let s := { s with reg := Vector.ofFn fun i => BitVec.ofNat 64 (regs.getD i.val 0) }
+  let s := { s with reg := Vector.ofFn fun i => UInt64.ofNat (regs.getD i.val 0) }
   let hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
   match verify p with
   | .error _ => pure "vfy"

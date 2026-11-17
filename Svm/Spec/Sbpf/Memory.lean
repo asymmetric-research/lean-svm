@@ -35,8 +35,8 @@ def maxAccountDataGrowthPerTxn : Nat := 2 * accSzMax
 /-- `FD_VM_STACK_MAX`: 64 frames of 4096 bytes. -/
 def stackMax : Nat := 64 * 4096
 
-def stackRegionStart : U64 := 0x200000000#64
-def inputRegionStart : U64 := 0x400000000#64
+def stackRegionStart : U64 := 0x200000000
+def inputRegionStart : U64 := 0x400000000
 
 /-- Little-endian load of `n` bytes at `off`. -/
 def loadLE (b : ByteArray) (off : Nat) : Nat → Nat
@@ -101,6 +101,11 @@ def storeLE (b : ByteArray) (off : Nat) (v : Nat) : Nat → ByteArray
   | 0 => b
   | n + 1 => storeLE (b.set! off (UInt8.ofNat (v % 256))) (off + 1) (v / 256) n
 
+/-- `storeLE` of a machine word. -/
+def storeLE64 (b : ByteArray) (off : Nat) (v : UInt64) : Nat → ByteArray
+  | 0 => b
+  | n + 1 => storeLE64 (b.set! off v.toUInt8) (off + 1) (v >>> 8) n
+
 /-- One sub-region of the input region.  Sub-regions are contiguous and
 sorted by `vaddrOffset`, starting at 0. -/
 structure InputRegion where
@@ -146,6 +151,9 @@ structure MemCfg where
 
 namespace Memory
 
+/-- A memory without any buffer. -/
+def empty : Memory := { rodata := .empty, stack := .empty, heap := .empty, input := #[] }
+
 def bytes (m : Memory) : RegionId → ByteArray
   | .unmapped => ByteArray.empty
   | .rodata => m.rodata
@@ -171,8 +179,8 @@ def inputIdx (m : Memory) (offset : Nat) : Nat :=
 unmapped region succeeds. -/
 def translate (cfg : MemCfg) (m : Memory) (vaddr : U64) (sz : Nat) (write : Bool) :
     Option Loc :=
-  let region := vaddr.toNat / 2 ^ 32
-  let offset := vaddr.toNat % 2 ^ 32
+  let region := (vaddr >>> 32).toNat
+  let offset := (vaddr &&& 0xffffffff).toNat
   let flat (rid : RegionId) (size off : Nat) : Option Loc :=
     if sz ≤ size - min off size then some ⟨rid, off⟩ else none
   let rodata : Option Loc := flat .rodata (if write then 0 else m.rodata.size) offset
@@ -203,9 +211,9 @@ def translate (cfg : MemCfg) (m : Memory) (vaddr : U64) (sz : Nat) (write : Bool
 the writable input region it lands in if the store reaches past the
 region's current end but stays inside its reserved address space. -/
 def growForWrite (cfg : MemCfg) (m : Memory) (vaddr : U64) (sz : Nat) : Memory :=
-  if !cfg.vasAdjust || vaddr.toNat / 2 ^ 32 ≠ 4 then m
+  if !cfg.vasAdjust || vaddr >>> 32 ≠ 4 then m
   else
-    let offset := vaddr.toNat % 2 ^ 32
+    let offset := (vaddr &&& 0xffffffff).toNat
     let idx := m.inputIdx offset
     match m.input[idx]? with
     | none => m
@@ -231,11 +239,18 @@ def hostAddr (m : Memory) (l : Loc) : Nat :=
 
 /-- Zero-extended little-endian load of `n ≤ 8` bytes. -/
 def load (m : Memory) (l : Loc) (n : Nat) : U64 :=
-  BitVec.ofNat 64 (loadLE (m.bytes l.region) l.off n)
+  loadLE64 (m.bytes l.region) l.off n
 
 /-- Little-endian store of the low `n` bytes of `v`. -/
 def store (m : Memory) (l : Loc) (n : Nat) (v : U64) : Memory :=
-  m.setBytes l.region (storeLE (m.bytes l.region) l.off v.toNat n)
+  -- Written out per region (it is `m.setBytes r (storeLE (m.bytes r) ..)`)
+  -- so that the buffer is updated in place when `m` is not shared.
+  match l.region with
+  | .unmapped | .rodata => m
+  | .stack => { m with stack := storeLE64 m.stack l.off v n }
+  | .heap => { m with heap := storeLE64 m.heap l.off v n }
+  | .input i =>
+    { m with input := m.input.modify i fun x => { x with data := storeLE64 x.data l.off v n } }
 
 end Memory
 end Svm

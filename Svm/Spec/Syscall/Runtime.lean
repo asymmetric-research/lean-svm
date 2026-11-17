@@ -171,8 +171,8 @@ def getProcessedSiblingInstruction : Syscall :=
         writeSlice a metas
       else
         let m ← getMem
-        setMem ((m.store h 8 (BitVec.ofNat 64 instr.data.size)).store ⟨h.region, h.off + 8⟩ 8
-          (BitVec.ofNat 64 instr.accounts.size))
+        setMem ((m.store h 8 (UInt64.ofNat instr.data.size)).store ⟨h.region, h.off + 8⟩ 8
+          (UInt64.ofNat instr.accounts.size))
       setR0 1
 
 /-- `sol_get_return_data`: copies up to `sz` bytes and the id of the

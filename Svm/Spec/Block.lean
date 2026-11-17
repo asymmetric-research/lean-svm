@@ -68,8 +68,8 @@ structure SlotBank where
   parentSignatureCount : Nat
   /-- Slots of the cluster restarts so far. -/
   hardForks : List Nat := []
-  /-- `loadProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
-  programLoader : Account → Option Elf.Loaded := loadProgram features
+  /-- `readyProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
+  programLoader : Account → Option ReadyProgram := readyProgram features
   /-- The staked vote accounts the leader schedule of the current epoch is
   drawn from (the stakes of two epochs ago). -/
   leaderStakes : Array VoteStake := #[]

@@ -56,6 +56,8 @@ def run (ctx side : ByteArray) : IO String := do
   let (prepared?, prepareNs) ← timed fun _ => setup.bank.prepare
   let some prepared := prepared? | throw (IO.userError "block not executable")
   let mut b := prepared
+  let base := prepared.account
+  let mut over : BlockTest.Overrides := {}
   let mut rows : Array String := #[]
   let mut execNs := 0
   let mut commitNs := 0
@@ -63,11 +65,11 @@ def run (ctx side : ByteArray) : IO String := do
     let bank := b.toBank
     let (r, e) ← timed fun _ => executeTxn bank tx
     let b0 := b
-    let (b', c) ← timed fun _ =>
-      let nb := b0.commit tx r
-      -- The lattice hash is part of the commit.
-      if nb.lthash.size = 0 then nb else nb
+    let over0 := over
+    let ((over', b'), c) ← timed fun _ =>
+      BlockTest.rebase base over0 (b0.commit tx r) r.keys
     b := b'
+    over := over'
     execNs := execNs + e
     commitNs := commitNs + c
     rows := rows.push <| "{" ++ ", ".intercalate

@@ -31,51 +31,17 @@ namespace RawInstr
 
 /-- Split an instruction word (little-endian u64 of the 8 instruction bytes). -/
 def ofWord (w : U64) : RawInstr where
-  opc := w.extractLsb' 0 8
-  dst := ⟨(w.toNat / 2 ^ 8) % 16, Nat.mod_lt _ (by decide)⟩
-  src := ⟨(w.toNat / 2 ^ 12) % 16, Nat.mod_lt _ (by decide)⟩
-  off := w.extractLsb' 16 16
-  imm := w.extractLsb' 32 32
-
-/-! `ofWord` is compiled to shifts on a machine word.  The definition above
-stays the specification; `ofWord_eq_ofWordFast` makes the compiler use
-`ofWordFast`. -/
-
-def ofWordFast (w : U64) : RawInstr :=
-  let x := UInt64.ofBitVec w
-  { opc := x.toUInt8.toBitVec
-    dst := ⟨((x >>> 8) &&& 15).toNat, by
-      have : ((x >>> 8) &&& 15).toNat ≤ (15 : UInt64).toNat := by
-        rw [UInt64.toNat_and]; exact Nat.and_le_right
-      exact Nat.lt_of_le_of_lt this (by decide)⟩
-    src := ⟨((x >>> 12) &&& 15).toNat, by
-      have : ((x >>> 12) &&& 15).toNat ≤ (15 : UInt64).toNat := by
-        rw [UInt64.toNat_and]; exact Nat.and_le_right
-      exact Nat.lt_of_le_of_lt this (by decide)⟩
-    off := (x >>> 16).toUInt16.toBitVec
-    imm := (x >>> 32).toUInt32.toBitVec }
-
-@[csimp] theorem ofWord_eq_ofWordFast : @ofWord = @ofWordFast := by
-  funext w
-  simp only [ofWord, ofWordFast, RawInstr.mk.injEq]
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · apply BitVec.eq_of_getLsbD_eq; intro i hi; simp [BitVec.getLsbD_setWidth, hi]
-  · apply Fin.ext
-    show (w.toNat / 2 ^ 8) % 16 = ((UInt64.ofBitVec w >>> 8) &&& 15).toNat
-    have e : ((UInt64.ofBitVec w >>> 8) &&& 15).toNat = (w.toNat >>> 8) &&& (2 ^ 4 - 1) := by
-      rw [UInt64.toNat_and, UInt64.toNat_shiftRight]; rfl
-    rw [e, Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow]
-  · apply Fin.ext
-    show (w.toNat / 2 ^ 12) % 16 = ((UInt64.ofBitVec w >>> 12) &&& 15).toNat
-    have e : ((UInt64.ofBitVec w >>> 12) &&& 15).toNat = (w.toNat >>> 12) &&& (2 ^ 4 - 1) := by
-      rw [UInt64.toNat_and, UInt64.toNat_shiftRight]; rfl
-    rw [e, Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow]
-  · apply BitVec.eq_of_getLsbD_eq; intro i hi; simp [BitVec.getLsbD_setWidth, hi]
-  · apply BitVec.eq_of_getLsbD_eq; intro i hi; simp [BitVec.getLsbD_setWidth, hi]
+  opc := w.toUInt8
+  dst := ⟨((w >>> 8) &&& 15).toNat,
+    Nat.lt_of_le_of_lt (by rw [UInt64.toNat_and]; exact Nat.and_le_right) (by decide)⟩
+  src := ⟨((w >>> 12) &&& 15).toNat,
+    Nat.lt_of_le_of_lt (by rw [UInt64.toNat_and]; exact Nat.and_le_right) (by decide)⟩
+  off := (w >>> 16).toUInt16
+  imm := (w >>> 32).toUInt32
 
 /-- Firedancer: `fd_vm_instr`. -/
 def toWord (r : RawInstr) : U64 :=
-  BitVec.ofNat 64
+  UInt64.ofNat
     (r.opc.toNat + r.dst.val * 2 ^ 8 + r.src.val * 2 ^ 12 + r.off.toNat * 2 ^ 16
       + r.imm.toNat * 2 ^ 32)
 
