@@ -43,49 +43,52 @@ def acctOf (instr : InstrInfo) (i : Nat) : M Account := do
   | some (_, a) => pure a
   | none => throw .missingAccount
 
+/-- Process one aligned instruction position. A duplicate advances past its
+marker and retains the state established by the first reference to the slot. -/
+@[inline] def abiV1Step (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat)
+    (buf : ByteArray) (i : Nat) (cursor : Nat × Array Nat) : M (ForInStep (Nat × Array Nat)) := do
+  let idx := instr.accounts[i]!.indexInTxn
+  let mut start := cursor.1 + 1
+  if cursor.2.contains idx then return .yield (start + 7, cursor.2)
+  let seen := cursor.2.push idx
+  -- is_signer, is_writable, executable, padding, key
+  start := start + 1 + 1 + 1 + 4 + 32
+  let owner := buf.extract start (start + 32)
+  start := start + 32
+  let lamports := u64At buf start
+  if lamports ≠ (← acctOf instr i).lamports then upd (·.setLamports instr i lamports)
+  start := start + 8
+  let postLen := u64At buf start
+  start := start + 8
+  let preLen := preLens[i]!
+  let alignPad := Serialize.alignUp preLen bpfAlignOfU128 - preLen
+  if postLen - preLen > maxPermittedDataIncrease ∨ postLen > maxPermittedDataLength then
+    throw .invalidRealloc
+  let postData := buf.extract start (start + postLen)
+  let acc ← acctOf instr i
+  if !cfg.vasAdjust then
+    if start + postLen > buf.size then throw .invalidArgument
+    match (← get).canDataBeResized instr i postLen with
+    | .ok () => upd (·.setDataFromSlice instr i postData)
+    | .error e =>
+      if acc.data.size ≠ postLen ∨ acc.data ≠ postData then throw e
+  else if !cfg.directMapping && ((← get).canDataBeChanged instr i).isOk then
+    if start + postLen > buf.size then throw .invalidArgument
+    upd (·.setDataFromSlice instr i postData)
+  else if acc.data.size ≠ postLen then
+    upd (·.setDataLength instr i postLen)
+  start := start + (if !(cfg.vasAdjust && cfg.directMapping)
+    then maxPermittedDataIncrease + preLen + alignPad else bpfAlignOfU128)
+  start := start + 8
+  let some ownerKey := Pubkey.ofBytes? owner | throw .invalidArgument
+  if (← acctOf instr i).owner ≠ ownerKey then upd (·.setOwner instr i ownerKey)
+  return .yield (start, seen)
+
 /-- ABI v1 (aligned; loaders v2 and v3). -/
 def abiV1 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : ByteArray) :
     M Unit := do
-  let mut start := 8
-  let mut seen : Array Nat := #[]
-  for i in [0:instr.accounts.size] do
-    let idx := instr.accounts[i]!.indexInTxn
-    start := start + 1
-    if seen.contains idx then
-      start := start + 7
-      continue
-    seen := seen.push idx
-    -- is_signer, is_writable, executable, padding, key
-    start := start + 1 + 1 + 1 + 4 + 32
-    let owner := buf.extract start (start + 32)
-    start := start + 32
-    let lamports := u64At buf start
-    if lamports ≠ (← acctOf instr i).lamports then upd (·.setLamports instr i lamports)
-    start := start + 8
-    let postLen := u64At buf start
-    start := start + 8
-    let preLen := preLens[i]!
-    let alignPad := Serialize.alignUp preLen bpfAlignOfU128 - preLen
-    if postLen - preLen > maxPermittedDataIncrease ∨ postLen > maxPermittedDataLength then
-      throw .invalidRealloc
-    let postData := buf.extract start (start + postLen)
-    let acc ← acctOf instr i
-    if !cfg.vasAdjust then
-      if start + postLen > buf.size then throw .invalidArgument
-      match (← get).canDataBeResized instr i postLen with
-      | .ok () => upd (·.setDataFromSlice instr i postData)
-      | .error e =>
-        if acc.data.size ≠ postLen ∨ acc.data ≠ postData then throw e
-    else if !cfg.directMapping && ((← get).canDataBeChanged instr i).isOk then
-      if start + postLen > buf.size then throw .invalidArgument
-      upd (·.setDataFromSlice instr i postData)
-    else if acc.data.size ≠ postLen then
-      upd (·.setDataLength instr i postLen)
-    start := start + (if !(cfg.vasAdjust && cfg.directMapping)
-      then maxPermittedDataIncrease + preLen + alignPad else bpfAlignOfU128)
-    start := start + 8
-    let some ownerKey := Pubkey.ofBytes? owner | throw .invalidArgument
-    if (← acctOf instr i).owner ≠ ownerKey then upd (·.setOwner instr i ownerKey)
+  let _ ← forIn [0:instr.accounts.size] (8, #[]) (abiV1Step cfg instr preLens buf)
+  pure ()
 
 /-- ABI v0 (unaligned; the deprecated loader).  Lengths cannot change and
 owner changes are ignored. -/

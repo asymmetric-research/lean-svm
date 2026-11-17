@@ -7,8 +7,9 @@ import Svm.Examples.PToken.Accounting
 The five actual instructions at .text PCs 5183..5187 of the pinned ELF.
 The extraction script checks their bytes against the ELF's SHA-256.
 
-This is a LOCAL theorem: entrypoint reachability, authorization, memory
-separation, decoding committed accounts, and all other paths remain open.
+TransferWriteback composes this block with the flat ABI account layout,
+VM return and loader writeback. Entrypoint reachability and authorization
+remain obligations of the whole-program proof.
 No source-to-binary correspondence is assumed.
 -/
 namespace Svm.Examples.PToken
@@ -58,8 +59,9 @@ include hcode hpc hsource hamount hsrc hdst hdstw hload hinv henough
 
 /-- The two successful write translations suffice for either setting of
 virtual-address-space adjustment. -/
-theorem transfer_block_of_translations :
+theorem transfer_block_state :
     ∃ m', Steps p 5 m m' ∧ m'.pc = 5188 ∧
+      m'.getReg 1 = m.getReg 1 ∧ m'.frames = m.frames ∧
       m'.mem = (m.mem.store srcLoc 8 (source-amount)).store dstLoc 8 (destination+amount) ∧
       (source-amount).toNat + (destination+amount).toNat = source.toNat + destination.toNat := by
   obtain ⟨_hv, hi0, hi1, hi2, hi3, hi4⟩ := hcode
@@ -82,7 +84,7 @@ theorem transfer_block_of_translations :
   have he4 : exec p m4 (.store .q 1 0x29a8 (.reg 3)) = .next m5 := by
     simp [m1, m2, m3, m4, m5, exec, sbpf, MemSz.bytes, Memory.growForWrite_eq_of_translate hdstw]
     rw [hdstw]
-  refine ⟨m5, ?_, ?_, ?_, ?_⟩
+  refine ⟨m5, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · exact Steps.next (by simpa [hpc] using hi0) he0
       (Steps.next (by simpa [m1, sbpf, hpc] using hi1) he1
       (Steps.next (by simpa [m1, m2, sbpf, hpc] using hi2) he2
@@ -90,8 +92,18 @@ theorem transfer_block_of_translations :
       (Steps.next (by simpa [m1, m2, m3, m4, sbpf, hpc] using hi4) he4 (Steps.refl m5)))))
   · simp [m1, m2, m3, m4, m5, sbpf, hpc]
   · simp [m1, m2, m3, m4, m5, sbpf]
+  · simp [m1, m2, m3, m4, m5, sbpf]
+  · simp [m1, m2, m3, m4, m5, sbpf]
   · obtain ⟨hs, hd, _⟩ := transfer_conserves source destination supply amount rest hinv henough
     omega
+
+theorem transfer_block_of_translations :
+    ∃ m', Steps p 5 m m' ∧ m'.pc = 5188 ∧
+      m'.mem = (m.mem.store srcLoc 8 (source-amount)).store dstLoc 8 (destination+amount) ∧
+      (source-amount).toNat + (destination+amount).toNat = source.toNat + destination.toNat := by
+  obtain ⟨m', steps, pc, _, _, mem, funds⟩ := transfer_block_state p m source destination amount
+    supply rest srcLoc dstLoc hcode hpc hsource hamount hsrc hdst hdstw hload hinv henough
+  exact ⟨m', steps, pc, mem, funds⟩
 
 include hvas in
 set_option linter.unusedSectionVars false in

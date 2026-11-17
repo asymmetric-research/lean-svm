@@ -4,6 +4,36 @@ import Svm.Spec.Sbpf.Memory
 
 namespace Svm
 
+/-- A complete byte slice at a buffer-relative offset, including its bounds. -/
+structure BytesAt (buf : ByteArray) (off : Nat) (bytes : ByteArray) : Prop where
+  fits : off + bytes.size ≤ buf.size
+  extract : buf.extract off (off + bytes.size) = bytes
+
+namespace BytesAt
+
+theorem middle (before bytes after : ByteArray) :
+    BytesAt (before ++ bytes ++ after) before.size bytes := by
+  constructor
+  · simp
+  · rw [← ByteArray.size_append, ByteArray.extract_append_size_left]
+    exact ByteArray.extract_append_eq_right rfl ByteArray.size_append
+
+theorem append {buf bytes : ByteArray} {off : Nat} (h : BytesAt buf off bytes) (tail : ByteArray) :
+    BytesAt (buf ++ tail) off bytes := by
+  constructor
+  · rw [ByteArray.size_append]; exact Nat.le_trans h.fits (Nat.le_add_right ..)
+  · rw [ByteArray.extract_append, h.extract,
+      Nat.sub_eq_zero_of_le h.fits, Nat.sub_eq_zero_of_le (Nat.le_trans (Nat.le_add_right ..) h.fits)]
+    simp
+
+theorem prepend {buf bytes : ByteArray} {off : Nat} (h : BytesAt buf off bytes) (head : ByteArray) :
+    BytesAt (head ++ buf) (head.size + off) bytes := by
+  constructor
+  · simpa only [ByteArray.size_append, Nat.add_assoc] using Nat.add_le_add_left h.fits head.size
+  · rw [Nat.add_assoc, ByteArray.extract_append_size_add, h.extract]
+
+end BytesAt
+
 /-- Read an eight-byte little-endian field as an sBPF register value. -/
 def readU64LE (b : ByteArray) (off : Nat) : U64 := loadLE64 b off 8
 
@@ -43,6 +73,19 @@ private theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
   · rw [getElem!_pos xs i h, getElem!_pos (ByteArray.mk xs) i h]; rfl
   · rw [getElem!_neg xs i h, getElem!_neg (ByteArray.mk xs) i h]
 
+/-- Carry a slice across any update that preserves its bounds and bytes. -/
+theorem BytesAt.of_frame {b out field : ByteArray} {off : Nat} (h : BytesAt b off field)
+    (room : off + field.size ≤ out.size)
+    (agree : ∀ i, off ≤ i → i < off + field.size → out.get! i = b.get! i) : BytesAt out off field := by
+  refine ⟨room, ?_⟩
+  refine Eq.trans ?_ h.extract
+  apply (ByteArray.extract_eq_extract_iff_getElem room h.fits).2
+  intro k hk
+  have left : off+k < out.size := by omega
+  have right : off+k < b.size := Nat.lt_of_lt_of_le (Nat.add_lt_add_left hk off) h.fits
+  simpa only [getByte_eq, getElem!_pos out (off+k) left, getElem!_pos b (off+k) right] using
+    agree (off+k) (by omega) (by omega)
+
 /-- A field wholly inside an extracted account-data slice has the same
 value at its absolute offset in the serialization buffer. -/
 theorem loadLE_extract (b : ByteArray) (start stop off n : Nat)
@@ -65,6 +108,25 @@ theorem readU64LE_extract (b : ByteArray) (start stop off : Nat)
     readU64LE (b.extract start stop) off = readU64LE b (start + off) := by
   apply UInt64.toNat_inj.mp
   simpa only [readU64LE_toNat] using loadLE_extract b start stop off 8 bounds
+
+/-- Read within a known slice without expanding its surrounding buffer. -/
+theorem BytesAt.loadLE_eq {b data : ByteArray} {start : Nat} (slice : BytesAt b start data)
+    (off n : Nat) (room : off + n ≤ data.size) :
+    loadLE b (start + off) n = loadLE data off n := by
+  rw [← loadLE_extract b start (start + data.size) off n (by rw [slice.extract]; exact room), slice.extract]
+
+theorem BytesAt.readU64LE_eq {b data : ByteArray} {start : Nat} (slice : BytesAt b start data)
+    (off : Nat) (room : off + 8 ≤ data.size) :
+    readU64LE b (start + off) = readU64LE data off := by
+  apply UInt64.toNat_inj.mp
+  simpa only [readU64LE_toNat] using slice.loadLE_eq off 8 room
+
+theorem loadLE_congr {a b : ByteArray} (off n : Nat)
+    (same : ∀ i, off ≤ i → i < off + n → a.get! i = b.get! i) : loadLE a off n = loadLE b off n := by
+  induction n generalizing off with
+  | zero => rfl
+  | succ n ih =>
+    simp only [loadLE, same off (by omega) (by omega), ih (off+1) (fun i lo hi => same i (by omega) (by omega))]
 
 /-- Every byte outside the written interval is preserved. -/
 theorem getByte_storeLE_outside (b : ByteArray) (off value n i : Nat)

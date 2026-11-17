@@ -22,11 +22,32 @@
       "0x29a8317b"
     ]
   },
+  "transfer_return": [
+    [
+      5188,
+      "0xb7"
+    ],
+    [
+      5189,
+      "0xcd1371"
+    ],
+    [
+      5190,
+      "0x1fa8f0355"
+    ],
+    [
+      3798,
+      "0x95"
+    ]
+  ],
+  "proved_transfer_scope": "PC 5183 to status-zero return and flat ABI v1 loader writeback, with distinct writable program-owned source and destination and the block entry and supply hypotheses",
+  "proved_loader_scope": "Aligned flat ABI serialization and unchanged-buffer deserialization for all alias patterns of three resolved instruction arguments within runtime bounds",
   "open_obligations": [
     "reachable-state initialization and supply invariant",
-    "all instruction paths and dispatch",
+    "entrypoint dispatch and derivation of the PC 5183 register, input-memory and balance premises",
+    "other instruction implementations, including checked transfers, minting, burning, and closing",
     "owner/delegate/multisig authorization including system/incinerator exceptions",
-    "account serialization, aliasing, memory separation, and deserialization",
+    "source/destination self-transfer execution, alternate authority-alias paths, segmented copied inputs, direct mapping, and other instruction layouts",
     "ELF loading and relocation connection to the complete program theorem",
     "wrapped SOL lifecycle, rent changes, and backing invariant",
     "batch instructions and arbitrary transaction sequences",

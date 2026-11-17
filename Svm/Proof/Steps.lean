@@ -1,4 +1,4 @@
-import Svm.Proof.Basic
+import Svm.Proof.Exits
 
 namespace Svm
 
@@ -17,6 +17,14 @@ theorem trans {p : Program} {m m₁ m₂ : Machine} {n k : Nat}
   induction a with
   | refl => simpa using b
   | next hi he _ ih => simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using next hi he (ih b)
+
+/-- Append a returning path to a verified execution prefix. -/
+theorem then_exit {p : Program} {m m₁ m₂ : Machine} {n k : Nat}
+    (prefixSteps : Steps p n m m₁) (tail : ExitsIn p k m₁ m₂) : ExitsIn p (n+k) m m₂ := by
+  induction prefixSteps with
+  | refl => simpa using tail
+  | next hi he _ ih =>
+    simpa only [Nat.succ_add, Nat.add_one] using ExitsIn.next hi he (ih tail)
 
 /-- The prefix really executes in the metered interpreter, with exactly
 `n` CUs consumed, before continuing with the remaining program. -/

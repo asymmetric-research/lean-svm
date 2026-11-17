@@ -53,6 +53,7 @@ structure Case where
   indices : Array Nat
   data : ByteArray
   signer : Bool := true
+  signerIndex : Nat := 4
   authority : Pubkey := key 4
   sourceWritable : Bool := true
   cu : Nat := 200000
@@ -89,7 +90,7 @@ def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run d
       accounts := c.indices.map fun i =>
         { indexInTxn := i, indexInCaller := i
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
-          isSigner := i == 4 && c.signer } }
+          isSigner := i == c.signerIndex && c.signer } }
   let env : ExecEnv := { features := features mode, sysvars := { rent := some rentData }, slot := 469268065 }
   let o := executeTopLevel env t instr c.cu 0
   let mut errs := #[]
@@ -136,6 +137,12 @@ def cases : Array Case := Id.run do
     { name := "transfer", source := account (tokenData 10)
       destination := account (tokenData 20 (key 6)), mint := account (mintData 30)
       indices := #[1,2,4], data := amountIx 3 4 }
+  for signerIdx in [1, 2] do
+    let owner := key (UInt8.ofNat signerIdx)
+    cs := cs.push { base with
+      name := s!"transfer/authority-slot-{signerIdx}", indices := #[1, 2, signerIdx],
+      signerIndex := signerIdx, source := account (tokenData 10 owner),
+      after := #[(1, account (tokenData 6 owner)), (2, account (tokenData 24 (key 6)))] }
   cs := cs.push { base with
     name := "transfer/insufficient", data := amountIx 3 11,
     expected := .error (.custom 1) }
@@ -233,7 +240,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
       accounts := c.indices.map fun i =>
         { indexInTxn := i, indexInCaller := i
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
-          isSigner := i == 4 && c.signer } }
+          isSigner := i == c.signerIndex && c.signer } }
   let some l := loadProgram f program | throw (IO.userError "ELF failed loading/verifying")
   let cfg : SerializeCfg :=
     { vasAdjust := f.active .virtual_address_space_adjustments,

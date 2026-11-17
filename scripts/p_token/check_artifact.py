@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the local proof window to the pinned ELF; not a full ELF proof."""
+"""Check the selected transfer and return instructions against the pinned ELF."""
 import hashlib
 import json
 from pathlib import Path
@@ -21,21 +21,55 @@ names_section = sections[names_idx]
 names = data[names_section[4]:names_section[4] + names_section[5]]
 named = {names[s[0]:].split(b"\0", 1)[0].decode(): s for s in sections}
 text = named[".text"]
-pc = manifest["transfer_block"]["text_pc"]
+start_pc = manifest["transfer_block"]["text_pc"]
 expected = [int(w, 16) for w in manifest["transfer_block"]["words"]]
-actual = list(struct.unpack_from("<" + "Q" * len(expected), data, text[4] + pc * 8))
-if actual != expected:
-    raise SystemExit("FAIL: transfer window differs from manifest")
+block = [(start_pc + i, word) for i, word in enumerate(expected)]
 source = (ROOT / "Svm/Examples/PToken/TransferBlock.lean").read_text()
 window = re.search(r"def transferWords[^=]*:=\s*#\[(.*?)\]", source, re.S)
 words = [word.strip() for word in window[1].split(",")] if window else []
-if not all(re.fullmatch(r"0x[0-9a-fA-F]+", w) for w in words) or [int(w, 16) for w in words] != actual:
-    raise SystemExit("FAIL: Lean transferWords differ from pinned ELF")
-for s in sections:
-    if s[1] == 9:  # SHT_REL: relocation offsets must not touch this window.
-        for off in range(s[4], s[4] + s[5], s[9]):
-            target = struct.unpack_from("<Q", data, off)[0]
-            if text[3] + pc * 8 <= target < text[3] + (pc + len(expected)) * 8:
-                raise SystemExit("FAIL: selected instruction has an ELF relocation")
-print(f"Pinned ELF and {len(expected)}-instruction transfer window match: {manifest['sha256']}")
+if not all(re.fullmatch(r"0x[0-9a-fA-F]+", w) for w in words) or [int(w, 16) for w in words] != expected:
+    raise SystemExit("FAIL: Lean transferWords differ from manifest")
+raw_premises = re.findall(r"p\.text\[(\d+)\]\? = some (0x[0-9a-fA-F]+)", source)
+if [(int(i), int(w, 16)) for i, w in raw_premises] != block:
+    raise SystemExit("FAIL: manifest PCs or words differ from the Lean transfer block")
+
+tail = [(i, int(w, 16)) for i, w in manifest["transfer_return"]]
+source = (ROOT / "Svm/Examples/PToken/TransferExit.lean").read_text()
+window = re.search(r"def returnWords[^=]*:=\s*\[(.*?)\]", source, re.S)
+pair = r"\(\s*(\d+)\s*,\s*(0x[0-9a-fA-F]+)\s*\)"
+if not window or not re.fullmatch(rf"\s*{pair}(?:\s*,\s*{pair})*\s*", window[1]):
+    raise SystemExit("FAIL: expected a list of Lean return (PC, word) pairs")
+if [(int(i), int(w, 16)) for i, w in re.findall(pair, window[1])] != tail:
+    raise SystemExit("FAIL: Lean return PCs or words differ from manifest")
+
+selected = block + tail
+offsets = set()
+for i, word in selected:
+    if i < 0 or (i + 1) * 8 > text[5]:
+        raise SystemExit(f"FAIL: instruction PC {i} is outside .text")
+    offset = text[4] + 8 * i
+    if struct.unpack_from("<Q", data, offset)[0] != word or offset in offsets:
+        raise SystemExit(f"FAIL: duplicate PC or word mismatch at PC {i}")
+    offsets.add(offset)
+
+# The modeled v0 loader writes call immediates and both halves of text LDDW
+# relocations. A relocation starting in the preceding instruction can overlap.
+for section in sections:
+    if section[1] not in (4, 9):  # SHT_RELA, SHT_REL
+        continue
+    for off in range(section[4], section[4] + section[5], section[9]):
+        target, info = struct.unpack_from("<QQ", data, off)
+        kind = info & 0xffffffff
+        if kind == 1 or (kind == 8 and text[4] <= target < text[4] + text[5]):
+            writes = [(target + 4, 4), (target + 12, 4)]
+        elif kind == 8:
+            writes = [(target, 8)]
+        elif kind == 10:
+            writes = [(target + 4, 4)]
+        else:
+            raise SystemExit(f"FAIL: unsupported ELF relocation type {kind}")
+        if any(start < pc_off + 8 and pc_off < start + size
+               for start, size in writes for pc_off in offsets):
+            raise SystemExit("FAIL: selected instruction overlaps an ELF relocation")
+print(f"Pinned ELF matches {len(selected)} transfer and return instructions: {manifest['sha256']}")
 print("Full no-loss proof: INCOMPLETE (see manifest open_obligations)")

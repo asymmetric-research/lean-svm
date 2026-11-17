@@ -1,6 +1,7 @@
 # P-token funds verification
 
-**Status: incomplete. This work does not prove that p-token cannot lose funds.**
+**Lean proves account-level conservation for the non-native transfer suffix that
+starts at PC 5183. The whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Commit `9403dd7` captures
 the performance changes from the local `main` working tree on top of
@@ -55,42 +56,67 @@ Under the supply invariant, the two written amounts conserve the mathematical
 total. The proof specifies the resulting memory as two `Memory.store`
 operations and the next PC as 5188.
 
-The local theorem `transfer_block_of_translations` assumes the entry registers,
-successful address translations, and the destination load after the source store.
-It works with either setting of virtual-address adjustment because a store that
-already translates requires no growth. `hasTransferBlock_of_words` connects the instruction
-decoding to concrete words. `check_artifact.py` checks those words against the
-pinned ELF and checks that no relocation touches them; that artifact check is
-an executable check, not a Lean theorem about ELF loading.
+The strongest result is `FlatTransfer.resolved_writeback` in
+`Svm/Examples/PToken/TransferWriteback.lean`. The proof takes the source,
+destination and authority resolved against the transaction's key and account
+tables. It runs PCs 5183–5190 and the outer exit at PC 3798, obtains return
+status zero, and proves the result of the loader's actual `pullAccounts`,
+`bufferAfter` and `deserializeParameters`. The loader succeeds. For the accounts
+looked up at the original source and destination slots, it proves, in natural
+numbers,
 
-`FlatTransfer.readback` in `Svm/Examples/PToken/TransferReadback.lean`
-discharges the address translation and load assumptions for one contiguous
-input region. In the three-account, aligned transfer layout, each token
-amount starts 64 bytes into its account data. The source data starts at
-input offset `0x60` and the destination data starts at `0x2968`. The
-compiled stores therefore target offsets `0xa0` and `0x29a8`.
-The theorem starts at PC 5183 with an arbitrary sufficiently long input
-buffer, the input base in r1, the source balance in r3, a sufficient source
-balance for the amount in r2, and the supply invariant. It proves that
-reading the final buffer gives the exact debit and credit in natural numbers.
-The buffer retains its length and every byte outside the two fields agrees
-with the original.
+```text
+source_after + amount = source_before
+destination_after = destination_before + amount
+source_after + destination_after = source_before + destination_before
+```
 
-`FlatTransfer.readback_serialized` carries those results through the runtime's
-`Serialized.bufferAfter`. Given the flat descriptor, entry state, and room for
-both 165-byte token accounts, reading offset 64 of each copied-back account-data
-slice yields the exact debit and credit. The proof applies to arbitrary bytes
-and amounts satisfying the entry hypotheses.
+The key table is preserved. Both token accounts retain their lamports, owner
+and executable flag. Every byte outside their two eight-byte amount fields
+agrees with its original value, and every other complete transaction account
+agrees with its original value.
 
-An account-level theorem still needs to establish that serialization puts the
-specified account keys at these offsets, carry the block result to successful
-program exit, and show that the deserializer writes each slice to its resolved
-transaction account. Duplicate instruction positions can refer to one underlying
-account and require a separate self-transfer case.
+The theorem has the following entry conditions.
 
-`Svm/Proof/Steps.lean` provides a composable finite execution-prefix relation
-and proves its adequacy for the metered interpreter. It accounts for the five
-CUs of the local block, not the cost of an entire transfer.
+* The aligned, contiguous ABI serializes exactly three resolved arguments.
+  The transaction has at most 256 keys. Source and destination have distinct
+  keys, contain 165 bytes each, are writable, and belong to the invoked
+  program. The source's native tag byte at data offset 109 is zero.
+* At PC 5183 the VM is in its outer frame, r1 points to the serialized input,
+  r2 contains the amount, and r3 holds the source balance. The input region
+  equals the original serialization. The source covers the amount and the
+  stated supply invariant bounds the combined balances.
+* Lamport amounts fit the loader's u64 fields, the authority's data length fits
+  the runtime limit, and the allocation counter is within its transaction
+  limit. These allow the theorem to establish writeback success directly.
+  `ExitsIn.run` gives metered execution from this PC for any budget of at
+  least nine CUs.
+
+`AlignedInput.serialize_three` derives the descriptor and field bounds from
+the serializer. Slot identity comes from `indexInTxn`. Distinct resolved keys
+imply distinct slots even if their account data match. For each of the five
+possible alias patterns of three positions, a repeated slot occupies an
+eight-byte marker containing its first instruction position and shares that
+position's VM metadata. A fresh slot gets a full record. The loader walks
+those same slots and skips every repeat. A fresh authority keeps its original
+bytes, including when its reference is read-only.
+
+`AlignedOutput.roundtrip_three` proves that feeding the original serialized
+buffer into the actual deserializer returns success and the entire original
+transaction context. This holds for all five alias patterns, arbitrary access
+flags and allocation-counter values, with the stated account count, length
+and u64 bounds. It discharges the loader side of an unchanged-buffer path,
+including a self-transfer once its execution-side frame is established.
+
+The two VM amount addresses are input offsets `0xa0` and `0x29a8`. The
+proof keeps the loader's 10 KiB reserve symbolic, proves the two translated
+intervals disjoint, then uses byte-range frame lemmas to recover headers and
+payloads. The field equations and account-frame result hold for arbitrary
+input bytes satisfying the hypotheses. `hasTransferBlock_of_words` and
+`hasTransferReturn_of_words` connect the decoding predicates to nine raw
+words. The artifact script verifies their PCs, words and relocation
+overlaps in the SHA-pinned ELF. A formal theorem about loading the complete
+ELF remains open.
 
 `Svm/Examples/PToken/Runtime.lean` proves that the runtime's successful pop
 balance check implies lamport conservation, and that a failed transaction's
@@ -127,7 +153,12 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Show an already-translatable store needs no account growth | `Memory.growForWrite_eq_of_translate` |
 | Translate an input-relative address and retain the flat layout across a store | `FlatInput.translate`, `FlatInput.store` |
 | Recover the whole copied buffer and read a field relative to an account slice | `FlatInput.bufferAfter`, `readU64LE_extract` |
-| Identify the transaction account updated by a successful data write and preserve every other slot | `TxnCtx.setDataFromSlice_accounts` |
+| Resolve two positions to the same physical account | `ResolvedAccount.same_slot`, `TxnCtx.instrAcct?_after_setDataFromSlice` |
+| Recover a sliced header or payload across disjoint writes | `BytesAt.of_frame`, `BytesAt.readU64LE_eq` |
+| Locate fresh records and identify the shared metadata and marker for each duplicate | `AlignedInput.serialize_three` |
+| Apply one fixed-size data record, skip a duplicate, or compose three actual loader steps | `AlignedOutput.fresh`, `AlignedOutput.duplicate`, `AlignedOutput.three_steps` |
+| Show that copying three unchanged accounts back preserves the entire transaction for any aliases | `AlignedOutput.roundtrip_three` |
+| Derive the final account table for two distinct updates and an optionally aliased authority | `AlignedOutput.write_three` |
 
 The optimized interpreter uses `storeLE64`. The theorem `storeLE64_eq_storeLE`
 lets program proofs reason about its output using the byte-level `storeLE`
@@ -135,7 +166,7 @@ specification at any write width.
 
 ## Binary regressions
 
-`Svm/Harness/PToken.lean` runs 110 concrete scenarios with flat copied input,
+`Svm/Harness/PToken.lean` runs 112 concrete scenarios with flat copied input,
 segmented copied account data, and segmented directly mapped account data.
 The last profile also enables direct account pointers. The middle profile
 enables virtual-address adjustment to exercise separate account-data regions.
@@ -148,7 +179,7 @@ to reproduce the full current mainnet feature set. Rent is supplied with
 
 The tests include transfer/checked transfer, burn/checked burn, mint/checked
 mint, missing signatures, wrong authorities, delegate allowance exhaustion,
-self-aliasing, frozen and mismatched-mint accounts, readonly and externally
+self-transfers, signing authorities that alias source or destination, frozen and mismatched-mint accounts, readonly and externally
 owned accounts, truncated data, CU exhaustion, native transfer/synchronization,
 and account closure. Every successful case checks complete account bytes,
 lamports, owner, executable status, unchanged accounts, and total instruction
@@ -186,16 +217,22 @@ The tracing helper is diagnostic; proofs use the original interpreter.
 
 ## Outstanding proof work
 
-The machine-readable list is in `examples/p-token/manifest.json`. The next
-step for ordinary transfers is to derive the flat descriptor and account
-offsets from successful serialization, then identify the transaction keys that
-receive the copied-back data.
-Then prove entrypoint paths, owner/delegate/multisig checks, and every
-instruction's preservation of the global supply and native-backing invariants.
-Initialization must establish those invariants, and transaction composition
-must extend them to arbitrary reachable histories. The SVM's conformance tests
-do not themselves prove equivalence to a production validator.
+The next obligation for an ordinary owner transfer is to start at the
+entrypoint, derive the amount from the instruction bytes, and establish the
+register, input-memory and sufficient-balance premises at PC 5183. This also
+requires proving the mint, owner, signer and account-state checks that lead
+there. Flat-mode traces of the pinned ELF take another path for both
+concrete authority-alias cases. Their loader behavior is proven and their complete executions are
+covered by regressions. The self-transfer program path, checked and delegated
+transfers, multisig and the segmented and direct-mapped layouts also require
+instruction-level proofs. For segmented layouts the next memory lemma must
+relate each argument's region metadata and descriptor to its transaction slot.
+Translation needs bounds against the current data length, and a growing write
+also needs the reserved capacity. The final account frame must then pass
+through `pullAccounts` for those descriptors.
 
-There is no whole-program certificate and no implemented Rust property-macro
-frontend in this branch. The result is a checked foundation and binary test
-harness for that workflow, not the requested complete no-loss proof.
+A whole-program result additionally requires minting, burning, wrapped SOL
+and account closure, initialization of supply and backing invariants, and
+preservation across arbitrary committed histories. The machine-readable list
+is in `examples/p-token/manifest.json`. Production-validator equivalence and
+deployed-artifact identity remain separate obligations.
