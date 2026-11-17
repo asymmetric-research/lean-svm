@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from fixture_features import fields, b58decode
 
 def enc_varint(x):
+    if x < 0: raise ValueError("negative varint")   # would never terminate
     out = bytearray()
     while True:
         c = x & 0x7f; x >>= 7

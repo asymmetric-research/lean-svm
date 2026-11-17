@@ -26,7 +26,7 @@ structure Tally where
 
 /-- Files read and handed to the task pool at a time; bounds how many
 fixtures are in memory. -/
-def parBatch : Nat := 512
+def parBatch : Nat := 128
 
 /-- Apply a pure function to the contents of every file, in parallel,
 keeping the order of `files`. -/

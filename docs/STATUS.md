@@ -149,3 +149,6 @@ Mutants that still survive, with the reason as argued (not proved):
   in `Svm/Spec` (they are opaque to proofs).
 - A new semantic lands together with its oracle test, and is mutated before
   it is trusted.
+- Long jobs run under a memory cap (`scripts/mutate.sh` uses
+  `systemd-run --user --scope -p MemoryMax=8G`): a mutant can remove the
+  guard that bounds an allocation.

@@ -37,8 +37,13 @@ PY
 label="$(head -1 <<<"$old" | cut -c1-70)"
 if ! lake build svm-test >/dev/null 2>&1; then echo "does not build: $label"; exit 2; fi
 killed=0
+# A mutant can make the model allocate without bound (a loop bound that
+# was a guard, say).  Each test runs under a memory cap so that it dies
+# alone; dying counts as killed.
+cap="${SVM_MUTATE_MEM:-8G}"
+run() { if command -v systemd-run >/dev/null; then systemd-run --user --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 "$@"; else "$@"; fi; }
 for t in "$@"; do
-  out=$($t 2>&1 | tail -1)
+  out=$(run $t 2>&1 | tail -1)
   grep -q " 0 mismatches" <<<"$out" || killed=1
 done
 if [ $killed = 1 ]; then echo "killed:   $label"; else echo "SURVIVED: $label"; fi

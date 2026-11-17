@@ -1,3 +1,4 @@
 .lake/
 *.olean
 scripts/__pycache__/
+tools/fd_oracle/__pycache__/

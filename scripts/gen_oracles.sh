@@ -4,6 +4,9 @@
 #
 # usage: gen_oracles.sh <firedancer checkout> <test-vectors checkout> [out dir]
 #
+# Takes a few hours.  Run it under a memory cap, for example
+#   systemd-run --user --scope -p MemoryMax=10G scripts/gen_oracles.sh ...
+#
 # Needs libfd_exec_sol_compat.so:
 #   make -j CC=clang "$(make --silent CC=clang objdir)/lib/libfd_exec_sol_compat.so"
 #
