@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Generate elliptic curve syscall fixtures with Firedancer as oracle.
+
+usage: gen_curve.py <firedancer checkout> <template syscall .fix> <out dir> <count> <seed> [[~]feature ...]
+
+The public fixtures for the curve syscalls rarely hit the edges of the
+point encodings.  This generator calls `sol_alt_bn128_group_op`,
+`sol_alt_bn128_compression`, `sol_curve_validate_point`,
+`sol_curve_group_op`, `sol_curve_decompress` and
+`sol_curve_multiscalar_mul` with inputs built for those edges: points that
+are on a curve but outside the prime-order subgroup, coordinates of `p` or
+more, every combination of the encoding's flag bits, encodings of the point
+at infinity with stray bits, scalars at and above the group order, inputs
+one byte too short or too long, both byte orders.
+"""
+import ctypes, os, random, struct, subprocess, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+from fixture_features import fields, sub
+from rebaseline import encode, edit, feature_edit
+
+HEAP = 0x300000000
+
+class Fp:
+    """A prime field with p = 3 mod 4."""
+    def __init__(self, p): self.p = p
+    def sqrt(self, a):
+        x = pow(a, (self.p + 1) // 4, self.p)
+        return x if x * x % self.p == a % self.p else None
+
+class Curve:
+    """y^2 = x^3 + b over Fp or Fp2 = Fp[i]/(i^2+1); points are (x, y) or None."""
+    def __init__(self, p, b, ext): self.p, self.b, self.ext = p, b, ext
+    def add_(self, a, b): return tuple((x + y) % self.p for x, y in zip(a, b)) if self.ext else (a + b) % self.p
+    def sub_(self, a, b): return tuple((x - y) % self.p for x, y in zip(a, b)) if self.ext else (a - b) % self.p
+    def mul_(self, a, b):
+        p = self.p
+        if not self.ext: return a * b % p
+        return ((a[0] * b[0] - a[1] * b[1]) % p, (a[0] * b[1] + a[1] * b[0]) % p)
+    def inv_(self, a):
+        p = self.p
+        if not self.ext: return pow(a, p - 2, p)
+        n = pow(a[0] * a[0] + a[1] * a[1], p - 2, p)
+        return (a[0] * n % p, -a[1] * n % p)
+    def sqrt_(self, a):
+        f = Fp(self.p); p = self.p
+        if not self.ext: return f.sqrt(a)
+        if a[1] == 0:
+            x = f.sqrt(a[0])
+            if x is not None: return (x, 0)
+            y = f.sqrt(-a[0] % p)
+            return None if y is None else (0, y)
+        alpha = f.sqrt((a[0] * a[0] + a[1] * a[1]) % p)
+        if alpha is None: return None
+        half = pow(2, p - 2, p)
+        delta = (alpha + a[0]) * half % p
+        x = f.sqrt(delta)
+        if x is None: x = f.sqrt((delta - alpha) % p)
+        if x is None or x == 0: return None
+        return (x, a[1] * pow(x, p - 2, p) * half % p)
+    def rhs(self, x): return self.add_(self.mul_(self.mul_(x, x), x), self.b)
+    def rand_point(self, rng):
+        while True:
+            x = (rng.randrange(self.p), rng.randrange(self.p)) if self.ext else rng.randrange(self.p)
+            y = self.sqrt_(self.rhs(x))
+            if y is not None: return (x, y)
+    def add(self, P, Q):
+        if P is None: return Q
+        if Q is None: return P
+        zero = (0, 0) if self.ext else 0
+        if P[0] == Q[0]:
+            if P[1] != Q[1] or P[1] == zero: return None
+            three = (3, 0) if self.ext else 3; two = (2, 0) if self.ext else 2
+            l = self.mul_(self.mul_(three, self.mul_(P[0], P[0])), self.inv_(self.mul_(two, P[1])))
+        else:
+            l = self.mul_(self.sub_(Q[1], P[1]), self.inv_(self.sub_(Q[0], P[0])))
+        x = self.sub_(self.sub_(self.mul_(l, l), P[0]), Q[0])
+        return (x, self.sub_(self.mul_(l, self.sub_(P[0], x)), P[1]))
+    def mul(self, k, P):
+        R = None
+        while k:
+            if k & 1: R = self.add(R, P)
+            P = self.add(P, P); k >>= 1
+        return R
+
+BN_P = 21888242871839275222246405745257275088696311157297823662689037894645226208583
+BN_R = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+BLS_P = 0x1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab
+BLS_R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
+BN1 = Curve(BN_P, 3, False)
+_xi_inv = Curve(BN_P, None, True).inv_((9, 1))
+BN2 = Curve(BN_P, (3 * _xi_inv[0] % BN_P, 3 * _xi_inv[1] % BN_P), True)
+BLS1 = Curve(BLS_P, 4, False)
+BLS2 = Curve(BLS_P, (4, 4), True)
+# Cofactors: multiplying a curve point by one gives a point of the subgroup.
+BLS1_H = 0x396c8c005555e1568c00aaab0000aaab
+BN2_H = 21888242871839275222246405745257275088844257914179612981679871602714643921549
+_z = -0xd201000000010000
+BLS2_H = (_z**8 - 4 * _z**7 + 5 * _z**6 - 4 * _z**4 + 6 * _z**3 - 4 * _z**2 - 4 * _z + 13) // 9
+
+def subgroup_point(rng, curve, h):
+    while True:
+        P = curve.mul(h, curve.rand_point(rng))
+        if P is not None: return P
+
+def coord(rng, v, n, p, be):
+    """A coordinate, sometimes replaced by an out-of-range or edge value."""
+    r = rng.random()
+    if r < 0.04: v = p
+    elif r < 0.07: v = p + rng.randrange(1, 1000)
+    elif r < 0.09: v = 2 ** (8 * n) - 1
+    elif r < 0.11: v = 0
+    return v.to_bytes(n, "big" if be else "little")
+
+def enc_point(rng, P, curve, n, be, bn):
+    """Uncompressed encoding with the given byte order; BN254 puts the
+    imaginary part first only in big endian, BLS12-381 reverses each
+    coordinate as a whole."""
+    p = curve.p
+    if P is None:
+        size = (4 if curve.ext else 2) * n
+        return bytes(size) if bn else (bytes([0x40]) + bytes(size - 1) if be else bytes(n * (2 if curve.ext else 1) - 1) + b"\x40" + bytes(n * (2 if curve.ext else 1)))
+    out = b""
+    for c in P:
+        if curve.ext:
+            parts = [coord(rng, c[1], n, p, True), coord(rng, c[0], n, p, True)]
+            blob = parts[0] + parts[1]
+            out += blob if be else blob[::-1]
+        else:
+            out += coord(rng, c, n, p, be)
+    return out
+
+def flag_bits(rng, b, be, size):
+    """Set flag bits in the top byte of the coordinate that carries them."""
+    if rng.random() < 0.75: return b
+    b = bytearray(b)
+    i = rng.choice([0, size]) if be else rng.choice([size - 1, 2 * size - 1])
+    if i < len(b): b[i] |= rng.choice([0x20, 0x40, 0x80, 0xc0, 0xa0, 0x60, 0xe0])
+    return bytes(b)
+
+def pick_point(rng, curve, h, n):
+    r = rng.random()
+    if r < 0.08: return None
+    if r < 0.3 and h != 1: return curve.rand_point(rng)          # on the curve, outside the subgroup
+    if r < 0.38:
+        x = (rng.randrange(curve.p), rng.randrange(curve.p)) if curve.ext else rng.randrange(curve.p)
+        return (x, x)                                              # almost surely not on the curve
+    return subgroup_point(rng, curve, h)
+
+def scalar(rng, order, be):
+    v = rng.choice([0, 1, 2, order - 1, order, order + 1, 2**255, 2**256 - 1, rng.randrange(order), rng.randrange(order)])
+    return v.to_bytes(32, "big" if be else "little")
+
+def build(rng, template, feats):
+    tin = sub(template, 2)
+    ictx = edit(sub(tin, 2), [10], feats)
+    heap = bytearray(16)
+    def alloc(data):
+        addr = HEAP + len(heap); heap.extend(data); return addr
+    kind = rng.choice(["bn_g1", "bn_g1", "bn_g2", "bn_pair", "bn_comp", "bls_op", "bls_op", "bls_val", "bls_dec", "msm"])
+    be = rng.random() < 0.5
+    regs = [0, 0, 0, 0, 0]
+    if kind.startswith("bn"):
+        le_flag = 0 if be else 0x80
+        g1 = lambda: flag_bits(rng, enc_point(rng, pick_point(rng, BN1, 1, 32), BN1, 32, be, True), be, 32)
+        g2 = lambda: flag_bits(rng, enc_point(rng, pick_point(rng, BN2, BN2_H, 32), BN2, 32, be, True), be, 64)
+        if kind == "bn_g1":
+            op = rng.choice([0, 2, 1])
+            data = g1() + (g1() if op != 2 else scalar(rng, BN_R, be))
+        elif kind == "bn_g2":
+            op = rng.choice([4, 6, 5])
+            data = g2() + (g2() if op != 6 else scalar(rng, BN_R, be))
+        elif kind == "bn_pair":
+            op = 3
+            data = b"".join(g1() + g2() for _ in range(rng.choice([0, 1, 1, 2])))
+        else:
+            op = rng.choice([0, 1, 2, 3])
+            src = g1() if op < 2 else g2()
+            if op in (1, 3):                                      # decompress: x with flags
+                half = src[:len(src) // 2]
+                src = flag_bits(rng, half + half, be, len(half))[:len(half)]
+        r = rng.random()
+        if r < 0.12: data = (data if kind != "bn_comp" else src)[:-rng.choice([1, 32])]
+        elif r < 0.2: data = (data if kind != "bn_comp" else src) + bytes(rng.choice([1, 32]))
+        elif kind == "bn_comp": data = src
+        name = b"sol_alt_bn128_compression" if kind == "bn_comp" else b"sol_alt_bn128_group_op"
+        in_va = alloc(data); out_va = alloc(bytes(256))
+        regs = [op | le_flag, in_va, len(data), out_va, 0]
+    elif kind.startswith("bls"):
+        g = rng.choice([1, 2])
+        curve, h, n = (BLS1, BLS1_H, 48) if g == 1 else (BLS2, BLS2_H, 48)
+        cid = (5 if g == 1 else 6) | (0x80 if be else 0)
+        csz = n * (1 if g == 1 else 2)
+        pt = lambda: flag_bits(rng, enc_point(rng, pick_point(rng, curve, h, n), curve, n, be, False), be, csz)
+        if kind == "bls_val":
+            name = b"sol_curve_validate_point"; regs = [cid, alloc(pt()), 0, 0, 0]
+        elif kind == "bls_dec":
+            name = b"sol_curve_decompress"
+            P = pick_point(rng, curve, h, n)
+            if P is None:
+                c = bytearray(csz); c[0] = rng.choice([0xc0, 0xc0, 0xe0, 0x40, 0xc1])
+                if rng.random() < 0.2: c[-1] = 1
+            else:
+                big = (P[1][1] if P[1][1] else P[1][0]) > (curve.p - 1) // 2 if curve.ext else P[1] > (curve.p - 1) // 2
+                x = enc_point(rng, (P[0], P[0]), curve, n, True, False)[:csz]
+                c = bytearray(x); c[0] |= 0x80 | (0x20 if big != (rng.random() < 0.1) else 0)
+                if rng.random() < 0.08: c[0] &= 0x7f
+                if rng.random() < 0.05: c[0] |= 0x40
+            c = bytes(c) if be else bytes(c)[::-1]
+            regs = [cid, alloc(c), alloc(bytes(2 * csz)), 0, 0]
+        else:
+            name = b"sol_curve_group_op"; op = rng.choice([0, 1, 2, 2, 3])
+            left = pt() if op != 2 else scalar(rng, BLS_R, be)
+            regs = [cid, op, alloc(left), alloc(pt()), alloc(bytes(2 * csz))]
+    else:
+        name = b"sol_curve_multiscalar_mul"
+        L = 2**252 + 27742317777372353535851937790883648493
+        cid = rng.choice([0, 1])
+        base = bytes.fromhex("5866666666666666666666666666666666666666666666666666666666666666") if cid == 0 else \
+            bytes.fromhex("e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76")
+        cnt = rng.choice([0, 1, 2, 3, 20])
+        scalars = b"".join(rng.choice([0, 1, L - 1, L, L + 1, 2**255, rng.randrange(L), rng.randrange(L)]).to_bytes(32, "little")
+                           for _ in range(cnt))
+        points = b"".join(base if rng.random() < 0.85 else rng.randbytes(32) for _ in range(cnt))
+        regs = [cid, alloc(scalars), alloc(points), cnt if rng.random() < 0.9 else rng.choice([513, 512]), alloc(bytes(32))]
+    cu = rng.choice([10**7] * 9 + [100, 5000])
+    vm = encode([(1, 0, 256 * 1024)] + [(7 + i, 0, v) for i, v in enumerate(regs)] + [(24, 0, 0)])
+    ictx = encode([(f, w, cu if f == 6 else v) for f, w, v in fields(ictx)])
+    inv = encode([(1, 2, name), (2, 2, bytes(heap))])
+    return encode([(1, 2, vm), (2, 2, ictx), (3, 2, inv)])
+
+def main():
+    fd, tpl, dst, count, seed = sys.argv[1:6]
+    names = sys.argv[6:]
+    obj = subprocess.check_output(["make", "--silent", "CC=clang", "objdir"], cwd=fd).decode().strip()
+    lib = ctypes.CDLL(os.path.join(fd, obj, "lib", "libfd_exec_sol_compat.so"))
+    lib.sol_compat_init(ctypes.c_int(4))
+    template = open(tpl, "rb").read()
+    meta = next((v for f, w, v in fields(template) if f == 1), b"")
+    rng = random.Random(int(seed))
+    feats = feature_edit(fd, names, rng)
+    os.makedirs(dst, exist_ok=True)
+    buf = ctypes.create_string_buffer(64 << 20)
+    made = 0; tried = 0
+    while made < int(count) and tried < 5 * int(count):
+        tried += 1
+        try: inp = build(rng, template, feats)
+        except (ValueError, OverflowError): continue
+        sz = ctypes.c_ulong(len(buf))
+        if not lib.sol_compat_vm_syscall_execute_v1(buf, ctypes.byref(sz), inp, ctypes.c_ulong(len(inp))):
+            continue
+        open(os.path.join(dst, f"curve_{seed}_{made:05d}.fix"), "wb").write(
+            encode([(1, 2, meta), (2, 2, inp), (3, 2, buf.raw[:sz.value])]))
+        made += 1
+    print(f"{made} fixtures from {tried} candidates")
+
+if __name__ == "__main__":
+    main()

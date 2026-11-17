@@ -27,6 +27,7 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 27 000 fixtures | 26 854 match, 146 skipped (V5 vote state) |
 | Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
+| Curve syscalls at the edges of the point encodings (BN254, BLS12-381, curve25519) | generated (`gen_curve.py`), 3000 fixtures | 3000 / 3000 |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
 Skipped fixtures reach a part of the runtime the model does not define
@@ -88,6 +89,7 @@ come from Firedancer's own fuzz harness (`libfd_exec_sol_compat.so`):
 * `gen_vote.py`: a slot history, a clock and a vote account whose tower was
   built by voting on that history, then any vote program instruction that
   continues it, perturbed at the boundaries the program checks;
+* `gen_curve.py`: the curve syscalls at the edges of the point encodings;
 * `gen_block.py`: public block fixtures with the per-slot state varied (fee
   rate governor, sysvar balances and contents, missing sysvar accounts, the
   incinerator, the blockhash queue, the accounts of the possible leaders).
@@ -135,6 +137,13 @@ Mutants that still survive, with the reason as argued (not proved):
   always a multiple of 5000).
 * Cost model: the four block limits and the costs of a transaction without
   effect and of secp256k1 signatures are not reached by any block fixture.
+* Crypto syscalls, after `gen_curve.py` (off-subgroup points, coordinates
+  of `p` or more, flag bits, scalars at the group order, wrong lengths,
+  both byte orders; it killed 6 of 9 mutants the public fixtures left):
+  a little-endian BN254 `G1` addition that is too short, and a BLS12-381
+  coordinate of `p` or more that is a valid point once reduced, are not
+  exercised.  Rejecting the sign flag on an uncompressed BLS12-381 point
+  is equivalent to the model (the coordinate is out of range anyway).
 * Account rules: the 10 MiB size limit and the per-transaction growth limit
   of `canDataBeResized` are not reached.
 * Transactions (public `txn` fixtures only; no generator yet): the 64
