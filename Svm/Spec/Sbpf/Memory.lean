@@ -43,6 +43,59 @@ def loadLE (b : ByteArray) (off : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => (b.get! off).toNat + 256 * loadLE b (off + 1) n
 
+/-! `loadLE` is compiled to machine words when at most eight bytes are read
+(every load the interpreter does).  The definition above stays the
+specification; `loadLE_eq_loadLEFast` makes the compiler use `loadLEFast`. -/
+
+/-- `loadLE` in 64-bit arithmetic; exact for `n ≤ 8`. -/
+def loadLE64 (b : ByteArray) (off : Nat) : Nat → UInt64
+  | 0 => 0
+  | n + 1 => (b.get! off).toUInt64 + 256 * loadLE64 b (off + 1) n
+
+/-- A copy of `loadLE` for the loads `loadLE64` does not cover. -/
+def loadLEWide (b : ByteArray) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (b.get! off).toNat + 256 * loadLEWide b (off + 1) n
+
+def loadLEFast (b : ByteArray) (off n : Nat) : Nat :=
+  if n ≤ 8 then (loadLE64 b off n).toNat else loadLEWide b off n
+
+theorem loadLE_lt (b : ByteArray) (off n : Nat) : loadLE b off n < 256 ^ n := by
+  induction n generalizing off with
+  | zero => simp [loadLE]
+  | succ n ih =>
+    have h := ih (off + 1)
+    have hb := (b.get! off).toNat_lt
+    simp only [loadLE, Nat.pow_succ]
+    omega
+
+theorem loadLE64_toNat (b : ByteArray) (off n : Nat) (hn : n ≤ 8) :
+    (loadLE64 b off n).toNat = loadLE b off n := by
+  induction n generalizing off with
+  | zero => simp [loadLE64, loadLE]
+  | succ n ih =>
+    have h := ih (off + 1) (by omega)
+    have hlt := loadLE_lt b (off + 1) n
+    have hb := (b.get! off).toNat_lt
+    have hp : 256 ^ n ≤ 256 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
+    have h7 : (256 : Nat) ^ 7 = 72057594037927936 := by decide
+    simp only [loadLE64, loadLE, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64, h]
+    have h256 : (256 : UInt64).toNat = 256 := by decide
+    rw [h256]
+    omega
+
+theorem loadLEWide_eq (b : ByteArray) (off n : Nat) : loadLEWide b off n = loadLE b off n := by
+  induction n generalizing off with
+  | zero => rfl
+  | succ n ih => simp [loadLEWide, loadLE, ih]
+
+@[csimp] theorem loadLE_eq_loadLEFast : @loadLE = @loadLEFast := by
+  funext b off n
+  unfold loadLEFast
+  split
+  · exact (loadLE64_toNat b off n (by assumption)).symm
+  · exact (loadLEWide_eq b off n).symm
+
 /-- Little-endian store of the low `n` bytes of `v` at `off`. -/
 def storeLE (b : ByteArray) (off : Nat) (v : Nat) : Nat → ByteArray
   | 0 => b

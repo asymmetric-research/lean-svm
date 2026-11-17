@@ -74,8 +74,61 @@ def byteAt (b : ByteArray) (i : Nat) : UInt8 := if h : i < b.size then b[i] else
 
 /-- Little-endian unsigned integer; out-of-range bytes read as zero (the
 loader only reads after bounds checks). -/
-def rd (b : ByteArray) (off n : Nat) : Nat :=
-  (List.range n).foldl (fun acc i => acc + (byteAt b (off + i)).toNat * 2 ^ (8 * i)) 0
+def rd (b : ByteArray) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (byteAt b off).toNat + 256 * rd b (off + 1) n
+
+/-! `rd` is compiled to machine words: up to eight bytes fit in a `UInt64`,
+and that is every read the loader does.  The definition above stays the
+specification; `rd_eq_rdFast` makes the compiler use `rdFast`. -/
+
+/-- `rd` in 64-bit arithmetic; exact for `n ≤ 8`. -/
+def rd64 (b : ByteArray) (off : Nat) : Nat → UInt64
+  | 0 => 0
+  | n + 1 => (byteAt b off).toUInt64 + 256 * rd64 b (off + 1) n
+
+/-- A copy of `rd` for the reads `rd64` does not cover. -/
+def rdWide (b : ByteArray) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (byteAt b off).toNat + 256 * rdWide b (off + 1) n
+
+def rdFast (b : ByteArray) (off n : Nat) : Nat :=
+  if n ≤ 8 then (rd64 b off n).toNat else rdWide b off n
+
+theorem rd_lt (b : ByteArray) (off n : Nat) : rd b off n < 256 ^ n := by
+  induction n generalizing off with
+  | zero => simp [rd]
+  | succ n ih =>
+    have h := ih (off + 1)
+    have hb := (byteAt b off).toNat_lt
+    simp only [rd, Nat.pow_succ]
+    omega
+
+theorem rd64_toNat (b : ByteArray) (off n : Nat) (hn : n ≤ 8) : (rd64 b off n).toNat = rd b off n := by
+  induction n generalizing off with
+  | zero => simp [rd64, rd]
+  | succ n ih =>
+    have h := ih (off + 1) (by omega)
+    have hlt := rd_lt b (off + 1) n
+    have hb := (byteAt b off).toNat_lt
+    have hp : 256 ^ n ≤ 256 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
+    have h7 : (256 : Nat) ^ 7 = 72057594037927936 := by decide
+    simp only [rd64, rd, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64, h]
+    have h256 : (256 : UInt64).toNat = 256 := by decide
+    rw [h256]
+    omega
+
+theorem rdWide_eq (b : ByteArray) (off n : Nat) : rdWide b off n = rd b off n := by
+  induction n generalizing off with
+  | zero => rfl
+  | succ n ih => simp [rdWide, rd, ih]
+
+@[csimp] theorem rd_eq_rdFast : @rd = @rdFast := by
+  funext b off n
+  unfold rdFast
+  split
+  · exact (rd64_toNat b off n (by assumption)).symm
+  · exact (rdWide_eq b off n).symm
 
 def ehdrSz : Nat := 64
 def phdrSz : Nat := 56
@@ -668,7 +721,9 @@ def load (cfg : Config) (b : ByteArray) : Except ElfError Loaded := do
 
 /-- The instruction words of a loaded program. -/
 def Loaded.textWords (l : Loaded) : Array (BitVec 64) :=
-  (Array.range l.textCnt).map fun i => BitVec.ofNat 64 (rd l.image (l.textAt + 8 * i) 8)
+  (Array.range l.textCnt).map fun i =>
+    -- Eight bytes are below `2 ^ 64`; no reduction is needed.
+    BitVec.ofNatLT (rd l.image (l.textAt + 8 * i) 8) (rd_lt _ _ 8)
 
 end Svm.Elf
 
