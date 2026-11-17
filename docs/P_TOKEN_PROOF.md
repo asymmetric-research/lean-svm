@@ -57,12 +57,30 @@ operations and the next PC as 5188.
 
 This is a local block theorem, with explicit assumptions about entry registers,
 successful address translations, destination loading after the source store,
-and disabled virtual-address adjustment. It does not prove account-memory
-separation or final readback, and does not establish that all successful
-transfers take this path. `hasTransferBlock_of_words` connects the instruction
+and disabled virtual-address adjustment. `hasTransferBlock_of_words` connects the instruction
 decoding to concrete words. `check_artifact.py` checks those words against the
 pinned ELF and checks that no relocation touches them; that artifact check is
 an executable check, not a Lean theorem about ELF loading.
+
+`FlatTransfer.readback` in `Svm/Examples/PToken/TransferReadback.lean`
+discharges the address translation and load assumptions for one contiguous
+input region. In the three-account, aligned transfer layout, each token
+amount starts 64 bytes into its account data. The source data starts at
+input offset `0x60` and the destination data starts at `0x2968`. The
+compiled stores therefore target offsets `0xa0` and `0x29a8`.
+The theorem starts at PC 5183 with an arbitrary sufficiently long input
+buffer, the input base in r1, the source balance in r3, a sufficient source
+balance for the amount in r2, and the supply invariant. It proves that
+reading the final buffer gives the exact debit and credit in natural numbers.
+The buffer retains its length and every byte outside the two fields agrees
+with the original. The reusable little-endian store and disjoint-read
+lemmas are in `Svm/Proof/Memory.lean`.
+
+An account-level theorem still needs to derive this layout and the entry
+registers from serialization and execution, carry the result to program
+exit, and show that successful writeback updates the specified transaction
+account keys. Duplicate instruction positions can refer to one underlying
+account and require a separate self-transfer case.
 
 `Svm/Proof/Steps.lean` provides a composable finite execution-prefix relation
 and proves its adequacy for the metered interpreter. It accounts for the five
@@ -80,9 +98,11 @@ compiler-trust axioms are used in these proofs.
 
 ## Binary regressions
 
-`Svm/Harness/PToken.lean` runs 110 concrete scenarios in three account-mapping
-modes: copied input, direct mapping, and virtual-address-adjusted direct
-account pointers. It uses the runtime loader, verifier, entrypoint, account
+`Svm/Harness/PToken.lean` runs 110 concrete scenarios with flat copied input,
+segmented copied account data, and segmented directly mapped account data.
+The last profile also enables direct account pointers. The middle profile
+enables virtual-address adjustment to exercise separate account-data regions.
+The harness uses the runtime loader, verifier, entrypoint, account
 serialization/deserialization, and top-level execution. The profiles include
 the SVM's assumed feature baseline, v0 reenablement, instruction-data offset,
 and the general sysvar syscall. They are explicit test profiles, not a claim
@@ -130,8 +150,8 @@ The tracing helper is diagnostic; proofs use the original interpreter.
 ## Outstanding proof work
 
 The machine-readable list is in `examples/p-token/manifest.json`. The next
-substantial step is a memory/serialization proof library that turns the local
-block's hypotheses and two stores into account-level pre/postconditions.
+step for ordinary transfers is to prove that serialization and writeback
+relate these byte ranges to the source and destination account keys.
 Then prove entrypoint paths, owner/delegate/multisig checks, and every
 instruction's preservation of the global supply and native-backing invariants.
 Initialization must establish those invariants, and transaction composition

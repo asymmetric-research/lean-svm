@@ -63,8 +63,8 @@ structure Case where
 def features (mode : Nat) : FeatureSet :=
   FeatureSet.ofList ((assumedActive.map Prod.fst) ++
     [.reenable_sbpf_v0_execution, .provide_instruction_data_offset_in_vm_r2, .get_sysvar_syscall_enabled] ++
-    (if mode ≥ 1 then [.account_data_direct_mapping] else []) ++
-    (if mode ≥ 2 then [.virtual_address_space_adjustments,
+    (if mode ≥ 1 then [.virtual_address_space_adjustments] else []) ++
+    (if mode ≥ 2 then [.account_data_direct_mapping,
       .direct_account_pointers_in_program_input] else []))
 
 def rentData : ByteArray :=
