@@ -50,6 +50,11 @@ structure ExecEnv where
   /-- Slot of the migration to Alpenglow, once its genesis certificate
   account exists (Firedancer `fd_alpenglow_migration_slot`). -/
   alpenglowMigrationSlot : Option Nat := none
+  /-- How a program account becomes a loaded program.  It is `loadProgram
+  features`;
+  a caller may pass any function equal to it, such as one that remembers
+  the programs it has already loaded. -/
+  programLoader : Account → Option Elf.Loaded := loadProgram features
 
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
@@ -243,7 +248,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       | _ => pure none
     else pure (some prog)
   let some progdata := progdata? | return unsupported cu
-  let some l := loadProgram env.features progdata | return unsupported cu
+  let some l := env.programLoader progdata | return unsupported cu
   return bpfExecute invoke env t instr cu l isDeprecated
 
 /-- Run the program an instruction names (Firedancer

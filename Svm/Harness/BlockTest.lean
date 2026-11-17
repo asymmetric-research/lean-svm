@@ -32,6 +32,30 @@ structure Run where
   /-- What the probe reported, transaction by transaction. -/
   trace : Array String := #[]
 
+/-- Byte-for-byte equality. -/
+def bytesEq (a b : ByteArray) : Bool := Id.run do
+  if a.size ≠ b.size then return false
+  for i in [0:a.size] do
+    if a[i]! ≠ b[i]! then return false
+  return true
+
+/-- `loadProgram features`, remembering the programs among `accts`: each is
+loaded at most once, when first asked for.  An account is recognized by its
+owner and its bytes, so the result is that of `loadProgram features`
+whatever account is passed. -/
+def cachingLoader (features : FeatureSet) (accts : Array Account) : Account → Option Elf.Loaded :=
+  let loaders := [Pubkey.bpfLoaderUpgradeable, Pubkey.bpfLoader, Pubkey.bpfLoaderDeprecated]
+  let table : Std.HashMap UInt64 (List (Account × Thunk (Option Elf.Loaded))) :=
+    accts.foldl (init := {}) fun t a =>
+      if loaders.contains a.owner && a.data.size ≥ 64 then
+        let k := hash a.data
+        t.insert k ((a, Thunk.mk fun _ => loadProgram features a) :: (t.getD k []))
+      else t
+  fun a =>
+    match (table.getD (hash a.data) []).find? fun (c, _) => c.owner = a.owner && bytesEq c.data a.data with
+    | some (_, l) => l.get
+    | none => loadProgram features a
+
 /-- A block context, parsed: the bank before the slot and the block. -/
 structure Setup where
   bank : SlotBank
@@ -95,6 +119,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
       parentBankHash := bankm.bytes 11
       parentSignatureCount := bankm.nat 13
       leaderStakes
+      programLoader := cachingLoader features (table.fold (fun acc _ a => acc.push a) #[])
       -- A dumped block does not carry the hard forks; the last restart slot
       -- the parent stored stands in for them.
       hardForks := if ownParent then [] else

@@ -68,6 +68,8 @@ structure SlotBank where
   parentSignatureCount : Nat
   /-- Slots of the cluster restarts so far. -/
   hardForks : List Nat := []
+  /-- `loadProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
+  programLoader : Account → Option Elf.Loaded := loadProgram features
   /-- The staked vote accounts the leader schedule of the current epoch is
   drawn from (the stakes of two epochs ago). -/
   leaderStakes : Array VoteStake := #[]
@@ -227,7 +229,7 @@ def sysvars (b : SlotBank) : SysvarCache :=
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars
     blockhashQueue := b.blockhashQueue, account := b.account
-    parentAccount := b.parentAccount }
+    parentAccount := b.parentAccount, programLoader := b.programLoader }
 
 /-- Firedancer `fd_runtime_commit_txn`.  A successful transaction stores the
 accounts it may write.  A failed one still pays its fee, and advances its

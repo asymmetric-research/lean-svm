@@ -60,6 +60,8 @@ structure Bank where
   the program data of the programs a transaction runs are read from there:
   a change to either takes effect in the next slot. -/
   parentAccount : Pubkey → Option Account := account
+  /-- `loadProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
+  programLoader : Account → Option Elf.Loaded := loadProgram features
 
 /-- How far a transaction got. -/
 inductive TxnStage where
@@ -350,7 +352,8 @@ def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
     { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
       heapSize := budget.heapSize
       lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
-      alpenglowMigrationSlot := Vote.migrationSlot bank.account }
+      alpenglowMigrationSlot := Vote.migrationSlot bank.account
+      programLoader := bank.programLoader }
   let (t, cu, failure, gap) :=
     runInstructions env tx writable { keys, accounts, txnInstrData := tx.instrs.map (·.data) }
       budget.unitLimit 0 tx.instrs.size
