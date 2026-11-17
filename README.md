@@ -31,6 +31,10 @@ To generate cases and compare the sBPF core against Firedancer's VM:
 The toolchain is pinned in `lean-toolchain`.
 The Firedancer commit the model corresponds to is in `PINS`.
 
+## License
+
+This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only). See [LICENSE](LICENSE) for the full text.
+
 ## Layout
 
     Svm/Spec          pure semantics; what theorems are about
