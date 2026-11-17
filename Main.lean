@@ -2,6 +2,9 @@ import Svm.Harness
 
 open Svm Svm.Harness
 
+/-- `s` without its last `k` characters. -/
+def dropEnd (s : String) (k : Nat) : String := String.ofList (s.toList.take (s.length - k))
+
 def usage : String :=
   "usage: svm-test instr <firedancer>/src/flamenco/vm/instr_test\n" ++
   "       svm-test vmdiff <cases> <expected>\n" ++
@@ -71,8 +74,8 @@ def main (args : List String) : IO UInt32 := do
       let mut tasks := #[]
       for n in batch do
         let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
-        let side ← IO.FS.readBinFile (dir ++ "/" ++ (n.dropRight ".blockctx".length) ++ ".footer")
-        let postPath := dir ++ "/" ++ (n.dropRight ".blockctx".length) ++ ".post"
+        let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
+        let postPath := dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".post"
         let post ← if ← System.FilePath.pathExists postPath then some <$> IO.FS.readBinFile postPath else pure none
         tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.check ctx side post)
       for (n, t) in tasks do
@@ -125,7 +128,7 @@ def main (args : List String) : IO UInt32 := do
     let mut failed := 0
     let mut skipped := 0
     for f in ← fixFiles chains do
-      let name := (f.fileName.getD "").dropRight ".chain.fix".length
+      let name := dropEnd (f.fileName.getD "") ".chain.fix".length
       let first := System.FilePath.mk blocks / name
       if !(← first.pathExists) then continue
       total := total + 1
