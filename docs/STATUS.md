@@ -24,11 +24,12 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Signature precompiles (ed25519, secp256k1, secp256r1), curve arithmetic in pure Lean | `instr/precompile` | 19 292 / 19 292 |
 | CPI and program execution in the three account-mapping modes; loader instructions that get past their first check | generated, Firedancer as oracle (`scripts/gen_oracles.sh`), 35 948 fixtures | 35 948 / 35 948 |
 | Blocks within an epoch: slot sysvars, transaction commit, cost limits, leader schedule, fee payout, accounts lattice hash, bank hash | `block` fixtures | 539 match, 72 skipped (68 unmodelled, 4 baseline) |
-| Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 27 000 fixtures | 26 854 match, 146 skipped (V5 vote state) |
+| Vote program past its first checks: towers built from a slot history, every instruction, three feature sets | generated, Firedancer as oracle (`gen_vote.py`), 27 000 fixtures | 26 628 match, 372 skipped (V5 vote state) |
 | Per-slot bookkeeping in other states: fee rate, sysvar balances and contents, missing sysvars, leader accounts | generated, Firedancer as oracle (`gen_block.py`), 6300 fixtures | 5679 match, 621 skipped (596 unmodelled, 25 baseline) |
 | Two slots in a row: the model's state after a public block is the input of a second block that Firedancer executes | generated (`gen_chain.py`), 535 fixtures | 534 match, 1 skipped (unmodelled) |
 | Curve syscalls at the edges of the point encodings (BN254, BLS12-381, curve25519) | generated (`gen_curve.py`), 3000 fixtures | 3000 / 3000 |
 | Transaction rules at their boundaries: fee payer, blockhash age, durable nonces and their rollback, compute budget | generated (`gen_txn.py`), 6000 fixtures | 6000 / 6000 |
+| Mainnet transactions: every transaction of slots 459 690 635 to 459 691 200 (567 slots after a snapshot), dumped by Firedancer during a backtest whose bank hashes all matched | Firedancer `[capture] dump_txn_as_fixture` on a mainnet ledger, 360 108 fixtures | 360 108 / 360 108, none skipped |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
 Skipped fixtures reach a part of the runtime the model does not define
