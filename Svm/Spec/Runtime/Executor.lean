@@ -50,11 +50,11 @@ structure ExecEnv where
   /-- Slot of the migration to Alpenglow, once its genesis certificate
   account exists (Firedancer `fd_alpenglow_migration_slot`). -/
   alpenglowMigrationSlot : Option Nat := none
-  /-- How a program account becomes a loaded program.  It is `loadProgram
+  /-- How a program account becomes a loaded program.  It is `readyProgram
   features`;
   a caller may pass any function equal to it, such as one that remembers
   the programs it has already loaded. -/
-  programLoader : Account → Option Elf.Loaded := loadProgram features
+  programLoader : Account → Option ReadyProgram := readyProgram features
 
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
@@ -148,7 +148,8 @@ def remapAccessViolation (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
 /-- Firedancer `bpf_execute`: serialize, run the VM, interpret the result and
 deserialize. -/
 def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)
-    (l : Elf.Loaded) (isDeprecated : Bool) : InstrOutcome := Id.run do
+    (rp : ReadyProgram) (isDeprecated : Bool) : InstrOutcome := Id.run do
+  let l := rp.loaded
   let f := env.features
   let cfg : SerializeCfg :=
     { vasAdjust := f.active .virtual_address_space_adjustments
@@ -162,7 +163,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   let cu := cu - hc
   if env.heapSize > heapMax then
     return { txn := t, cu, result := .error .programEnvironmentSetupFailure }
-  let p := l.toProgram f
+  let p := rp.program
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz
       stack := ByteArray.mk (Array.replicate stackMax 0)
@@ -248,8 +249,8 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       | _ => pure none
     else pure (some prog)
   let some progdata := progdata? | return unsupported cu
-  let some l := env.programLoader progdata | return unsupported cu
-  return bpfExecute invoke env t instr cu l isDeprecated
+  let some rp := env.programLoader progdata | return unsupported cu
+  return bpfExecute invoke env t instr cu rp isDeprecated
 
 /-- Run the program an instruction names (Firedancer
 `fd_executor_lookup_native_program` and the dispatch in `fd_execute_instr`).

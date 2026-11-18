@@ -32,29 +32,54 @@ structure Run where
   /-- What the probe reported, transaction by transaction. -/
   trace : Array String := #[]
 
-/-- Byte-for-byte equality. -/
-def bytesEq (a b : ByteArray) : Bool := Id.run do
-  if a.size ≠ b.size then return false
-  for i in [0:a.size] do
-    if a[i]! ≠ b[i]! then return false
-  return true
+/-- A cheap fingerprint of account data: its size and a few of its bytes. -/
+def fingerprint (d : ByteArray) : UInt64 :=
+  let byte (i : Nat) : UInt64 := (d.get! i).toUInt64
+  let n := d.size
+  if n < 64 then n.toUInt64 else
+    [n / 2, n / 3, n / 5, n - 1, n - 9, 60, n / 7].foldl (fun h i => h * 1099511628211 + byte i) n.toUInt64
 
-/-- `loadProgram features`, remembering the programs among `accts`: each is
-loaded at most once, when first asked for.  An account is recognized by its
-owner and its bytes, so the result is that of `loadProgram features`
-whatever account is passed. -/
-def cachingLoader (features : FeatureSet) (accts : Array Account) : Account → Option Elf.Loaded :=
+/-- Equality of byte arrays, immediate when they are the same object. -/
+def sameBytes (a b : ByteArray) : Bool :=
+  withPtrEq a b (fun _ => decide (a = b)) (by simp)
+
+/-- Programs waiting to be loaded, by fingerprint of their account data. -/
+abbrev ProgramCache := Std.HashMap UInt64 (List (Account × Thunk (Option ReadyProgram)))
+
+/-- Add one entry per program account among `accts`; nothing is loaded yet. -/
+def ProgramCache.add (cache : ProgramCache) (features : FeatureSet) (accts : Array Account) : ProgramCache :=
   let loaders := [Pubkey.bpfLoaderUpgradeable, Pubkey.bpfLoader, Pubkey.bpfLoaderDeprecated]
-  let table : Std.HashMap UInt64 (List (Account × Thunk (Option Elf.Loaded))) :=
-    accts.foldl (init := {}) fun t a =>
-      if loaders.contains a.owner && a.data.size ≥ 64 then
-        let k := hash a.data
-        t.insert k ((a, Thunk.mk fun _ => loadProgram features a) :: (t.getD k []))
-      else t
-  fun a =>
-    match (table.getD (hash a.data) []).find? fun (c, _) => c.owner = a.owner && bytesEq c.data a.data with
-    | some (_, l) => l.get
-    | none => loadProgram features a
+  accts.foldl (init := cache) fun t a =>
+    if loaders.contains a.owner && a.data.size ≥ 64 then
+      let k := fingerprint a.data
+      t.insert k ((a, Thunk.mk fun _ => readyProgram features a) :: (t.getD k []))
+    else t
+
+/-- `readyProgram features`, loading each program of the cache at most once,
+when first asked for.  An account is recognized by its owner and its bytes,
+so the result is that of `readyProgram features` whatever account is passed.
+The cache must be built beforehand and passed in: a table built inside this
+function would be rebuilt on every call. -/
+def ProgramCache.load (cache : ProgramCache) (features : FeatureSet) (a : Account) : Option ReadyProgram :=
+  match (cache.getD (fingerprint a.data) []).find? fun (c, _) => c.owner = a.owner && sameBytes c.data a.data with
+  | some (_, l) => l.get
+  | none => readyProgram features a
+
+/-- Account states that transactions of the block have set (`none`: the
+account ceased to exist). -/
+abbrev Overrides := Std.HashMap ByteArray (Option Account)
+
+/-- `SlotBank.put` wraps the bank's account function in one more closure per
+write, so lookups get slower as a block proceeds.  After a transaction has
+been committed, `rebase` records the state of every account the transaction
+names and makes the bank read from that record, falling back to `base` (the
+bank before the first transaction).  This is the same function: a commit
+only changes accounts the transaction names (`commit_account` in
+`Svm/Proof/Commit.lean`). -/
+def rebase (base : Pubkey → Option Account) (over : Overrides) (b : SlotBank) (keys : Array Pubkey) :
+    Overrides × SlotBank :=
+  let over := keys.foldl (init := over) fun t k => t.insert k.bytes (b.account k)
+  (over, { b with account := fun k => (over[k.bytes]?).getD (base k) })
 
 /-- A block context, parsed: the bank before the slot and the block. -/
 structure Setup where
@@ -67,6 +92,9 @@ structure Setup where
   keys : Array Pubkey
   leaderStakes : Array VoteStake
   epochSchedule : ByteArray
+  /-- The accounts the context supplies. -/
+  accounts : Std.HashMap ByteArray Account := {}
+  features : FeatureSet
 
 /-- Execute a block context.  `ownParent`: the harness makes the bank its
 own parent, so lookup tables and program data are read as the previous
@@ -102,6 +130,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
     let collector := if v4 then (Pubkey.ofBytes? (v.bytes 8)).getD node else node
     pure ({ vote, node, stake := v.nat 3, blockRevenueCollector := collector
             blockRevenueCommissionBps := if v4 then v.nat 9 % 65536 else 10000 } : VoteStake)
+  let programs := ProgramCache.add {} features (table.fold (fun acc _ a => acc.push a) #[])
   let bank : SlotBank :=
     { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
       account := store, parentAccount := store, rent, epochSchedule
@@ -119,7 +148,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
       parentBankHash := bankm.bytes 11
       parentSignatureCount := bankm.nat 13
       leaderStakes
-      programLoader := cachingLoader features (table.fold (fun acc _ a => acc.push a) #[])
+      programLoader := programs.load features
       -- A dumped block does not carry the hard forks; the last restart slot
       -- the parent stored stands in for them.
       hardForks := if ownParent then [] else
@@ -132,24 +161,30 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
   if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
     throw "unmodelled: partitioned epoch rewards"
   return { bank, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
-           keys := accts.map (·.address), leaderStakes, epochSchedule }
+           keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
-def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
+/-- Execute the block of `setup` on `bank` (the bank of `setup`, or one that
+continues an earlier block). -/
+def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool := true)
+    (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
     Except String Run := do
-  let { bank, txns, sigs, poh, keys, leaderStakes, epochSchedule } ← setupCtx input ownParent
+  let { txns, sigs, poh, keys, leaderStakes, epochSchedule, .. } := setup
   -- The harness makes the bank its own parent, so lookup tables and program
   -- data are read as the previous transaction left them, not as of the end
   -- of the parent slot.  The block is therefore run step by step here
   -- (`executeBlock` composes the same steps with a fixed parent state).
   let some prepared := bank.prepare
     | throw "unmodelled: block not executable (malformed sysvars)"
-  let (b, results, trace) := (txns.zipIdx).foldl
-      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String))) fun (b, rs, tr) (tx, i) =>
+  let base := prepared.account
+  let (b, results, trace, _) := (txns.zipIdx).foldl
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), ({} : Overrides)))
+      fun (b, rs, tr, over) (tx, i) =>
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
     let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
     let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
-    (b.commit tx r, rs.push r, tr)
+    let (over, b) := rebase base over (b.commit tx r) r.keys
+    (b, rs.push r, tr, over)
   if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
   let b ← match footer with
     | none => pure b
@@ -161,6 +196,12 @@ def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Foot
     | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
   return { out, o := { bank := b, bankHash, results := results.toList }
            keys, leaderStakes, epochSchedule, trace }
+
+def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
+    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
+    Except String Run := do
+  let setup ← setupCtx input ownParent
+  runBank setup setup.bank out ownParent footer probe
 
 def run (bytes : ByteArray) : Except String Run := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
