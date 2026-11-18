@@ -93,7 +93,7 @@ def programError (status : Nat) : InstrError :=
   | 24, 0 => .arithmeticOverflow
   | 25, 0 => .immutable
   | 26, 0 => .incorrectAuthority
-  | 0, code => .custom (BitVec.ofNat 32 code)
+  | 0, code => .custom (UInt32.ofNat code)
   | _, _ => .invalidError
 
 /-- Firedancer `fd_runtime_get_executable_account`: an account of the
@@ -170,7 +170,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
       input := sr.inputRegions t instr
       resizeDelta := t.resizeDelta }
   let r2 := if f.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0
-  let s := p.initState cu mem (BitVec.ofNat 64 r2)
+  let s := p.initState cu mem (UInt64.ofNat r2)
   let ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
       accMetas := sr.metas, regions := sr.regions }

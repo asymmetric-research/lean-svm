@@ -191,14 +191,14 @@ def wordsToBytes (ws : Array U64) : ByteArray :=
 /-- `run_input`: assemble `[instr, (lddw tail), exit]` and set up the VM. -/
 def setup (v : SbpfVersion) (inp : Input) : Program × VmState :=
   let instr : RawInstr :=
-    { opc := BitVec.ofNat 8 inp.op
+    { opc := UInt8.ofNat inp.op
       dst := ⟨inp.dst % 16, Nat.mod_lt _ (by decide)⟩
       src := ⟨inp.src % 16, Nat.mod_lt _ (by decide)⟩
-      off := BitVec.ofNat 16 inp.off
-      imm := BitVec.ofNat 32 inp.imm }
+      off := UInt16.ofNat inp.off
+      imm := UInt32.ofNat inp.imm }
   let text : Array U64 := #[instr.toWord]
-  let text := if inp.op = 0x18 then text.push (BitVec.ofNat 64 ((inp.imm / 2 ^ 32) % 2 ^ 32 * 2 ^ 32)) else text
-  let text := text.push 0x95#64
+  let text := if inp.op = 0x18 then text.push (UInt64.ofNat ((inp.imm / 2 ^ 32) % 2 ^ 32 * 2 ^ 32)) else text
+  let text := text.push 0x95
   let regions : Array InputRegion :=
     if inp.boundaries.isEmpty then
       #[{ vaddrOffset := 0, data := inp.input, addressSpaceReserved := inp.input.size,
@@ -218,7 +218,7 @@ def setup (v : SbpfVersion) (inp : Input) : Program × VmState :=
       input := regions }
   let s := p.initState 100 mem
   let reg : Vector U64 16 :=
-    Vector.ofFn fun i => BitVec.ofNat 64 (inp.reg.getD i.val 0)
+    Vector.ofFn fun i => UInt64.ofNat (inp.reg.getD i.val 0)
   (p, { s with reg })
 
 def runInput (v : SbpfVersion) (inp : Input) : Effects :=
