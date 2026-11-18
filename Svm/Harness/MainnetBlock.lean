@@ -240,6 +240,120 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
         errs := errs.push s!"account {BlockTest.hex k.bytes}: lamports {got.lamports}/{a.lamports} size {got.data.size}/{a.data.size} first data difference at {off}"
   return errs
 
+/-! ## Chained replay
+
+A dumped block starts from the accounts Firedancer had.  In a chain, only
+the first block does: each later block runs on the bank the model itself
+left (`SlotBank.child`), and an account comes from the dump only if no
+earlier block of the chain had it in view.  An error in any account, balance
+or counter therefore carries into the following blocks, and the model's
+state is also compared with the dump's, account by account, wherever they
+overlap. -/
+
+/-- The model's state after the blocks so far. -/
+structure Chain where
+  bank : SlotBank
+  bankHash : ByteArray
+  /-- The state of every account an earlier block had in view (`none`: it
+  does not exist). -/
+  known : Std.HashMap ByteArray (Option Account) := {}
+  programs : BlockTest.ProgramCache := {}
+
+structure ChainStep where
+  chain : Chain
+  errs : Array String
+  /-- Accounts of this block's dump that the chain already knew, and how
+  many of them the model has in a different state than the dump. -/
+  overlap : Nat := 0
+  diverged : Nat := 0
+
+def sameAccount (a b : Account) : Bool :=
+  a.lamports == b.lamports && a.owner == b.owner && a.executable == b.executable
+    && a.data.size == b.data.size && hash a.data == hash b.data
+
+/-- Run the next dumped block on the chain (`none`: this is the first). -/
+def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String ChainStep := do
+  let s ← parseSide side
+  let some input := Pb.decode ctx | throw "undecodable block context"
+  if s.footer.isNone then throw "unmodelled: block without footer"
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let mut errs : Array String := #[]
+  let mut overlap := 0
+  let mut diverged := 0
+  let known := (prev.map Chain.known).getD {}
+  let fresh := setup.accounts.fold (init := #[]) fun acc k a => if known.contains k then acc else acc.push a
+  let programs := BlockTest.ProgramCache.add ((prev.map Chain.programs).getD {}) setup.features fresh
+  let bank ← match prev with
+    | none => pure { setup.bank with programLoader := programs.load setup.features }
+    | some c =>
+      if setup.bank.parentSlot ≠ c.bank.slot then
+        throw s!"chain broken: block {setup.bank.slot} builds on slot {setup.bank.parentSlot}, the chain is at {c.bank.slot}"
+      for (k, a) in setup.accounts do
+        if let some st := known[k]? then
+          overlap := overlap + 1
+          if !(st.map (sameAccount · a)).getD false then
+            diverged := diverged + 1
+            if diverged ≤ 5 then
+              errs := errs.push s!"before the block, account {BlockTest.hex k}: model lamports {(st.map (·.lamports)).getD 0} size {(st.map (·.data.size)).getD 0}, dump lamports {a.lamports} size {a.data.size}"
+      let child := c.bank.child c.bankHash setup.bank.slot
+      if child.capitalization ≠ setup.bank.capitalization then
+        errs := errs.push s!"before the block, capitalization {child.capitalization}, dump {setup.bank.capitalization}"
+      if child.lthash ≠ setup.bank.lthash then errs := errs.push "before the block, lthash differs from the dump's"
+      if child.blockhashQueue ≠ setup.bank.blockhashQueue then
+        errs := errs.push "before the block, blockhash queue differs from the dump's"
+      if child.lamportsPerSignature ≠ setup.bank.lamportsPerSignature then
+        errs := errs.push s!"before the block, lamports per signature {child.lamportsPerSignature}, dump {setup.bank.lamportsPerSignature}"
+      let accounts := setup.accounts
+      let lookup (k : Pubkey) : Option Account :=
+        match known[k.bytes]? with
+        | some st => st
+        | none => accounts[k.bytes]?
+      pure { child with account := lookup, parentAccount := lookup
+                        programLoader := programs.load setup.features }
+  let r ← BlockTest.runBank setup bank input (ownParent := false) (footer := s.footer)
+  if !r.o.valid then errs := errs.push "the model rejects the block"
+  if r.o.bankHash ≠ s.bankHash then
+    errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
+  if r.o.bank.capitalization ≠ s.capitalization then
+    errs := errs.push s!"capitalization {r.o.bank.capitalization}, expected {s.capitalization}"
+  errs := errs ++ planDiffs r.o.bank s ++ r.trace
+  -- Everything this block had in view is the model's from now on.
+  let keys := setup.accounts.fold (init := #[]) fun acc k _ => acc.push k
+  let keys := keys ++ setup.keys.map (·.bytes)
+    ++ r.o.results.foldl (fun (acc : Array ByteArray) o => acc ++ o.keys.map (·.bytes)) #[]
+  let known := keys.foldl (init := known) fun t k =>
+    match Pubkey.ofBytes? k with
+    | some key => t.insert k (r.o.bank.account key)
+    | none => t
+  return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known, programs }
+           errs, overlap, diverged }
+
+/-- Replay protection on a real block: run it with every transaction
+followed by a copy of itself.  A copy must not be executed: it is rejected
+as already processed, or, for a transaction with a durable nonce, because
+its nonce has been used.  Returns the copies by outcome and the copies that
+were not rejected. -/
+def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Array String) := do
+  let s ← parseSide side
+  let some input := Pb.decode ctx | throw "undecodable block context"
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup := { setup with txns := setup.txns.foldl (fun acc x => (acc.push x).push x) #[]
+                            sigs := setup.sigs.foldl (fun acc x => (acc.push x).push x) #[] }
+  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer)
+  let results := r.o.results.toArray
+  let mut counts : List (String × Nat) := []
+  let mut bad : Array String := #[]
+  for i in [0:results.size / 2] do
+    let (some first, some copy) := (results[2 * i]?, results[2 * i + 1]?) | continue
+    if first.stage = TxnStage.rejected then continue
+    let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
+      else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
+    counts := match counts.find? (·.1 = what) with
+      | some _ => counts.map fun (w, n) => if w = what then (w, n + 1) else (w, n)
+      | none => (what, 1) :: counts
+    if copy.stage ≠ TxnStage.rejected then bad := bad.push s!"copy of transaction {i} was executed"
+  return (counts, bad)
+
 /-- Pre-state of the accounts of a dumped transaction fixture. -/
 def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState) := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
