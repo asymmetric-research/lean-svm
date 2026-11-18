@@ -48,14 +48,16 @@
   "proved_successful_commit_scope": "For an admitted transaction containing one covered signed, funded ordinary owner transfer under the pinned-image and flat-ABI conditions, executeTxn followed by SlotBank.commit either rolls back all p-token accounts or commits the exact requested debit and credit at the two original bank addresses. Other program-owned accounts and every mint supply are preserved. The input bank stores only live accounts. A complete inventory for the transferred mint gives the positive path its arithmetic bound. Empty-balance recipients can enter the inventory.",
   "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
   "proved_self_transfer_scope": "A single admitted funded tag-3 owner self-transfer with duplicate source/destination, separate signing authority, canonical token program and flat aligned ABI preserves every non-system program-owned bank account at commit. No mint supply bound or writable token account is required. The VM reaches its alias branch in 66 instructions and writes only five stack words. Zero costs 124 VM units and positive costs 125, plus heap setup.",
+  "main_bank_access_proof_blob": "9bd94b900833d8d2fff3ed348048ace74410fff6",
+  "proved_transaction_history_scope": "Any finite executeBlockTxns sequence of covered ordinary funded single-owner transfers, covered funded self-transfers, and arbitrary failing transactions preserves the initially recorded supply and complete circulating holdings of the tracked mints. A positive distinct-account transfer must name a tracked mint. The proof propagates its arithmetic bound to each step. Bank liveness and complete inventories are required only at the initial bank. Slot prepare/finalize and successful multi-instruction transactions are open.",
   "open_obligations": [
-    "reachable-state initialization and preservation of the mint supply invariant",
+    "establish mint supply at initialization and preserve it across the remaining successful instruction classes",
     "full execution of rejection handlers, including log syscalls and runtime errors",
     "execution paths where the signing authority aliases a token account, including all three positions sharing a slot",
     "segmented copied inputs, direct mapping, and other instruction layouts",
     "checked transfers, delegated and multisig authorization, and system/incinerator exceptions",
     "minting, burning, wrapped SOL lifecycle, rent backing, and closing at the instruction level",
-    "initialization, authority management, batch instructions, and arbitrary transaction sequences",
+    "initialization, authority management, successful multi-instruction transactions, new instruction classes and slot boundaries",
     "kernel-checked connection between complete ELF loading/relocation and proved code predicates",
     "production-validator equivalence and deployed-artifact identity"
   ]

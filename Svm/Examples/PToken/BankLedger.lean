@@ -32,6 +32,15 @@ theorem SupplyAccounted.bounded {lookup : AccountLookup} {program mint : Pubkey}
   obtain ⟨supply, _, total⟩ := h.issued
   exact total ▸ supply.toNat_lt
 
+/-- For a mint with an observed issued quantity, a complete inventory sums
+to that quantity as a natural number. -/
+theorem SupplyAccounted.circulating_of_issued {lookup : AccountLookup} {program mint : Pubkey}
+    {inventory : Array Pubkey} {n : U64} (h : SupplyAccounted lookup program mint inventory)
+    (quantity : issued? lookup program mint = some n) : circulating lookup program mint inventory = n.toNat := by
+  obtain ⟨supply, issued, total⟩ := h.issued
+  obtain rfl := Option.some.inj (issued.symm.trans quantity)
+  exact total
+
 /-- Covers all failing transactions, regardless of instruction type, account
 aliases, CPI, mapping mode or how far a program ran before failure. -/
 theorem failed_txn_accounts (bank : SlotBank) (tx : Txn)

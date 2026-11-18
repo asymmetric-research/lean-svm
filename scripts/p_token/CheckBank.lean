@@ -53,6 +53,22 @@ private def check (bank : SlotBank) (amounts : Array Nat) (error : Option TxnErr
          Ledger.circulating tokens tokenId (key 3) next == Ledger.circulating old tokenId (key 3) holders do
     throw (IO.userError s!"incorrect bank supply for {amounts}")
 
+/-- The runtime loads each transaction from the bank left by the preceding
+one, including across a failed transfer. -/
+private def checkHistory (bank : SlotBank) : IO Unit := do
+  let txs := [transaction #[4] 2, transaction #[1] 1, transaction #[8] 2, transaction #[2] 2]
+  let (final, results) := executeBlockTxns bank txs
+  let expected := [none, none, some (.instructionError 0 (.custom 1)), none]
+  unless decide (results.map (·.error) = expected) && results.all (fun o => o.unmodelled.isNone) do
+    throw (IO.userError s!"unexpected transaction sequence outcomes {repr (results.map (·.error))}")
+  let tokens := final.programAccounts tokenId
+  unless accountEq (final.get (key 1)) (account (tokenData 4)) &&
+         accountEq (final.get (key 2)) (account (tokenData 6 (key 6))) &&
+         accountEq (final.get (key 5)) (bank.get (key 5)) &&
+         Ledger.issued? tokens tokenId (key 3) == some 15 &&
+         Ledger.circulating tokens tokenId (key 3) #[key 1, key 2, key 5] == 15 do
+    throw (IO.userError "incorrect balances or mint supply after the transaction sequence")
+
 def main : IO Unit := do
   let bank := makeBank (← IO.FS.readBinFile "examples/p-token/spl_p_token-1.0.0.so")
   check bank #[4] none 4 (some 76)
@@ -61,4 +77,5 @@ def main : IO Unit := do
   check bank #[4, 7] (some (.instructionError 1 (.custom 1))) 0 none
   check bank #[4] none 0 (some 125) (destination := 1)
   check bank #[0] none 0 (some 124) (destination := 1)
-  IO.println "6 bank transfer regressions passed, including a newly funded holder, self-transfers and late rollback"
+  checkHistory bank
+  IO.println "6 bank transfer regressions and a four-transaction execution sequence passed"

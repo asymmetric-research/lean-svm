@@ -5,6 +5,7 @@ import Svm.Examples.PToken.TransferBlock
 import Svm.Examples.PToken.ZeroTransfer
 import Svm.Examples.PToken.OwnerBank
 import Svm.Examples.PToken.SelfBank
+import Svm.Examples.PToken.History
 import Svm.Examples.PToken.BankLedger
 import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.transfer_conserves
@@ -86,6 +87,11 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.SelfTransfer.topLevel
 #print axioms Svm.Examples.PToken.SingleSelfCall.outcome
 
+#print axioms Svm.SlotBank.Live.commit
+#print axioms Svm.EveryTxn.preserves
+#print axioms Svm.Examples.PToken.Ledger.BalancesAccounted.balance_sum
+#print axioms Svm.Examples.PToken.Ledger.executeBlockTxns_preserves
+
 -- Enforce the trust boundary for the full execution claims and rejection prefixes.
 open Lean in
 run_cmd
@@ -102,6 +108,8 @@ run_cmd
                  ``Svm.Examples.PToken.SelfTransfer.execute,
                  ``Svm.Examples.PToken.SelfTransfer.topLevel,
                  ``Svm.Examples.PToken.SingleSelfCall.outcome,
+                 ``Svm.Examples.PToken.Ledger.executeBlockTxns_preserves,
+                 ``Svm.Examples.PToken.Ledger.BalancesAccounted.balance_sum,
                  ``Svm.Examples.PToken.OwnerTransfer.rejection_guards] do
     for ax in ← collectAxioms claim do
       unless allowed.contains ax do

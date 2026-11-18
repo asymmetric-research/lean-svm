@@ -4,13 +4,17 @@
 ordinary owner transfer in a single-instruction transaction. It preserves
 every other token-program-owned account and every mint's supply accounting.
 A funded, signed self-transfer preserves every token account and mint record
-byte for byte. Every failed transaction preserves the complete token-program-owned bank view. The whole-program no-loss property remains open.**
+byte for byte. Every failed transaction preserves the complete token-program-owned
+bank view. Tracked mints retain their issued and circulating supply across any
+finite sequence of these transfers and failed transactions. The whole-program
+no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
 `002dee4`, based on main at `ce3f5a8` with its in-progress transaction
 conservation and replay proofs. It includes the earlier VM performance
 updates, transaction admission and durable nonce proofs. The manifest records
-the snapshot and its underlying main revision.
+the snapshot and its underlying main revision. Commit `c3083e7` also incorporates
+the account-write and reserved-key lemmas from main’s working tree.
 
 ## Target and meaning
 
@@ -148,6 +152,27 @@ at 2040. The remaining balance, signer and runtime owner checks return
 success. All five stores resolve to in-bounds stack intervals. The account
 input and allocation counter stay identical through deserialization.
 
+### A sequence of bank transactions
+
+`Ledger.executeBlockTxns_preserves` follows the real `executeBlockTxns`
+loop for any finite list. Each transaction runs against the bank produced by
+its predecessors. The list can mix the covered distinct-account transfers,
+covered self-transfers, and **any transaction that errors**, including a
+failure after earlier instructions have written accounts.
+
+Choose the mints and their issued quantities in the initial bank. For each
+chosen mint establish a complete, duplicate-free inventory of nonzero holders
+whose sum equals that quantity. Each successful positive transfer between
+distinct accounts must name a tracked mint. Its arithmetic bound then
+follows from the preceding commit. New holders can join the inventory.
+`BalancesAccounted.balance_sum` gives a complete final inventory whose
+circulating balance equals the original issued quantity in natural numbers.
+
+The starting bank stores only positive-lamport accounts.
+`SlotBank.Live.commit` proves this convention survives every kind of commit.
+The theorem covers the transaction loop within a slot. Slot preparation,
+finalization and successful multi-instruction transactions remain open.
+
 ### Every failed transaction
 
 `Ledger.failed_txn_accounts` covers the real `executeTxn` followed by
@@ -163,7 +188,8 @@ The proof also covers a nonce account that pays its own fee.
 `Ledger.SupplyAccounted` ties the supply in the mint record to a
 duplicate-free enumeration that contains every address with a nonzero
 balance of that mint. `Ledger.failed_txn_supply` proves that this invariant
-holds after a failed transaction exactly when it held before. The transfer and self-transfer theorems cover the successful instruction classes described above.
+holds after a failed transaction exactly when it held before. The transfer and self-transfer
+theorems cover the successful instruction classes described above.
 Establishment at mint initialization remains open.
 
 ### Holdings over the account table
@@ -234,6 +260,7 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
 | Restrict a verified write footprint to account coordinates and retain an untouched field | `ByteFrame.extract`, `ByteFrame.keep` |
 | Project an admitted transaction slot through bank writeback and zero-lamport deletion | `SlotBank.commit_success_at`, `Admitted.Successful.commit_unchanged_key` |
+| Carry a bank invariant across the actual transaction loop | `EveryTxn.preserves`, `SlotBank.Live.commit` |
 | Transport a change at two named keys through a finite inventory | `AccountTable.total_two_keys`, `AccountTable.insertKey` |
 | Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |
 | Resolve a stack local and preserve an adjacent word through a store | `Memory.translate_first_stack`, `Memory.StackWord.read`, `Memory.StackWord.store_away` |
@@ -262,7 +289,9 @@ specification at any write width.
 `scripts/p_token/CheckBank.lean` executes the pinned ELF in complete bank
 transactions. Its six cases check positive and zero requests with distinct or
 shared endpoints, two successful transfers in one transaction, and rollback
-when a second transfer fails. The fee payer
+when a second transfer fails. A four-transaction sequence checks a transfer,
+a self-transfer, insufficient funds and a later successful transfer against the
+preceding bank. The fee payer
 is the authority, the destination initially holds zero, and a frozen holder
 at an unloaded key accounts for the rest of the minted supply.
 
@@ -326,6 +355,6 @@ for the affected descriptors.
 
 A whole-program result additionally requires minting, burning, wrapped SOL
 and account closure, initialization of supply and backing invariants, and
-preservation across arbitrary committed histories. The machine-readable list
+preservation across histories with additional successful instructions and across slot boundaries. The machine-readable list
 is in `examples/p-token/manifest.json`. Production-validator equivalence and
 deployed-artifact identity remain separate obligations.
