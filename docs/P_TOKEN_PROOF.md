@@ -82,6 +82,25 @@ Every byte outside the two eight-byte fields is preserved. Both accounts
 keep their lamports, owner and executable flag. The key table and every other
 transaction account stay equal to their originals.
 
+### Every failed transaction
+
+`Ledger.failed_txn_accounts` covers the real `executeTxn` followed by
+`SlotBank.commit`. For **any** transaction returning an error, the complete
+set of token-program-owned accounts is identical at every bank address.
+This includes account existence, bytes, owner, executable flag and lamports.
+The theorem permits any instruction, account aliases, CPI or mapping mode.
+It covers loading errors, partial writes, later instruction failures and
+post-execution errors. The runtime can charge fees and advance durable
+nonces because admission proves that both affected accounts are system-owned.
+The proof also covers a nonce account that pays its own fee.
+
+`Ledger.SupplyAccounted` ties the supply in the mint record to a
+duplicate-free enumeration that contains every address with a nonzero
+balance of that mint. `Ledger.failed_txn_supply` proves that this invariant
+holds after a failed transaction exactly when it held before. Successful
+instruction coverage and establishment of the invariant at initialization
+remain separate obligations.
+
 ### Holdings over the account table
 
 `OwnerTransfer.execute_conserves` counts tokens from the actual account
@@ -112,8 +131,8 @@ for holdings at other keys.
   closing. A checked arithmetic example shows how an out-of-invariant
   destination balance can wrap.
 * `Runtime.lean` proves lamport conservation from a successful runtime
-  frame balance check, and account preservation on a failed transaction
-  commit outside the fee payer and durable nonce accounts.
+  frame balance check. The stronger bank rollback theorem above uses the
+  transaction-admission and durable-nonce proofs from main.
 
 The artifact gate verifies the SHA-256, loads and verifies the ELF in the
 modeled runtime, and evaluates the same code predicate used by the theorems.

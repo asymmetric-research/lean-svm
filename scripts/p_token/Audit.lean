@@ -4,6 +4,7 @@ import Svm.Examples.PToken.Accounting
 import Svm.Examples.PToken.TransferBlock
 import Svm.Examples.PToken.ZeroTransfer
 import Svm.Examples.PToken.OwnerLedger
+import Svm.Examples.PToken.BankLedger
 import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.transfer_conserves
 #print axioms Svm.Examples.PToken.burn_conserves
@@ -61,6 +62,11 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.OwnerTransfer.Effect.totals
 #print axioms Svm.Examples.PToken.OwnerTransfer.execute_conserves
 
+#print axioms Svm.executeTxn_charged_accounts
+#print axioms Svm.SlotBank.failed_txn_preserves_program
+#print axioms Svm.Examples.PToken.Ledger.failed_txn_accounts
+#print axioms Svm.Examples.PToken.Ledger.failed_txn_supply
+
 -- Enforce the trust boundary for the full execution claims and rejection prefixes.
 open Lean in
 run_cmd
@@ -68,6 +74,7 @@ run_cmd
   for claim in #[``Svm.Examples.PToken.OwnerTransfer.execute,
                  ``Svm.Examples.PToken.OwnerTransfer.execute_zero,
                  ``Svm.Examples.PToken.OwnerTransfer.execute_conserves,
+                 ``Svm.Examples.PToken.Ledger.failed_txn_supply,
                  ``Svm.Examples.PToken.OwnerTransfer.rejection_guards] do
     for ax in ← collectAxioms claim do
       unless allowed.contains ax do

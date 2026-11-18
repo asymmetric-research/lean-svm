@@ -43,6 +43,7 @@
   "proved_transfer_scope": "From the loaded entrypoint at PC 225 through bpfExecute in the flat aligned ABI for ordinary tag-3 single-owner transfers with three distinct transaction slots. Positive funded transfers conserve actual account balances under the supply invariant in 76 VM CUs. Signed zero transfers at the token program ID preserve the entire transaction in 94 VM CUs.",
   "proved_ledger_scope": "For each mint, the total over actual initialized and frozen token account slots is unchanged by a positive ordinary transfer. A 64-bit bound on the transferred mint's loaded total supplies the pairwise arithmetic premise.",
   "proved_loader_scope": "Aligned flat ABI serialization of the three resolved instruction arguments and the instruction trailer, and unchanged-buffer deserialization for all five slot alias patterns within representability bounds",
+  "proved_failed_commit_scope": "For any failed modeled transaction, executeTxn followed by SlotBank.commit preserves every token-program-owned account at every bank key, including account existence, data and lamports, as well as every pre-existing token supply invariant. Includes fees, durable nonces, CPI and late failures.",
   "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
   "open_obligations": [
     "reachable-state initialization and preservation of the mint supply invariant",

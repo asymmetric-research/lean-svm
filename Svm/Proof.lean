@@ -11,3 +11,4 @@ import Svm.Proof.Commit
 import Svm.Proof.Bpf
 import Svm.Proof.StatusCache
 import Svm.Proof.Nonce
+import Svm.Proof.Rollback
