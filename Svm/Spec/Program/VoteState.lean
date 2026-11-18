@@ -21,7 +21,7 @@ reported as a modelling gap by the program.
 
 namespace Svm.Vote
 
-open System (Rd)
+open _root_.Svm.System (Rd)
 
 /-- `MAX_LOCKOUT_HISTORY`. -/
 def maxLockoutHistory : Nat := 31

@@ -30,9 +30,13 @@ costs and what it changes:
    lamports of the writable accounts must add up as before.  A failed
    transaction keeps only the fee payment and the advanced nonce.
 
-Not modelled here: signature verification, the status cache (no
-transaction is replayed), bundles, and committing the result (fee
-distribution, the accounts hash); those belong to the block level.
+A transaction the bank has already processed is rejected
+(`Bank.alreadyProcessed`, the status cache), unless it uses a durable nonce:
+the nonce, which each use advances, protects those.
+
+Not modelled here: signature verification, bundles, and committing the
+result (fee distribution, the accounts hash, recording the transaction as
+processed); those belong to the block level.
 -/
 
 namespace Svm
@@ -62,6 +66,10 @@ structure Bank where
   parentAccount : Pubkey → Option Account := account
   /-- `readyProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
   programLoader : Account → Option ReadyProgram := readyProgram features
+  /-- The status cache: whether this message, with this blockhash, was
+  processed before on the bank's fork (Firedancer `fd_txncache_query`).  A
+  transaction is identified by its message; the clients use a hash of it. -/
+  alreadyProcessed : Txn → Bool := fun _ => false
 
 /-- How far a transaction got. -/
 inductive TxnStage where
@@ -135,36 +143,62 @@ def instructionsSysvarOverflows (tx : Txn) : Bool :=
 
 end Txn
 
+/-- The authority and the durable nonce an account holds, if it is an
+initialised nonce account of the current version, owned by the system
+program.  The account data is bincode `nonce::versions::Versions`
+(`System.NonceState`): version (4 bytes, 1 = current), state (4 bytes,
+1 = initialised), authority (32), durable nonce (32), lamports per
+signature (8). -/
+def storedNonce (acct : Account) : Option (Pubkey × ByteArray) :=
+  let d := acct.data
+  if acct.lamports = 0 || acct.owner ≠ Pubkey.systemProgram then none
+  else if d.size < 80 || loadLE d 0 4 ≠ 1 || loadLE d 4 4 ≠ 1 then none
+  else (Pubkey.ofBytes? (d.extract 8 40)).map fun authority => (authority, d.extract 40 72)
+
+/-- The durable nonce a transaction uses, if its recent blockhash is one:
+its first instruction advances a nonce account that holds that value and
+whose authority signed.  The result names the account and its data with the
+nonce advanced. -/
+def nonceUse (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bool)
+    (accounts : Array Account) : Option NonceInfo :=
+  let last := bank.blockhashQueue.back?.getD (ByteArray.empty, 0)
+  let next := System.durableNonce last.1
+  if next = tx.recentBlockhash then none else
+  match tx.instrs[0]? with
+  | none => none
+  | some ix =>
+    match ix.accounts[0]? with
+    | none => none
+    | some nonceIdx =>
+      if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.systemProgram then none
+      else if ix.data.size < 4 || loadLE ix.data 0 4 ≠ 4 then none
+      -- The nonce account: writable, one of the static keys.
+      else if !writable.getD nonceIdx false || nonceIdx ≥ tx.staticKeys.size then none
+      else match accounts[nonceIdx]? with
+        | none => none
+        | some acct =>
+          match storedNonce acct with
+          | none => none
+          | some (authority, durable) =>
+            if durable ≠ tx.recentBlockhash then none
+            -- Its authority must have signed.
+            else if !ix.accounts.any (fun i => tx.isSigner i && keys[i]? = some authority) then none
+            else
+              let advanced : System.NonceState := { version := 1, data := some (authority, next, last.2) }
+              let enc := advanced.encode
+              if enc.size > acct.data.size then none
+              else some { index := nonceIdx, advancedData := enc.copySlice 0 acct.data 0 enc.size }
+
 /-- Firedancer `fd_check_transaction_age`: the recent blockhash is recent
-enough, or the transaction advances a durable nonce that equals it. -/
+enough, or the transaction advances a durable nonce that equals it.  Every
+failure of the nonce is a "blockhash not found" to the outside. -/
 def checkAge (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bool)
-    (accounts : Array Account) : Except TxnError (Option NonceInfo) := do
-  let q := bank.blockhashQueue
-  let age? := (q.reverse.findIdx? (·.1 = tx.recentBlockhash))
-  if (age?.map (decide <| · ≤ maxBlockhashAge)).getD false then return none
-  let (lastHash, lastFee) := q.back?.getD (ByteArray.empty, 0)
-  let next := System.durableNonce lastHash
-  -- Every failure below is a "blockhash not found" to the outside.
-  if next = tx.recentBlockhash then throw .blockhashNotFound
-  let some ix := tx.instrs[0]? | throw .blockhashNotFound
-  let some nonceIdx := ix.accounts[0]? | throw .blockhashNotFound
-  if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.systemProgram then throw .blockhashNotFound
-  if ix.data.size < 4 || loadLE ix.data 0 4 ≠ 4 then throw .blockhashNotFound
-  -- The nonce account: writable, one of the static keys, an initialised
-  -- nonce of the current version holding this blockhash.
-  if !writable.getD nonceIdx false || nonceIdx ≥ tx.staticKeys.size then throw .blockhashNotFound
-  let some acct := accounts[nonceIdx]? | throw .blockhashNotFound
-  if acct.lamports = 0 || acct.owner ≠ Pubkey.systemProgram then throw .blockhashNotFound
-  let some st := System.NonceState.decode acct.data | throw .blockhashNotFound
-  let some (authority, durable, _) := st.data | throw .blockhashNotFound
-  if st.version ≠ 1 then throw .blockhashNotFound
-  if durable ≠ tx.recentBlockhash then throw .blockhashNotFound
-  -- Its authority must have signed.
-  if !ix.accounts.any (fun i => tx.isSigner i && keys[i]? = some authority) then throw .blockhashNotFound
-  let advanced : System.NonceState := { version := 1, data := some (authority, next, lastFee) }
-  let enc := advanced.encode
-  if enc.size > acct.data.size then throw .blockhashNotFound
-  return some { index := nonceIdx, advancedData := enc.copySlice 0 acct.data 0 enc.size }
+    (accounts : Array Account) : Except TxnError (Option NonceInfo) :=
+  let age? := (bank.blockhashQueue.reverse.findIdx? (·.1 = tx.recentBlockhash))
+  if (age?.map (decide <| · ≤ maxBlockhashAge)).getD false then .ok none
+  else match nonceUse bank tx keys writable accounts with
+    | some n => .ok (some n)
+    | none => .error .blockhashNotFound
 
 /-- Firedancer `fd_validate_fee_payer`: the balance left after the fee. -/
 def validateFeePayer (bank : Bank) (rent : ByteArray) (acct : Account) (fee : Nat) :
@@ -281,38 +315,61 @@ def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnC
       | none, .error e => (o.txn, o.cu, some (i, e), none)
       | none, .ok () => runInstructions env tx writable o.txn o.cu (i + 1) fuel
 
-/-- Firedancer `fd_runtime_prepare_and_execute_txn`. -/
-def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
+/-- A transaction that may be included: what the checks up to its age
+established. -/
+structure Admitted where
+  rent : ByteArray
+  keys : Array Pubkey
+  writable : Array Bool
+  before : Array Account
+  budget : ComputeBudget
+  /-- The outcome so far: rejected, with the accounts and the budget. -/
+  base : TxnOutcome
+  /-- The durable nonce the transaction uses, if it uses one. -/
+  nonce : Option NonceInfo
+
+/-- The checks of a transaction up to its age: version, compute budget,
+account list, blockhash or durable nonce.  A failure rejects the
+transaction. -/
+def admitTxn (bank : Bank) (tx : Txn) : Except TxnOutcome Admitted :=
   let rejected (e : TxnError) : TxnOutcome := { stage := .rejected, error := some e }
   -- Version and compute budget.
-  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then return rejected .unsupportedVersion
-  let budget? ← match tx.computeBudget with
-    | .error e => return rejected e
-    | .ok b => pure b
+  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then .error (rejected .unsupportedVersion)
+  else match tx.computeBudget with
+  | .error e => .error (rejected e)
+  | .ok budget? =>
   -- The account list.
-  let some rent := bank.sysvars.rent | return rejected .accountNotFound
+  match bank.sysvars.rent with
+  | none => .error (rejected .accountNotFound)
+  | some rent =>
   let slotHashes := (bank.sysvars.slotHashes.map slotHashesSlots)
-  let lookedUp ← match tx.version, slotHashes with
-    | .v0, none => return rejected .accountNotFound
-    | _, _ =>
-      match tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount with
-      | .error e => return rejected e
-      | .ok ks => pure ks
+  let lookedUp? : Except TxnError (Array Pubkey) :=
+    match tx.version, slotHashes with
+    | .v0, none => .error .accountNotFound
+    | _, _ => tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
+  match lookedUp? with
+  | .error e => .error (rejected e)
+  | .ok lookedUp =>
   let keys := tx.staticKeys ++ lookedUp
-  if keys.size > maxTxnAccounts then return rejected .tooManyAccountLocks
-  if (List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]! then
-    return rejected .accountLoadedTwice
+  if keys.size > maxTxnAccounts then .error (rejected .tooManyAccountLocks)
+  else if (List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]! then
+    .error (rejected .accountLoadedTwice)
+  else
   let writable := (Array.range keys.size).map (tx.isWritable keys)
   let before := keys.map fun k => (bank.account k).getD emptyAccount
-  let budget ← match budget? with
-    | .error e => return rejected e
-    | .ok b => pure b
+  match budget? with
+  | .error e => .error (rejected e)
+  | .ok budget =>
   let base : TxnOutcome :=
     { stage := .rejected, keys, writable, before, budget, computeUnitsLeft := budget.unitLimit }
   -- Age.
-  let nonce ← match checkAge bank tx keys writable before with
-    | .error e => return { base with error := some e }
-    | .ok n => pure n
+  match checkAge bank tx keys writable before with
+  | .error e => .error { base with error := some e }
+  | .ok nonce => .ok { rent, keys, writable, before, budget, base, nonce }
+
+/-- An admitted transaction pays its fee, loads its accounts and runs. -/
+def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome := Id.run do
+  let { rent, keys, writable, before, budget, base, nonce } := a
   -- Fee payer.
   let signatureFee := tx.signatureFee
   let priorityFee := budget.priorityFee
@@ -364,5 +421,20 @@ def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome := Id.run do
   match checkAfter bank rent keys writable before t.accounts feePayerLamports with
   | .error e => return { ran with error := some e }
   | .ok () => return ran
+
+/-- Firedancer `fd_runtime_prepare_and_execute_txn`. -/
+def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome :=
+  match admitTxn bank tx with
+  | .error o => { o with stage := .rejected }
+  | .ok a =>
+    -- Status cache (Firedancer `fd_executor_check_status_cache`).
+    if a.nonce.isNone && bank.alreadyProcessed tx then
+      { a.base with stage := .rejected, error := some .alreadyProcessed }
+    else
+      -- The outcome is about the accounts admission established, and
+      -- carries the nonce found there unless the transaction is rejected.
+      let o := executeAdmitted bank tx a
+      { o with keys := a.keys, before := a.before
+               nonce := if o.stage = .rejected then none else a.nonce }
 
 end Svm

@@ -78,6 +78,9 @@ structure SlotBank where
   /-- A transaction did not fit in the block's cost limits: the block is
   invalid. -/
   costExceeded : Bool := false
+  /-- The status cache: the transactions processed on this fork, by the
+  blockhash they name, for the blockhashes still in the queue. -/
+  processed : List (ByteArray × List Txn) := []
   /-- Collected in this slot. -/
   signatureCount : Nat := 0
   executionFees : Nat := 0
@@ -226,10 +229,23 @@ def sysvars (b : SlotBank) : SysvarCache :=
     | some a => c.restoreOne k a.lamports a.data
     | none => c
 
+/-- Firedancer `fd_txncache_query`. -/
+def isProcessed (b : SlotBank) (tx : Txn) : Bool :=
+  b.processed.any fun (h, txs) => h = tx.recentBlockhash && txs.contains tx
+
+/-- Firedancer `fd_txncache_insert`. -/
+def recordProcessed (b : SlotBank) (tx : Txn) : SlotBank :=
+  let h := tx.recentBlockhash
+  { b with processed :=
+      if b.processed.any (·.1 = h) then
+        b.processed.map fun (g, txs) => if g = h then (g, tx :: txs) else (g, txs)
+      else (h, [tx]) :: b.processed }
+
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars
     blockhashQueue := b.blockhashQueue, account := b.account
-    parentAccount := b.parentAccount, programLoader := b.programLoader }
+    parentAccount := b.parentAccount, programLoader := b.programLoader
+    alreadyProcessed := b.isProcessed }
 
 /-- Firedancer `fd_runtime_commit_txn`.  A successful transaction stores the
 accounts it may write.  A failed one still pays its fee, and advances its
@@ -272,7 +288,11 @@ def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : SlotBank :=
     let writable := (List.range o.keys.size).filterMap fun i =>
       if o.writable.getD i false then o.keys[i]? else none
     match b.cost.tryAdd b.features b.slotParams writable (txnCost b.features tx o) with
-    | some cost => { b with cost }
+    | some cost =>
+      -- A transaction with a durable nonce is not recorded: its nonce
+      -- cannot be used again.
+      let b := { b with cost }
+      if o.nonce.isNone then b.recordProcessed tx else b
     | none => { b with costExceeded := true }
 
 /-! ## Finalize -/
@@ -293,7 +313,10 @@ def updateRecentBlockhashes (b : SlotBank) (blockhash : ByteArray) : SlotBank :=
   let entries := (List.range n).foldl (init := le 8 n) fun acc i =>
     let (h, lps) := q[q.size - 1 - i]!
     acc ++ h ++ le 8 lps
-  let b := { b with blockhashQueue := q }
+  -- A blockhash that left the queue cannot be named any more; its part of
+  -- the status cache goes with it.
+  let b := { b with blockhashQueue := q
+                    processed := b.processed.filter fun (h, _) => q.any (·.1 = h) }
   b.setSysvar Pubkey.sysvarRecentBlockhashes (entries ++ zeros (recentBlockhashesSize - entries.size))
 
 /-- Slots the slot history covers. -/

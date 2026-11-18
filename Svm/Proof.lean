@@ -5,3 +5,5 @@ import Svm.Proof.Sym
 import Svm.Proof.Privilege
 import Svm.Proof.AccountRules
 import Svm.Proof.Commit
+import Svm.Proof.StatusCache
+import Svm.Proof.Nonce

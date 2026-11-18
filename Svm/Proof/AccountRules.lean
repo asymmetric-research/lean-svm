@@ -105,7 +105,7 @@ theorem setOwner_ok {t t' : TxnCtx} {instr : InstrInfo} {i idx : Nat} {owner : P
   · by_cases h2 : (!isWritableIdx instr i) = true
     · simp [h1, h2] at h
     · cases hc : a.data.data.any (fun x => !decide (x = 0))
-      · exact ⟨by simpa using h1, by simpa using h2, by simpa using hc⟩
+      · exact ⟨by simpa using h1, by simpa using h2, by simp⟩
       · have hc' : a.data.data.any (fun x => !decide (x = 0)) 0 a.data.size = true := by simpa using hc
         simp [h1, h2, hc', throw, throwThe, MonadExceptOf.throw] at h
 

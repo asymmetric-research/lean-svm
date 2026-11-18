@@ -31,7 +31,7 @@ structure CompiledInstr where
   programIdx : Nat
   accounts : Array Nat
   data : ByteArray
-  deriving Inhabited
+  deriving Inhabited, DecidableEq
 
 /-- A reference to an address lookup table: indices of the entries to load
 as writable and as read-only accounts. -/
@@ -39,6 +39,7 @@ structure TableLookup where
   key : Pubkey
   writable : Array Nat
   readonly : Array Nat
+  deriving DecidableEq
 
 /-- The execution configuration a v1 transaction carries in place of
 compute budget instructions. -/
@@ -47,6 +48,7 @@ structure V1Config where
   computeUnitLimit : Option Nat := none
   loadedAccountsDataSizeLimit : Option Nat := none
   heapSize : Option Nat := none
+  deriving DecidableEq
 
 structure Txn where
   version : TxnVersion
@@ -59,6 +61,7 @@ structure Txn where
   instrs : Array CompiledInstr
   lookups : Array TableLookup := #[]
   v1 : V1Config := {}
+  deriving DecidableEq
 
 namespace Txn
 
