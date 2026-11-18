@@ -132,6 +132,17 @@ theorem Successful.commit_unchanged_key (success : a.Successful b.toBank tx o) (
   · have outside : key ∉ o.keys := success.keys ▸ member
     simp only [SlotBank.programAccounts_eq, SlotBank.commit_account _ _ _ _ outside]
 
+/-- A program that returns the loader's complete original account table
+preserves every non-system program's bank view, including zero-token
+account holders and keys outside the transaction. -/
+theorem Successful.commit_unchanged_program (success : a.Successful b.toBank tx o) (admitted : admitTxn b.toBank tx = .ok a)
+    (ok : o.error = none) (live : b.Live) (instr : InstrInfo) (index : Nat)
+    (unchanged : o.after = ((a.instructionContext tx o.feePayerLamports).bpfTopLevel instr index).accounts)
+    (program : Pubkey) (nonSystem : program ≠ Pubkey.systemProgram) :
+    (b.commit tx o).programAccounts program = b.programAccounts program := by
+  funext key
+  exact success.commit_unchanged_key admitted ok live instr index nonSystem key (fun _ _ => unchanged ▸ rfl)
+
 /-- Connect a specific resolved writable argument back to its original,
 program-owned bank account. -/
 structure OwnedSlot (a : Admitted) (b : SlotBank) (program : Pubkey) (i : Nat) (key : Pubkey) (account : Account) : Prop where

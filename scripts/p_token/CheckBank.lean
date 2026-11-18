@@ -24,14 +24,14 @@ private def makeBank (elf : ByteArray) : SlotBank := Id.run do
       parentBankHash := zeros 32, parentSignatureCount := 0 }
   return rows.foldl (fun bank (k, a) => bank.put k a) initial
 
-private def transaction (amounts : Array Nat) : Txn :=
+private def transaction (amounts : Array Nat) (destination : Nat) : Txn :=
   { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 2
     staticKeys := #[key 4, key 1, key 2, tokenId, Pubkey.sysvarInstructions], recentBlockhash := zeros 32
-    instrs := amounts.map fun n => {programIdx := 3, accounts := #[1, 2, 0], data := amountIx 3 n} }
+    instrs := amounts.map fun n => {programIdx := 3, accounts := #[1, destination, 0], data := amountIx 3 n} }
 
 private def check (bank : SlotBank) (amounts : Array Nat) (error : Option TxnError)
-    (debit : Nat) (vmUnits : Option Nat) : IO Unit := do
-  let tx := transaction amounts
+    (debit : Nat) (vmUnits : Option Nat) (destination : Nat := 2) : IO Unit := do
+  let tx := transaction amounts destination
   let outcome := executeTxn bank.toBank tx
   unless outcome.stage == .executed && decide (outcome.error = error) && outcome.unmodelled.isNone do
     throw (IO.userError s!"bank transfer {amounts}, stage {repr outcome.stage}, error {repr outcome.error}, gap {outcome.unmodelled}")
@@ -59,4 +59,6 @@ def main : IO Unit := do
   check bank #[0] none 0 (some 94)
   check bank #[4, 2] none 6 (some 152)
   check bank #[4, 7] (some (.instructionError 1 (.custom 1))) 0 none
-  IO.println "4 bank transfer regressions passed, including a newly funded holder and late rollback"
+  check bank #[4] none 0 (some 125) (destination := 1)
+  check bank #[0] none 0 (some 124) (destination := 1)
+  IO.println "6 bank transfer regressions passed, including a newly funded holder, self-transfers and late rollback"

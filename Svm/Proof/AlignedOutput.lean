@@ -134,6 +134,11 @@ theorem three_steps {cfg : SerializeCfg} {instr : InstrInfo} {pre : Array Nat} {
 /-- The two unbounded account fields that must fit the aligned loader's encoding and size limit. -/
 def AccountFits (a : Account) : Prop := a.lamports < 2^64 ∧ a.data.size ≤ maxPermittedDataLength
 
+/-- The aligned ABI represents an admissible account's entire data length. -/
+theorem AccountFits.dataSize_word {a : Account} (fits : AccountFits a) :
+    (UInt64.ofNat a.data.size).toNat = a.data.size :=
+  UInt64.toNat_ofNat_of_lt' (Nat.lt_of_le_of_lt fits.2 (by decide : maxPermittedDataLength < UInt64.size))
+
 private theorem unchanged {instr : InstrInfo} {i start : Nat} {seen : Array Nat} {pre : Array Nat}
     {buf : ByteArray} {t : TxnCtx} {arg : InstrAccount} {a : Account} {key : Pubkey}
     (pos : instr.accounts[i]? = some arg) (slot : t.accounts[arg.indexInTxn]? = some a)

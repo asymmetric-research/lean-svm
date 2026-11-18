@@ -7,7 +7,7 @@ namespace OwnerPath
 
 /-- The immediate constants used by the ELF are the four little-endian
 words of the runtime's token program ID. -/
-private theorem token_owner_reads {mem : Memory} {cfg : MemCfg} {addr : U64}
+theorem token_owner_reads {mem : Memory} {cfg : MemCfg} {addr : U64}
     (owner : mem.ReadSlice cfg addr Pubkey.tokenProgram.bytes) :
     mem.read? cfg addr 8 = some 0x93a165d7e1f6dd06 ∧
     mem.read? cfg (addr+8) 8 = some 0xac79ebce46e1cbd9 ∧

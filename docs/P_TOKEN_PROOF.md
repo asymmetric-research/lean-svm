@@ -3,8 +3,8 @@
 **At bank commit, Lean proves an exact debit and credit for a funded, signed
 ordinary owner transfer in a single-instruction transaction. It preserves
 every other token-program-owned account and every mint's supply accounting.
-Every failed transaction preserves the complete token-program-owned bank
-view. The whole-program no-loss property remains open.**
+A funded, signed self-transfer preserves every token account and mint record
+byte for byte. Every failed transaction preserves the complete token-program-owned bank view. The whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
 `002dee4`, based on main at `ce3f5a8` with its in-progress transaction
@@ -51,10 +51,11 @@ the padded authority length.
 | --- | --- |
 | Positive ordinary transfer | `OwnerTransfer.execute` proves successful return and writeback in 76 VM compute units plus heap setup. The final source and destination slots reflect the exact debit and credit. |
 | Zero ordinary transfer | `OwnerTransfer.execute_zero` proves successful return with the entire original transaction context in 94 VM compute units plus heap setup. The program checks both runtime account owners against the token program ID. This result holds independently of supply and the allocation counter. |
+| Self-transfer, positive or zero | `SelfTransfer.execute` returns the identical full transaction context in 125 or 124 VM units plus heap setup. All five stores resolve to the stack. |
 | Insufficient funds | `OwnerTransfer.rejection_guards` proves that the VM reaches PC 5078 after 36 instructions with its original memory and call frames. |
 | Sufficient funds, missing owner signature | The same theorem reaches PC 6159 after 66 instructions with its original memory and call frames, including for a zero request. Both rejection statements end at the handler entry. |
 
-The execution theorems cover the ordinary tag-3 instruction with exactly three
+The distinct-account execution theorems cover the ordinary tag-3 instruction with exactly three
 resolved arguments in distinct transaction slots. Source and destination have
 distinct keys, the same mint and initialized, writable, program-owned 165-byte
 accounts. The source identifies the supplied authority as owner, has its delegate
@@ -122,6 +123,31 @@ source and destination keys so that a recipient with no previous tokens can
 become a holder. Frozen accounts and holders outside the transaction count
 towards circulating supply. The mint record itself stays unchanged.
 
+### A self-transfer in the bank
+
+`SingleSelfCall.outcome` covers one compiled tag-3 instruction whose source
+and destination name the same transaction slot, with a separate signing owner.
+For a funded request, success and rollback preserve the complete bank view
+of every non-system program. Every token account and mint therefore keeps
+its bytes, lamports, metadata and existence. This result needs neither a
+mint inventory nor writability of the token account. Both native and
+non-native flag values take this path.
+
+The source is an initialized 165-byte account owned by the token program.
+Its owner key matches the signing authority and its delegate tag byte differs
+from one. The authority's admissible data length differs from 355 bytes.
+The same flat ABI, selected v0 image and canonical bank conditions apply.
+The program returns the full original context at BPF writeback. At top-level
+return, the runtime retains its trace and instructions-sysvar update.
+
+The serializer emits one full token record and a duplicate marker.
+`SelfTransfer.reaches_alias` follows 66 instructions from PC 225 through the
+pointer comparison at PC 387. The stack word at offset 2032 contains the
+original token record pointer and the authority occupies the adjacent word
+at 2040. The remaining balance, signer and runtime owner checks return
+success. All five stores resolve to in-bounds stack intervals. The account
+input and allocation counter stay identical through deserialization.
+
 ### Every failed transaction
 
 `Ledger.failed_txn_accounts` covers the real `executeTxn` followed by
@@ -137,7 +163,7 @@ The proof also covers a nonce account that pays its own fee.
 `Ledger.SupplyAccounted` ties the supply in the mint record to a
 duplicate-free enumeration that contains every address with a nonzero
 balance of that mint. `Ledger.failed_txn_supply` proves that this invariant
-holds after a failed transaction exactly when it held before. The ordinary-transfer theorem above covers one successful instruction class.
+holds after a failed transaction exactly when it held before. The transfer and self-transfer theorems cover the successful instruction classes described above.
 Establishment at mint initialization remains open.
 
 ### Holdings over the account table
@@ -174,11 +200,11 @@ for holdings at other keys.
   transaction-admission and durable-nonce proofs from main.
 
 The artifact gate verifies the SHA-256, loads and verifies the ELF in the
-modeled runtime, and evaluates the same code predicate used by the theorems.
-It compares 110 instruction words, including the high words of double-word
+modeled runtime, and evaluates both code predicates used by the theorems.
+It compares 236 distinct instruction words, including the high words of double-word
 immediates, before and after relocation. This link to the particular ELF is an
 executable check. The symbolic execution and account conclusions are Lean
-theorems about every loaded program satisfying the predicate. The proof gate
+theorems about every loaded program satisfying the corresponding predicate. The proof gate
 also rejects any axiom in the entrypoint execution and rejection theorems
 outside `propext`, `Classical.choice` and `Quot.sound`.
 
@@ -210,6 +236,10 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Project an admitted transaction slot through bank writeback and zero-lamport deletion | `SlotBank.commit_success_at`, `Admitted.Successful.commit_unchanged_key` |
 | Transport a change at two named keys through a finite inventory | `AccountTable.total_two_keys`, `AccountTable.insertKey` |
 | Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |
+| Resolve a stack local and preserve an adjacent word through a store | `Memory.translate_first_stack`, `Memory.StackWord.read`, `Memory.StackWord.store_away` |
+| Carry unchanged account memory and allocation state across scratch writes | `Memory.StackOnly.store`, `Memory.StackOnly.input`, `Memory.StackOnly.resizeDelta` |
+| Step a load at a negative frame offset or a translated store | `exec_load_of_read`, `exec_store_translated` |
+| Lift a read-only instruction account table to every non-system bank view | `Admitted.Successful.commit_unchanged_program` |
 | Read back the low bytes of a narrower field | `Memory.load_store_input` |
 | Select a segment by its reserved bounds, then translate a field within its current data length | `Memory.inputIdx_eq_of_bounds`, `Memory.translate_input` |
 | Keep a second read intact across a store in another region or a disjoint byte interval | `Memory.load_store_disjoint` |
@@ -230,8 +260,9 @@ specification at any write width.
 ## Binary regressions
 
 `scripts/p_token/CheckBank.lean` executes the pinned ELF in complete bank
-transactions. It checks positive and zero requests, two successful transfers
-in one transaction, and rollback when a second transfer fails. The fee payer
+transactions. Its six cases check positive and zero requests with distinct or
+shared endpoints, two successful transfers in one transaction, and rollback
+when a second transfer fails. The fee payer
 is the authority, the destination initially holds zero, and a frozen holder
 at an unloaded key accounts for the rest of the minted supply.
 
@@ -282,9 +313,9 @@ The diagnostic harness can print the instructions for a concrete transfer.
 
 The two rejection prefixes reach handlers that call logging code. Extending
 the trace through those calls, error translation, and the instruction outcome
-would give an end-to-end rejection theorem. For aliases, the unchanged-buffer
-roundtrip already supplies the loader result for a self-transfer once the
-alternate execution path has been shown to preserve memory.
+would give an end-to-end rejection theorem. Self-transfers with a separate
+signing owner reach bank commit. Execution paths where the authority also
+aliases a token account remain open.
 
 Checked transfers, delegation, multisig, alternative authority/owner checks,
 and segmented and direct-mapped inputs require further execution proofs. For

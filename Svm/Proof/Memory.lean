@@ -222,19 +222,26 @@ theorem inputIdx_eq_of_bounds {m : Memory} {i : Nat} {r : InputRegion} (slot : m
     simpa using h
   simp [inputIdx, found]
 
-private theorem input_address_parts (off : Nat) (addrFits : off < 2^32) :
-    ((inputRegionStart + UInt64.ofNat off) >>> 32).toNat = 4 ∧
-    ((inputRegionStart + UInt64.ofNat off) &&& 0xffffffff).toNat = off := by
-  have addr : (inputRegionStart + UInt64.ofNat off).toNat = 4 * 2^32 + off := by
-    have base : inputRegionStart.toNat = 4 * 2^32 := by decide
-    rw [UInt64.toNat_add, base, UInt64.toNat_ofNat',
-      Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+/-- Split a region-relative address into its 32-bit segment and offset
+without a wrap into the next segment. -/
+theorem address_parts (segment off : Nat) (segFits : segment < 2^32) (offFits : off < 2^32) :
+    let addr := UInt64.ofNat (segment * 2^32) + UInt64.ofNat off
+    (addr >>> 32).toNat = segment ∧ (addr &&& 0xffffffff).toNat = off := by
+  have high : segment * 2^32 < 2^64 := Nat.mul_lt_mul_of_pos_right segFits (by decide)
+  have bounded : segment * 2^32 + off < 2^64 := calc
+    _ < segment * 2^32 + 2^32 := Nat.add_lt_add_left offFits _
+    _ = (segment+1) * 2^32 := (Nat.succ_mul ..).symm
+    _ ≤ _ := Nat.mul_le_mul_right (2^32) segFits
+  have addr : (UInt64.ofNat (segment * 2^32) + UInt64.ofNat off).toNat = segment * 2^32 + off := by
+    rw [UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt high, Nat.mod_eq_of_lt (Nat.lt_trans offFits (by decide : (2:Nat)^32 < 2^64)),
+      Nat.mod_eq_of_lt bounded]
   constructor
   · rw [UInt64.toNat_shiftRight, addr, Nat.shiftRight_eq_div_pow]
-    change (4 * 2^32 + off) / 2^32 = 4
+    change (segment * 2^32 + off) / 2^32 = segment
     omega
   · rw [UInt64.toNat_and, addr]
-    change (4 * 2^32 + off) &&& (2^32 - 1) = off
+    change (segment * 2^32 + off) &&& (2^32 - 1) = off
     rw [Nat.and_two_pow_sub_one_eq_mod]
     omega
 
@@ -246,7 +253,9 @@ theorem translate_input {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input
     (perm : write = true → r.writable = true) :
     m.translate cfg (inputRegionStart + UInt64.ofNat (r.vaddrOffset + off)) n write =
       some ⟨.input i, off⟩ := by
-  obtain ⟨seg, low⟩ := input_address_parts _ addrFits
+  obtain ⟨seg, low⟩ := address_parts 4 _ (by decide) addrFits
+  change ((inputRegionStart + _ ) >>> 32).toNat = 4 at seg
+  change ((inputRegionStart + _) &&& 0xffffffff).toNat = _ at low
   have fits : ¬ r.data.size - off < n := by omega
   cases write <;>
     simp_all [translate, -UInt64.toNat_shiftRight, -UInt64.toNat_and]

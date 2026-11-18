@@ -354,12 +354,19 @@ private theorem fresh_at {t : TxnCtx} (a : ResolvedAccount t) (pre post : ByteAr
 /-- Fields programs read to dispatch on the input, including the instruction trailer. -/
 structure CallLayout {t : TxnCtx} (sr : Serialized) (instr : InstrInfo) (s d a : ResolvedAccount t) : Prop
     extends ThreeLayout sr s d a where
-  count : loadLE64 sr.buffer 0 1 = 3
+  countBytes : BytesAt sr.buffer 0 (Serialize.u64le 3)
   destFresh : s.arg.indexInTxn ≠ d.arg.indexInTxn → FreshAt sr.buffer (nextRecord 8 s.account.data.size) d.arg
   authorityFresh : s.arg.indexInTxn ≠ a.arg.indexInTxn → d.arg.indexInTxn ≠ a.arg.indexInTxn →
     FreshAt sr.buffer (afterPair s d) a.arg
   instructionLength : BytesAt sr.buffer (instructionStart s d a) (Serialize.u64le instr.data.size)
   instructionData : BytesAt sr.buffer (instructionStart s d a + 8) instr.data
+
+theorem CallLayout.count {t : TxnCtx} {sr : Serialized} {instr : InstrInfo} {s d a : ResolvedAccount t}
+    (h : CallLayout sr instr s d a) : loadLE64 sr.buffer 0 1 = 3 :=
+  (h.countBytes.loadLE64_eq 0 1 (by decide)).trans (by decide)
+
+theorem CallLayout.countWord {t : TxnCtx} {sr : Serialized} {instr : InstrInfo} {s d a : ResolvedAccount t}
+    (h : CallLayout sr instr s d a) : loadLE64 sr.buffer 0 8 = 3 := read_word64 h.countBytes (by decide)
 
 theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
     (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
@@ -384,7 +391,7 @@ theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount
       rw [h.bytes]
       simpa only [ByteArray.empty_append, ByteArray.size_empty, ByteArray.append_assoc] using
         BytesAt.middle ByteArray.empty (Serialize.u64le 3) (record s ++ _ ++ thirdBytes s d a ++ trailer instr program)
-    exact (head.loadLE64_eq 0 1 (by decide)).trans (by decide)
+    exact head
   · intro sd
     have b := h.bytes
     simp only [ite_eq_right sd, ByteArray.append_assoc] at b

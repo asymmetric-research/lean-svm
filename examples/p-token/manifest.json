@@ -47,10 +47,11 @@
   "proved_failed_commit_scope": "For any failed modeled transaction, executeTxn followed by SlotBank.commit preserves every token-program-owned account at every bank key, including account existence, data and lamports, as well as every pre-existing token supply invariant. Includes fees, durable nonces, CPI and late failures.",
   "proved_successful_commit_scope": "For an admitted transaction containing one covered signed, funded ordinary owner transfer under the pinned-image and flat-ABI conditions, executeTxn followed by SlotBank.commit either rolls back all p-token accounts or commits the exact requested debit and credit at the two original bank addresses. Other program-owned accounts and every mint supply are preserved. The input bank stores only live accounts. A complete inventory for the transferred mint gives the positive path its arithmetic bound. Empty-balance recipients can enter the inventory.",
   "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
+  "proved_self_transfer_scope": "A single admitted funded tag-3 owner self-transfer with duplicate source/destination, separate signing authority, canonical token program and flat aligned ABI preserves every non-system program-owned bank account at commit. No mint supply bound or writable token account is required. The VM reaches its alias branch in 66 instructions and writes only five stack words. Zero costs 124 VM units and positive costs 125, plus heap setup.",
   "open_obligations": [
     "reachable-state initialization and preservation of the mint supply invariant",
     "full execution of rejection handlers, including log syscalls and runtime errors",
-    "source/destination self-transfer execution and alternate authority-alias paths",
+    "execution paths where the signing authority aliases a token account, including all three positions sharing a slot",
     "segmented copied inputs, direct mapping, and other instruction layouts",
     "checked transfers, delegated and multisig authorization, and system/incinerator exceptions",
     "minting, burning, wrapped SOL lifecycle, rent backing, and closing at the instruction level",

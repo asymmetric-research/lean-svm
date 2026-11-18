@@ -9,7 +9,7 @@ open FlatTransfer
 
 def transferData (amount : U64) : ByteArray := ⟨#[3]⟩ ++ Serialize.u64le amount.toNat
 
-private theorem transfer_fields (amount : U64) :
+theorem transfer_fields (amount : U64) :
     (transferData amount).size = 9 ∧ loadLE64 (transferData amount) 0 1 = 3 ∧
     loadLE64 (transferData amount) 1 8 = amount := by
   let tag : ByteArray := ⟨#[3]⟩
@@ -156,12 +156,8 @@ theorem reads {sr : Serialized} (layout : AlignedInput.CallLayout sr instr call.
   · exact FlatInput.reads_slice flat p.memCfg a.keyBytes (by rw [call.authority.key.size_eq]; decide)
   · exact raw (off := 21017) (by decide) (by omega) af.signer
 
-theorem length_ne_multisig : call.authorityLength ≠ 355 := by
-  intro eq
-  apply call.singleOwner
-  have bound := call.authorityFits.2
-  have small : call.authority.account.data.size < 2^64 := by unfold maxPermittedDataLength at bound; omega
-  simpa only [authorityLength, UInt64.toNat_ofNat', Nat.mod_eq_of_lt small, show (355 : U64).toNat = 355 by decide] using congrArg UInt64.toNat eq
+theorem length_ne_multisig : call.authorityLength ≠ 355 :=
+  fun eq => call.singleOwner (call.authorityFits.dataSize_word.symm.trans (congrArg UInt64.toNat eq))
 
 /-- Insufficient funds and a missing owner signature both send the real
 entrypoint to their respective error handlers with the initial memory.

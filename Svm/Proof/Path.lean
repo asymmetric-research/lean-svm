@@ -16,6 +16,22 @@ theorem exec_load_read (p : Program) (m : Machine) (sz : MemSz) (dst base : Reg)
   simp only [exec, Memory.read?]
   split <;> simp_all
 
+/-- A resolved virtual address and a successful memory read determine the
+load's next state. Keeping the address equation separate also works for
+negative frame-pointer offsets that wrap in unsigned arithmetic. -/
+theorem exec_load_of_read (p : Program) (m : Machine) (sz : MemSz) (dst base : Reg) (off : U16)
+    {addr value : U64} (address : m.getReg base + sx16 off = addr)
+    (read : m.mem.read? p.memCfg addr sz.bytes = some value) :
+    exec p m (.load sz dst base off) = .next ((m.setReg dst value).advance) := by
+  simp only [exec_load_read, address, read]
+
+/-- An in-bounds store has the effect of its resolved physical location.
+The translation itself discharges the runtime's potential-growth branch. -/
+theorem exec_store_translated (p : Program) (m : Machine) (sz : MemSz) (dst : Reg) (off : U16) (src : Operand)
+    {loc : Loc} (mapped : m.mem.translate p.memCfg (m.getReg dst + sx16 off) sz.bytes true = some loc) :
+    exec p m (.store sz dst off src) = .next ((m.setMem (m.mem.store loc sz.bytes (src.sx m))).advance) := by
+  simp only [exec, Memory.growForWrite_eq_of_translate mapped, mapped]
+
 /-- A double-word immediate consumes a second word from the matched code. -/
 theorem exec_lddw_at {p : Program} {m : Machine} {pc : Nat} (atPc : m.pc = pc)
     {high : U64} (word : p.text[pc+1]? = some high) (dst : Reg) (low : U32) :
@@ -53,6 +69,9 @@ macro_rules
         (CodeBlock.Matches.fetch $code $version (by decide) (by rfl) (by rfl))
         (by first
             | rw [exec_load_read]; simp +ground [sbpf, MemSz.bytes, $[$facts:term],*] <;> rfl
+            | refine (exec_store_translated _ _ _ _ _ _
+                (by simp +ground [sbpf, MemSz.bytes, $[$facts:term],*] <;> rfl)).trans ?_
+              simp +ground [sbpf, MemSz.bytes, $[$facts:term],*] <;> rfl
             | apply exec_lddw_at (pc := $pc)
               · simp +ground [sbpf, $[$facts:term],*]
               · exact CodeBlock.Matches.word $code (by decide) (by rfl)

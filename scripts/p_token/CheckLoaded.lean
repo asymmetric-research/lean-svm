@@ -1,4 +1,4 @@
-import Svm.Examples.PToken.OwnerCode
+import Svm.Examples.PToken.SelfCode
 import Svm.Harness.PToken
 
 /-! Check the very same code predicate used by the entrypoint theorems on
@@ -14,14 +14,16 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "Loaded entrypoint differs from the ELF header")
   unless decide (OwnerCode.Matches rp.program) do
     throw (IO.userError "Loaded program does not satisfy the owner-transfer theorem's code predicate")
+  unless decide (SelfCode.Matches rp.program) do
+    throw (IO.userError "Loaded program does not satisfy the self-transfer theorem's code predicate")
   let suffix : List CodeBlock := ⟨5183, transferWords⟩ :: returnWords.map (fun (pc, word) => ⟨pc, #[word]⟩)
-  let mut count := 0
-  for block in OwnerCode.ranges ++ suffix do
+  let mut pcs : Std.HashSet Nat := {}
+  for block in OwnerCode.ranges ++ suffix ++ SelfCode.ranges do
     for i in [:block.words.size] do
       let pc := block.start + i
       let word := block.words[i]!
       unless pc < info.textCnt && readU64LE elf (info.text.offset + 8*pc) == word &&
              rp.program.text[pc]? == some word do
         throw (IO.userError s!"Raw or relocated instruction word differs at PC {pc}")
-      count := count + 1
-  IO.println s!"Loaded owner-transfer predicate passed at PC {rp.program.entryPc} ({count} raw and relocated instruction words)"
+      pcs := pcs.insert pc
+  IO.println s!"Loaded owner-transfer and self-transfer predicates passed at PC {rp.program.entryPc} ({pcs.size} distinct raw and relocated words)"
