@@ -12,6 +12,13 @@ theorem Txn.instrInfo_writable (tx : Txn) (writable : Array Bool) (ix : Compiled
   obtain ⟨_, _, rfl⟩ := Array.mem_map.mp member
   rfl
 
+/-- A signer's instruction privilege comes from its transaction slot. -/
+theorem Txn.instrInfo_signer (tx : Txn) (writable : Array Bool) (ix : CompiledInstr)
+    {arg : InstrAccount} (member : arg ∈ (tx.instrInfo writable ix).accounts) :
+    arg.isSigner = tx.isSigner arg.indexInTxn := by
+  obtain ⟨_, _, rfl⟩ := Array.mem_map.mp member
+  rfl
+
 theorem admitted_writable {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
     a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) :=
   admitTxn_writable admitted
@@ -54,14 +61,19 @@ def Admitted.execution (a : Admitted) (bank : Bank) (tx : Txn) (feePayerLamports
   let start := a.instructionContext tx feePayerLamports
   runInstructions (a.executionEnv bank start.accounts) tx a.writable start a.budget.unitLimit 0 tx.instrs.size
 
+/-- Fee-payer balance used to prepare the instruction table if the
+transaction succeeds. Computing it does not execute any instructions. -/
+abbrev Admitted.feeBalance (a : Admitted) (bank : Bank) (tx : Txn) : Except TxnError Nat :=
+  validateFeePayer bank a.rent (a.before[0]?.getD emptyAccount)
+    (min (tx.signatureFee + a.budget.priorityFee) (2^64-1))
+
 /-- Facts about a successful transaction that the runtime supplies to a
 program proof. Observations of modeling gaps are kept explicit. -/
 structure Admitted.Successful (a : Admitted) (bank : Bank) (tx : Txn) (o : TxnOutcome) : Prop where
   executed : o.stage = .executed
   keys : o.keys = a.keys
   writable : o.writable = a.writable
-  paid : validateFeePayer bank a.rent (a.before[0]?.getD emptyAccount)
-    (min (tx.signatureFee + a.budget.priorityFee) (2 ^ 64 - 1)) = .ok o.feePayerLamports
+  paid : a.feeBalance bank tx = .ok o.feePayerLamports
   after : o.after = (a.execution bank tx o.feePayerLamports).1.accounts
   units : o.computeUnitsLeft = (a.execution bank tx o.feePayerLamports).2.1
   modeled : o.unmodelled = (a.execution bank tx o.feePayerLamports).2.2.2

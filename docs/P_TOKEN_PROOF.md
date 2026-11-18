@@ -175,7 +175,9 @@ commit for any list of covered owner transfers and self-transfers within
 the transaction's compute and trace limits. Different instructions can
 use different owners and mints. A later instruction can spend an earlier
 credit. Each order is tied to the compiled instruction's wire amount,
-resolved addresses and signer privileges.
+resolved addresses and signer privileges. `TransferBatchCall.authorized` proves
+that each source names the signing authority in its owner field at the time
+of that instruction.
 
 On success, for every mint and address, Lean proves the natural-number equation
 
@@ -200,6 +202,33 @@ all other keys from the bank. The instructions-sysvar marker is read-only
 at commit. The proof checks that each token-owned account in the final view
 still has lamports before identifying it with the stored bank account.
 [Transaction view](../Svm/Proof/TransactionView.lean) · [Instruction loop](../Svm/Proof/InstructionHistory.lean)
+
+#### Applying the batch theorem
+
+Give `checkTransferBatch bank tx quantities orders` the expected ordered list.
+Use `TransferOrder.transfer mint source destination amount` for distinct
+accounts and `TransferOrder.selfTransfer account amount` for a self-transfer.
+The checker resolves the transaction's actual account slots, reads the wire
+amount and signer flags, checks the selected image's code predicate and
+follows the instruction loop to obtain each subsequent starting balance.
+On acceptance, `checkTransferBatch_sound` gives the bank conclusion from
+bank liveness and the tracked mints' initial supply accounting. For a slot
+history, `CoveredTxn.of_checked` constructs the transaction step directly.
+A declined check means that the proposed orders did not meet these
+preconditions. Any transaction that actually returns an error is covered by
+the independent rollback theorem. [Checker and soundness theorem](../Svm/Examples/PToken/BatchCheck.lean)
+
+For a successful receipt, a proof of the net balance equation for a chosen
+`mint` and `address` takes four lines. Here `accepted` is the positive checker
+result, `live` and `initial` describe the starting bank, and `ok` says the
+actual transaction returned no error.
+
+```lean
+have effects := checkTransferBatch_sound accepted live initial
+dsimp only at effects
+rw [ok] at effects
+exact effects.balance mint address
+```
 
 ### A sequence of bank transactions
 
@@ -344,7 +373,11 @@ shared endpoints, two successful transfers in one transaction, and rollback
 when a second transfer fails. A five-instruction batch has two signing owners,
 spends from an initially empty recipient, revisits both endpoints, and
 includes a self-transfer and a zero transfer. Its six-instruction variant
-fails on the last transfer and checks rollback of all prior writes.
+fails on the last transfer and checks rollback of all prior writes. The
+coverage checker accepts the successful batch, and rejects changed recipients,
+wrong amounts, missing authority signatures, untracked positive transfers
+and the unfunded final order.
+A zero transfer also passes with an empty set of tracked mints.
 A four-transaction sequence checks a transfer,
 a self-transfer, insufficient funds and a later successful transfer against the
 preceding bank. The fee payer

@@ -1,4 +1,4 @@
-import Svm.Examples.PToken.BatchBank
+import Svm.Examples.PToken.BatchCheck
 import Svm.Harness.PToken
 
 /-! Exercise the pinned ELF using real transaction admission, fees, the
@@ -79,6 +79,20 @@ private def checkBatch (bank : SlotBank) (lateFailure : Bool) : IO Unit := do
     { version := .legacy, numSignatures := 2, numReadonlySigned := 1, numReadonlyUnsigned := 2
       staticKeys := #[key 4, key 6, key 1, key 2, key 7, tokenId, Pubkey.sysvarInstructions]
       recentBlockhash := zeros 32, instrs := if lateFailure then orders.push (ix 3 2 1 3) else orders }
+  let tracked := fun m => if m = key 3 then some (15 : U64) else none
+  let move := fun s d n => TransferOrder.transfer (key 3) (key s) (key d) n
+  let expectedOrders := [move 1 2 6, move 2 7 4, .selfTransfer (key 7) 1, move 7 1 2, move 2 7 0]
+  if lateFailure then
+    if (checkTransferBatch bank tx tracked (expectedOrders ++ [move 2 1 3])).isSome then
+      throw (IO.userError "certified an unfunded final order")
+  else
+    unless (checkTransferBatch bank tx tracked expectedOrders).isSome do
+      throw (IO.userError "batch certificate failed for the two-owner transaction")
+    if (checkTransferBatch bank tx tracked (expectedOrders.set 1 (move 2 1 4))).isSome ||
+       (checkTransferBatch bank tx tracked (expectedOrders.set 3 (move 7 1 1))).isSome ||
+       (checkTransferBatch bank tx (fun _ => none) expectedOrders).isSome ||
+       (checkTransferBatch bank {tx with numSignatures := 1, numReadonlySigned := 0} tracked expectedOrders).isSome then
+      throw (IO.userError "certified an incorrect recipient, amount, mint coverage or signer")
   let out := executeTxn bank.toBank tx
   let post := bank.commit tx out
   let expected := if lateFailure then some (.instructionError 5 (.custom 1)) else none
@@ -103,6 +117,8 @@ def main : IO Unit := do
   check bank #[4, 7] (some (.instructionError 1 (.custom 1))) 0 none
   check bank #[4] none 0 (some 125) (destination := 1)
   check bank #[0] none 0 (some 124) (destination := 1)
+  unless (checkTransferBatch bank (transaction #[0] 2) (fun _ => none) [.transfer (key 3) (key 1) (key 2) 0]).isSome do
+    throw (IO.userError "zero transfer required a tracked mint")
   checkBatch bank false
   checkBatch bank true
   checkHistory bank

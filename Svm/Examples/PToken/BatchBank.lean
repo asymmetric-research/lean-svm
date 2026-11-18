@@ -29,6 +29,15 @@ namespace TransferBatchCall
 variable {b : SlotBank} {tx : Txn} {a : Admitted} {o : TxnOutcome}
     {quantities : Pubkey → Option U64} {orders : List TransferOrder}
 
+/-- Every covered wire debit names an authority that signed the transaction
+and matches the owner field in the source seen at that instruction. -/
+theorem authorized {fee : Nat} (batch : TransferBatchCall b tx a fee quantities orders) :
+    let start := a.instructionContext tx fee
+    EveryInstruction (a.executionEnv b.toBank start.accounts) tx a.writable
+      (fun t _ i ix => ∃ order, orders[i]? = some order ∧ order.Authorized tx a t i ix)
+      start a.budget.unitLimit 0 tx.instrs.size :=
+  batch.instructions.imp fun _ _ _ _ ⟨_, named, covered⟩ => ⟨_, named, covered.authorized⟩
+
 /-- Loop invariant. The prefix determines the exact account effects, and
 remaining units pay for the suffix with the original unused budget left over. -/
 private structure Running (b : SlotBank) (a : Admitted) (orders : List TransferOrder)

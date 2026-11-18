@@ -1,6 +1,6 @@
 import Svm.Proof.BankHistory
 import Svm.Examples.PToken.OwnerBank
-import Svm.Examples.PToken.BatchBank
+import Svm.Examples.PToken.BatchCheck
 
 /-! Conservation along a finite sequence of actual commits. A tracked mint
 has a fixed issued quantity and a complete inventory of its bank holders.
@@ -34,6 +34,14 @@ inductive CoveredTxn (quantities : Pubkey → Option U64) (b : SlotBank) (tx : T
   | batch {a : Admitted} {orders : List TransferOrder}
       (calls : TransferBatchCall b tx a (executeTxn b.toBank tx).feePayerLamports quantities orders)
       (admitted : admitTxn b.toBank tx = .ok a)
+
+/-- A checked transaction can be used directly as one step of a slot history. -/
+theorem CoveredTxn.of_checked {quantities : Pubkey → Option U64} {b : SlotBank} {tx : Txn} {orders : List TransferOrder}
+    (checked : (checkTransferBatch b tx quantities orders).isSome = true) : CoveredTxn quantities b tx := by
+  obtain ⟨cert, _⟩ := Option.isSome_iff_exists.mp checked
+  cases err : (executeTxn b.toBank tx).error with
+  | some _ => exact .failed (by simp [err])
+  | none => exact .batch (cert.on_success rfl err) cert.admission
 
 private theorem BalancesAccounted.of_view {b after : SlotBank} {quantities : Pubkey → Option U64}
     (before : BalancesAccounted b quantities) (same : after.programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram) :

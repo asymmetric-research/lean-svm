@@ -22,6 +22,13 @@ theorem TxnCtx.AgreesOn.of_tables {before after : TxnCtx} (instr : InstrInfo)
 
 namespace ResolvedAccount
 
+/-- Look up an instruction argument by its physical transaction slot. The
+returned reference carries both lookup equations and retains the argument. -/
+def resolve? (t : TxnCtx) (arg : InstrAccount) : Option {r : ResolvedAccount t // r.arg = arg} :=
+  match keyAt : t.keys[arg.indexInTxn]?, accountAt : t.accounts[arg.indexInTxn]? with
+  | some key, some account => some ⟨⟨arg, key, account, keyAt, accountAt⟩, rfl⟩
+  | _, _ => none
+
 /-- Carry a resolved reference through a push or metadata update. No key or
 account lookup is assumed for slots outside the instruction. -/
 def transport {t t' : TxnCtx} {instr : InstrInfo} (a : ResolvedAccount t)

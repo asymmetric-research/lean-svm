@@ -18,6 +18,50 @@ def EveryInstruction (env : ExecEnv) (tx : Txn) (writable : Array Bool)
       condition t cu i ix ∧ (out.unmodelled = none → out.result = .ok () →
         EveryInstruction env tx writable condition out.txn out.cu (i+1) fuel)
 
+/-- Construct coverage from executable checks of individual instruction
+inputs. The callback can decline an input by returning `none`. A successful
+result carries the proof for the same states visited by `runInstructions`. -/
+def EveryInstruction.check? (env : ExecEnv) (tx : Txn) (writable : Array Bool)
+    {condition : TxnCtx → Nat → Nat → CompiledInstr → Prop}
+    (certify : ∀ t cu i ix, Option (PLift (condition t cu i ix))) (t : TxnCtx) (cu i : Nat) :
+    (fuel : Nat) → Option (PLift (EveryInstruction env tx writable condition t cu i fuel))
+  | 0 => some ⟨True.intro⟩
+  | fuel+1 =>
+    match slot : tx.instrs[i]? with
+    | none => some ⟨by simp [EveryInstruction, slot]⟩
+    | some ix => do
+      let ⟨current⟩ ← certify t cu i ix
+      if last : fuel = 0 then
+        return ⟨by subst fuel; simp [EveryInstruction, slot, current]⟩
+      let out := executeTopLevel env t (tx.instrInfo writable ix) cu i
+      match gap : out.unmodelled, result : out.result with
+      | none, .ok () =>
+        let ⟨rest⟩ ← EveryInstruction.check? env tx writable certify out.txn out.cu (i+1) fuel
+        return ⟨by simpa only [EveryInstruction, slot] using And.intro current (fun _ _ => rest)⟩
+      | some _, _ =>
+        return ⟨by
+          simp only [EveryInstruction, slot]
+          exact ⟨current, fun h => by change out.unmodelled = none at h; rw [gap] at h; contradiction⟩⟩
+      | none, .error _ =>
+        return ⟨by
+          simp only [EveryInstruction, slot]
+          exact ⟨current, fun _ h => by change out.result = .ok () at h; rw [result] at h; contradiction⟩⟩
+
+/-- Extract an input property from each covered instruction at its own starting state. -/
+theorem EveryInstruction.imp {env : ExecEnv} {tx : Txn} {writable : Array Bool}
+    {C D : TxnCtx → Nat → Nat → CompiledInstr → Prop} {t : TxnCtx} {cu i fuel : Nat}
+    (covered : EveryInstruction env tx writable C t cu i fuel)
+    (implies : ∀ t cu i ix, C t cu i ix → D t cu i ix) :
+    EveryInstruction env tx writable D t cu i fuel := by
+  induction fuel generalizing t cu i with
+  | zero => trivial
+  | succ fuel ih =>
+    cases slot : tx.instrs[i]? with
+    | none => simp [EveryInstruction, slot]
+    | some ix =>
+      simp only [EveryInstruction, slot] at covered ⊢
+      exact ⟨implies _ _ _ _ covered.1, fun gap ok => ih (covered.2 gap ok)⟩
+
 /-- If each covered instruction returns successfully and preserves the
 invariant, the actual loop finishes with it and reports neither an error nor
 a modeling gap. The invariant can depend on the instruction index and remaining compute units. -/

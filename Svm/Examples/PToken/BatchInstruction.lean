@@ -26,6 +26,26 @@ inductive CoveredTransfer (quantities : Pubkey → Option U64) (env : ExecEnv) (
       (funds : v.call.amount ≤ v.call.balance) :
       CoveredTransfer quantities env tx a t index ix (.selfTransfer v.call.source.key v.call.amount)
 
+/-- The source bytes name the signing authority of this wire request. The
+source, authority and flags are resolved in the table seen by the instruction. -/
+def TransferOrder.Authorized (order : TransferOrder) (tx : Txn) (a : Admitted) (t : TxnCtx)
+    (index : Nat) (ix : CompiledInstr) : Prop :=
+  let instr := tx.instrInfo a.writable ix
+  let vm := t.bpfTopLevel instr index
+  let (source, amount) := match order with
+    | .transfer _ s _ n | .selfTransfer s n => (s, n)
+  ∃ s auth : ResolvedAccount vm,
+    instr.accounts[0]? = some s.arg ∧ instr.accounts[2]? = some auth.arg ∧ s.key = source ∧
+    instr.data = transferData amount ∧ BytesAt s.account.data 32 auth.key.bytes ∧ tx.isSigner auth.arg.indexInTxn = true
+
+theorem CoveredTransfer.authorized {quantities env tx a t index ix order}
+    (covered : CoveredTransfer quantities env tx a t index ix order) : order.Authorized tx a t index ix := by
+  cases covered with
+  | owner v _ _ | selfTransfer v _ =>
+    have signer := tx.instrInfo_signer a.writable ix (arg := v.call.authority.arg) (by simp [v.call.accounts])
+    exact ⟨v.call.source, v.call.authority, by simp [v.call.accounts], by simp [v.call.accounts], rfl,
+      v.call.instruction, v.call.ownerAt, signer.symm.trans v.signed⟩
+
 namespace OwnerTransfer
 variable {b : SlotBank} {tx : Txn} {a : Admitted} {t : TxnCtx} {ix : CompiledInstr}
     {call : OwnerTransfer t (tx.instrInfo a.writable ix)}

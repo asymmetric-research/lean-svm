@@ -12,6 +12,10 @@ structure BytesAt (buf : ByteArray) (off : Nat) (bytes : ByteArray) : Prop where
 
 namespace BytesAt
 
+instance {buf : ByteArray} {off : Nat} {bytes : ByteArray} : Decidable (BytesAt buf off bytes) :=
+  decidable_of_iff (off + bytes.size ≤ buf.size ∧ buf.extract off (off + bytes.size) = bytes)
+    ⟨fun ⟨room, data⟩ => ⟨room, data⟩, fun h => ⟨h.fits, h.extract⟩⟩
+
 theorem middle (before bytes after : ByteArray) :
     BytesAt (before ++ bytes ++ after) before.size bytes := by
   constructor
