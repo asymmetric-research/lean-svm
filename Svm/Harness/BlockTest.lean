@@ -184,6 +184,14 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
     let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
     let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
     let (over, b) := rebase base over (b.commit tx r) r.keys
+    -- A durable nonce is spent by the transaction that uses it
+    -- (`Svm/Proof/Nonce.lean` proves this for failed transactions only).
+    let tr := match r.nonce.bind fun n => r.keys[n.index]? with
+      | some key =>
+        if ((storedNonce (b.get key)).map (·.2)) == some tx.recentBlockhash then
+          tr.push s!"txn {i}: its durable nonce is still usable after the transaction"
+        else tr
+      | none => tr
     (b, rs.push r, tr, over)
   if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
   let b ← match footer with

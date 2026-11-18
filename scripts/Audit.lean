@@ -17,3 +17,10 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.TxnCtx.setDataFromSlice_ok
 #print axioms Svm.TxnCtx.setOwner_ok
 #print axioms Svm.SlotBank.commit_account
+#print axioms Svm.executeTxn_alreadyProcessed
+#print axioms Svm.SlotBank.commit_isProcessed
+#print axioms Svm.SlotBank.commit_isProcessed_of
+#print axioms Svm.SlotBank.replay_rejected
+#print axioms Svm.nonce_single_use
+#print axioms Svm.SlotBank.failed_nonce_txn_spent
+#print axioms Svm.SlotBank.nonce_not_reused_after_failure

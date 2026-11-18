@@ -83,6 +83,8 @@ theorem commit_account (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : Pubkey)
   split
   · rfl
   · simp only []
-    split <;> exact commitAccounts_account b tx.numSignatures o k hk
+    split
+    · split <;> exact commitAccounts_account b tx.numSignatures o k hk
+    · exact commitAccounts_account b tx.numSignatures o k hk
 
 end Svm.SlotBank
