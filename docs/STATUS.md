@@ -32,6 +32,8 @@ All numbers are fixtures or cases with 0 mismatches against Firedancer.
 | Modular exponentiation syscall: arithmetic, padded encodings, CU boundaries, memory faults and output aliasing | generated (`gen_big_mod_exp.py`), Firedancer as oracle | 1220 / 1220, none skipped |
 | Transaction rules at their boundaries: fee payer, blockhash age, durable nonces and their rollback, compute budget | generated (`gen_txn.py`), 6000 fixtures | 6000 / 6000 |
 | Mainnet transactions: every transaction of slots 459 690 635 to 459 691 200 (567 slots after a snapshot), dumped by Firedancer during a backtest whose bank hashes all matched | Firedancer `[capture] dump_txn_as_fixture` on a mainnet ledger, 360 108 fixtures | 360 108 / 360 108, none skipped |
+| Mainnet blocks: every block of slots 459 690 635 to 459 691 200 with its Alpenglow footer (562 blocks, 359 347 transactions), each from the accounts Firedancer had before the block | the bank hash the cluster agreed on (`svm-test mainnet`, block dumps made with `tools/fd_oracle/replay_dump.patch`) | 562 / 562 bank hashes, none skipped |
+| The same 562 blocks as one chain: only the first starts from Firedancer's accounts, each later block runs on the state the model left, and the model's accounts are compared with the dump's wherever they overlap | the bank hash the cluster agreed on (`svm-test mainnet-chain`) | 562 / 562 bank hashes; no account, capitalization or lattice hash difference before any block |
 | All of the above (except vote and blocks) with the mainnet feature set | public and generated fixtures re-run through Firedancer, 36 917 fixtures | 36 917 / 36 917 |
 
 Skipped fixtures reach a part of the runtime the model does not define
@@ -69,6 +71,57 @@ compares their parameters and cost-admission decisions, and checks that
 The oracle detects mutations that remove the epoch delay, make commit use
 the default limits, or incorrectly apply 100M scaling to the data-size limit.
 
+### Mainnet replay
+
+`svm-test mainnet <dir>` runs blocks that Firedancer dumped while replaying
+a mainnet ledger and compares the bank hash, the capitalization and the
+lattice hash with what Firedancer computed (which a backtest in turn checks
+against the cluster).  `svm-test mainnet-chain <dir>` runs consecutive
+blocks on the model's own state: only the first block starts from the dump,
+each later one from the bank the model left, and an account is taken from a
+dump only if no earlier block had it in view.  Before each block the
+model's accounts, capitalization, lattice hash, blockhash queue and fee rate
+are compared with the dump's.
+
+A dump is `block-<slot>.blockctx` (transactions, the accounts they can
+touch, bank fields) and `block-<slot>.footer`, written by the patch in
+`tools/fd_oracle/replay_dump.patch`.  The patch also adds accounts the
+stock dump lacks: those loaded through address lookup tables (a bug in the
+stock dumper), every validator's identity and block revenue collector, and
+the accounts the footer reads.
+
+The footer (`Svm/Spec/Alpenglow.lean`) sets the clock and updates the vote
+account of every validator that signed one of its certificates.  The model
+computes these effects and what they depend on: the ranking of the epoch's
+validators (by stake, then BLS key, without those that share a key or an
+identity), the signers of each certificate from the ranks set in its
+bitmap, the leader's vote account (from the leader schedule), the times
+attributed to the certified slots (from the slot durations), the epoch's
+reward budget (from the inflation account), the total stake and the
+migration epoch.  Each was checked against Firedancer's value on all 562
+blocks.  Still taken from the dump:
+
+* each validator's BLS key as of the epoch's stake snapshot and whether it
+  is a valid key (the block context does not carry the keys; validity is
+  not recomputed);
+* the ranks that signed, already decoded from the certificate's bitmap;
+* the last restart slot (the dump carries no hard forks; the parent's
+  sysvar stands in).
+
+Not checked: the certificates' signatures and the bounds on the producer
+time.  A block that failed them would not be on the chain.
+
+### Speed
+
+`tools/bench/bench.py` replays three mainnet blocks on one thread, checks
+their bank hashes and records the times with the git commit in
+`bench/results/` (`bench/README.md`).  A block of 446 transactions takes
+about 7 seconds; the 562 blocks above take 5 minutes on 40 threads.  The
+fast paths are either proved equal to the definitions they replace
+(`@[csimp]`: integer reads, the interpreter step for stores) or live in the
+harness and rest on a stated property (programs are loaded once per block;
+account lookups are kept flat using `commit_account`).
+
 Fixtures are replayed in parallel (one task per fixture, results in file
 order); `LEAN_NUM_THREADS` sets the number of threads.
 
@@ -78,7 +131,38 @@ equivalence with a simulation principle, symbolic-execution tactics, and a
 first optimized-vs-reference refinement (`Svm/Examples/Halve.lean`); no
 privilege escalation across invocations (`Svm/Proof/Privilege.lean`).
 
+Replay protection: the bank records each transaction it commits (by its
+message, under the blockhash it names; the clients key their status cache
+by a hash of the message) and `executeTxn` rejects a recorded transaction
+with `AlreadyProcessed`.  Transactions with a durable nonce are exempt on
+both sides, as in Firedancer: using the nonce advances it.  Entries are
+dropped when their blockhash leaves the queue.  Proved
+(`Svm/Proof/StatusCache.lean`): a committed transaction without a nonce is
+recorded, it stays recorded as others are committed, and a recorded
+transaction gets past rejection only if it was admitted with a durable
+nonce.  Durable nonces (`Svm/Proof/Nonce.lean`): a transaction is admitted on a
+nonce only if the nonce account, one of its static keys, stores the value
+the transaction names; so it is not admitted on that nonce again once the
+account stores another value or is no nonce account (`nonce_single_use`).
+A failed transaction leaves its nonce account in that state, because
+committing it stores the advanced nonce (`nonce_not_reused_after_failure`;
+assumes the 32-byte length of a SHA-256 digest).  For a successful
+transaction the system program advances the nonce during execution, and
+that no later instruction restores the old value is not proved; replay
+checks it after every nonce transaction instead.  Not proved either: the
+statement over a whole chain, which also needs that no later blockhash
+equals a stored nonce.  No fixture exercises the status cache
+(Firedancer's harnesses run without one); `svm-test mainnet-dup` runs a
+real block with every transaction included twice and requires that no copy
+is executed (1552 copies in two blocks: 1394 rejected as already
+processed, 158 by their used nonce).  Signatures are not verified: the
+first keys of a message are taken to have signed.
+
 ## How much the oracles see
+
+Rules whose only job is to refuse a transaction or a block are listed
+separately, with what tests each, in [REJECT_RULES.md](REJECT_RULES.md):
+replaying accepted blocks never exercises them.
 
 Passing fixtures only means something where the fixtures reach.  The model
 is therefore mutated (`scripts/mutate.sh`: change one line in a scratch
@@ -187,7 +271,9 @@ Mutants that still survive, with the reason as argued (not proved):
   `Svm/Spec/Mainnet.lean` the pre-activation branch is left out, and
   fixtures that disable such a gate are skipped as `baseline`.  Pending
   gates keep both branches.
-- Machine words are `BitVec`; sizes, program counters and compute units are
+- Machine words are the fixed-width integers (`UInt64` for a C `ulong`),
+  with signed operations through `Int64`; they are bitvectors underneath,
+  so `bv_decide` applies.  Sizes, program counters and compute units are
   `Nat`.
 - No `sorry`; axioms only in the crypto interface.  No `partial` or `while`
   in `Svm/Spec` (they are opaque to proofs).
