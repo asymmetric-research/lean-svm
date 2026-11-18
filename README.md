@@ -61,9 +61,16 @@ Passing these tests is a conformance goal; proving equivalence to Firedancer or 
 
     - (Optional) Constrained memoization, including trace constraint memorization using our model on the most frequently used programs to speed up replay.
 
+- Prove useful properties of the runtime itself, such as "no transaction can execute twice", "no program can create SOL", or some properties about the accounts model and CPI.
+
 - Prove partial equivalence between Firedancer and Agave by establishing equivalent behavior for small pieces of the runtime, such as syscalls, to support more complex proofs.
 
 - Formalize SIMDs. Imagine this scenario: a new runtime SIMD is about to be introduced, and the author provides the usual Markdown description. The author could provide a Lean PR to this repository, specifying the spec and code changes in detail, in such a way that the resulting implementation is not tied to how Agave (or Firedancer) implements it first.
 
+- (Optional) Generate a runtime in a native language from the lean model that can replay mainnet blocks in under 200ms
+
+- (Optional) Prove equivalence between the Lean SVM and the native runtime generated from it.
+
 - Prove full equivalence of the SVM between Firedancer and Agave. This is the most ambitious long-term goal: a complete equivalence proof between the two runtimes.
 
+- (Optional) Develop a smart contract framework in Lean. Smart contracts can then be developed in Lean (vs pure Rust, C, Rust+anchor, etc.) and compiled to sBPF. A complier could do very high level optimizations and generate proofs of correctness for the compiled code above and beyond what llvm can do.
