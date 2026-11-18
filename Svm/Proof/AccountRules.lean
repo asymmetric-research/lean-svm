@@ -91,6 +91,26 @@ theorem setDataFromSlice_ok {t t' : TxnCtx} {instr : InstrInfo} {i : Nat} {data 
         · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hr
         · exact canDataBeChanged_ok hr
 
+/-- A successful data write replaces the data at the resolved transaction
+index and preserves every other account. Aliased instruction positions
+share that same transaction index. -/
+theorem setDataFromSlice_accounts {t t' : TxnCtx} {instr : InstrInfo} {i idx : Nat}
+    {a : Account} {data : ByteArray} (ha : t.instrAcct? instr i = some (idx, a))
+    (h : t.setDataFromSlice instr i data = .ok t') (j : Nat) :
+    t'.accounts[j]? = if idx = j then some { a with data } else t.accounts[j]? := by
+  have slot : t.accounts[idx]? = some a := by
+    obtain ⟨ia, _, lookup⟩ := Option.bind_eq_some_iff.mp ha
+    obtain ⟨acc, found, eq⟩ := Option.map_eq_some_iff.mp lookup
+    cases eq
+    exact found
+  have ⟨bound, _⟩ := Array.getElem?_eq_some_iff.mp slot
+  cases perm : t.canDataBeResized instr i data.size with
+  | error e => simp [setDataFromSlice, perm, bind, Except.bind] at h
+  | ok u =>
+    simp [setDataFromSlice, perm, ha, bind, Except.bind, pure, Except.pure] at h
+    subst t'
+    simp [setAccount, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, bound]
+
 /-- The owner changes only on a writable account the program owns whose
 data is all zero. -/
 theorem setOwner_ok {t t' : TxnCtx} {instr : InstrInfo} {i idx : Nat} {owner : Pubkey} {a : Account}

@@ -1,0 +1,53 @@
+import Svm.Proof.ProgramAccounts
+
+/-! Compose program invariants using the bank and outcome at each step of
+the runtime's actual transaction loop. -/
+namespace Svm
+namespace SlotBank
+
+private theorem Live.commitSteps {b : SlotBank} (live : b.Live) (o : TxnOutcome) (slots : List Nat) :
+    (slots.foldl (commitStep o) b).Live := by
+  induction slots generalizing b with
+  | nil => exact live
+  | cons i rest ih =>
+    apply ih
+    unfold commitStep
+    split
+    · exact Live.put live _ _
+    · exact live
+
+private theorem Live.rollback {b : SlotBank} (live : b.Live) (o : TxnOutcome) : (b.rollback o).Live := by
+  unfold SlotBank.rollback
+  repeat' first | exact live | apply Live.put | split
+
+/-- Every commit preserves the bank convention that stored accounts have
+positive lamports, including nonce and fee writes on rollback. -/
+theorem Live.commit {b : SlotBank} (live : b.Live) (tx : Txn) (o : TxnOutcome) : (b.commit tx o).Live := by
+  by_cases rejected : o.stage = .rejected
+  · simpa only [SlotBank.commit, rejected, ite_true] using live
+  intro k a found
+  rw [commit_account_eq b tx o rejected, commitAccounts_account_cases] at found
+  split at found
+  · exact live k a found
+  · split at found
+    · exact live.commitSteps o _ k a found
+    · exact live.rollback o k a found
+
+end SlotBank
+
+/-- Each listed transaction meets a condition in the bank produced by the
+preceding commits. Conditions may inspect the real outcome of the transaction. -/
+def EveryTxn (condition : SlotBank → Txn → Prop) (b : SlotBank) : List Txn → Prop
+  | [] => True
+  | tx :: rest => condition b tx ∧ EveryTxn condition (b.commit tx (executeTxn b.toBank tx)) rest
+
+/-- One inductive invariant can be carried through a whole transaction list. -/
+theorem EveryTxn.preserves {condition : SlotBank → Txn → Prop} {P : SlotBank → Prop} {b : SlotBank}
+    {txs : List Txn} (covered : EveryTxn condition b txs) (initial : P b)
+    (step : ∀ bank tx, condition bank tx → P bank → P (bank.commit tx (executeTxn bank.toBank tx))) :
+    P (executeBlockTxns b txs).1 := by
+  induction txs generalizing b with
+  | nil => exact initial
+  | cons tx rest ih => exact ih covered.2 (step b tx covered.1 initial)
+
+end Svm

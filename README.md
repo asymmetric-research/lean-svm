@@ -47,6 +47,23 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 one is added only where a spec data structure proves too slow, together with
 a refinement theorem.
 
+## P-token funds proof
+
+Lean proves the exact committed debit and credit for a funded, single-owner
+transfer in the pinned p-token ELF. A covered self-transfer preserves every
+token account and mint record. Any failed modeled transaction preserves the
+token-program-owned bank accounts. These results compose across a finite
+sequence of covered transactions within one slot.
+
+Successful execution is proved for ordinary tag-3 transfers in the flat,
+aligned account layout. Checked transfers, delegated and multisig authority,
+minting, burning, and wrapped SOL operations remain open. Run
+`scripts/check_p_token.sh` to check the current theorems and ELF regressions.
+[Guarantees, assumptions, and open cases](docs/P_TOKEN_PROOF.md)
+
+`import Svm.Proof` exposes the execution, memory, aliasing, and account
+writeback lemmas used by the example. [Memory proof helpers](docs/P_TOKEN_PROOF.md#using-the-memory-proof-helpers)
+
 ## Goals
 
 - Implement the Solana runtime in Lean, including execution of multiple transactions (block execution).

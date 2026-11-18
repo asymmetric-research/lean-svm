@@ -145,16 +145,30 @@ def remapAccessViolation (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
         | .ok () => .invalidRealloc
   return none
 
+/-- Account mapping selected by the loader's active features. -/
+def SerializeCfg.ofFeatures (f : FeatureSet) : SerializeCfg :=
+  { vasAdjust := f.active .virtual_address_space_adjustments
+    directMapping := f.active .account_data_direct_mapping
+    directAccountPointers := f.active .direct_account_pointers_in_program_input }
+
+/-- Interpret a returning VM's status and apply the account loader's writeback. -/
+@[inline] def bpfReturn (cfg : SerializeCfg) (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
+    (isDeprecated : Bool) (s : VmState) : InstrOutcome := Id.run do
+  let t := pullAccounts sr.regions instr t s.mem
+  let cu := s.cu
+  let status := (s.getReg 0).toNat
+  if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
+  let buf := sr.bufferAfter s.mem.input
+  let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
+  return { txn := t, cu, result }
+
 /-- Firedancer `bpf_execute`: serialize, run the VM, interpret the result and
 deserialize. -/
 def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)
     (rp : ReadyProgram) (isDeprecated : Bool) : InstrOutcome := Id.run do
   let l := rp.loaded
   let f := env.features
-  let cfg : SerializeCfg :=
-    { vasAdjust := f.active .virtual_address_space_adjustments
-      directMapping := f.active .account_data_direct_mapping
-      directAccountPointers := f.active .direct_account_pointers_in_program_input }
+  let cfg := SerializeCfg.ofFeatures f
   let sr ← match serializeParameters cfg t instr isDeprecated with
     | .ok sr => pure sr
     | .error e => return { txn := t, cu, result := .error e }
@@ -176,14 +190,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
       accMetas := sr.metas, regions := sr.regions }
   match run p (syscallHandler f p.memCfg invoke) s ctx with
-  | .exit s' ctx' =>
-    let t := pullAccounts sr.regions instr ctx'.txn s'.mem
-    let cu := s'.cu
-    let status := (s'.getReg 0).toNat
-    if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
-    let buf := sr.bufferAfter s'.mem.input
-    let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
-    return { txn := t, cu, result }
+  | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
     if let some gap := ctx'.unmodelled then
@@ -212,6 +219,22 @@ def deprecatedLoaderUnits : Nat := 1140
 /-- Compute budget program cost (`DEFAULT_COMPUTE_UNITS`). -/
 def computeBudgetUnits : Nat := 150
 
+/-- Select the account containing a BPF program's ELF. An upgradeable program
+uses its program-data account and cannot execute an image deployed in this slot. -/
+def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Account :=
+  if prog.owner = Pubkey.bpfLoaderUpgradeable then
+    match LoaderState.decode prog.data with
+    | some (.program pd) =>
+      match env.executableAccount t pd with
+      | none => none
+      | some pda =>
+        if pda.data.size < programdataMetadataSize then none
+        else match LoaderState.decode pda.data with
+          | some (.programData slot _) => if slot ≥ env.slot then none else some pda
+          | _ => none
+    | _ => none
+  else some prog
+
 /-- Firedancer `fd_bpf_loader_program_execute`. -/
 def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) : InstrOutcome := Id.run do
@@ -233,22 +256,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
     | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
     | .ok cu => return unsupported cu
   let isDeprecated := prog.owner = Pubkey.bpfLoaderDeprecated
-  -- An upgradeable program executes the ELF of its program-data account,
-  -- which must not have been (re)deployed in the current slot.
-  let progdata? : Option Account ←
-    if prog.owner = Pubkey.bpfLoaderUpgradeable then
-      match LoaderState.decode prog.data with
-      | some (.program pd) =>
-        match env.executableAccount t pd with
-        | none => pure none
-        | some pda =>
-          if pda.data.size < programdataMetadataSize then pure none
-          else match LoaderState.decode pda.data with
-            | some (.programData slot _) => pure (if slot ≥ env.slot then none else some pda)
-            | _ => pure none
-      | _ => pure none
-    else pure (some prog)
-  let some progdata := progdata? | return unsupported cu
+  let some progdata := env.bpfImage? t prog | return unsupported cu
   let some rp := env.programLoader progdata | return unsupported cu
   return bpfExecute invoke env t instr cu rp isDeprecated
 

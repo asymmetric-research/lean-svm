@@ -24,3 +24,4 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.nonce_single_use
 #print axioms Svm.SlotBank.failed_nonce_txn_spent
 #print axioms Svm.SlotBank.nonce_not_reused_after_failure
+#print axioms Svm.SlotBank.commit_conserves

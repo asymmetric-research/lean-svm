@@ -1,0 +1,64 @@
+{
+  "artifact": "spl_p_token-1.0.0.so",
+  "sha256": "8190d3f7ceb6cb7a7a8d8924bff89f9f611e15ce1f806f2b6237f3311a98f697",
+  "artifact_repository": "https://github.com/anza-xyz/agave",
+  "artifact_commit": "e2e0c9e72d848aa53cb4b4139ba81efb662fb92f",
+  "artifact_path": "program-binaries/src/programs/spl_p_token-1.0.0.so",
+  "program_id": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "deployed_binary_identity_verified": false,
+  "source_inspected_repository": "https://github.com/solana-program/token",
+  "source_inspected_commit": "57bd873fdec3f6c7585068b190f6122e998cd4df",
+  "source_matches_artifact_verified": false,
+  "svm_base_commit": "002dee457380485dfbdc80761b4a5073d7773a5b",
+  "svm_main_commit_at_snapshot": "ce3f5a8319bd814947ed859d131cf5cf2a5e07ab",
+  "full_no_loss_proof": false,
+  "transfer_block": {
+    "text_pc": 5183,
+    "words": [
+      "0x231f",
+      "0xa0317b",
+      "0x29a81379",
+      "0x230f",
+      "0x29a8317b"
+    ]
+  },
+  "transfer_return": [
+    [
+      5188,
+      "0xb7"
+    ],
+    [
+      5189,
+      "0xcd1371"
+    ],
+    [
+      5190,
+      "0x1fa8f0355"
+    ],
+    [
+      3798,
+      "0x95"
+    ]
+  ],
+  "proved_transfer_scope": "From the loaded entrypoint at PC 225 through bpfExecute in the flat aligned ABI for ordinary tag-3 single-owner transfers with three distinct transaction slots. Positive funded transfers conserve actual account balances under the supply invariant in 76 VM CUs. Signed zero transfers at the token program ID preserve the entire transaction in 94 VM CUs.",
+  "proved_top_level_scope": "The real executeTopLevel dispatches the selected loader image, charges the same 76/94 VM units plus heap setup, and passes both instruction-stack checks. A signed funded positive transfer changes only the two amount fields after the instructions-sysvar marker; every mint's total is identical to its pre-push total. A signed canonical zero transfer preserves the entire post-mark account table.",
+  "proved_ledger_scope": "For each mint, the total over actual initialized and frozen token account slots is unchanged by a positive ordinary transfer. A 64-bit bound on the transferred mint's loaded total supplies the pairwise arithmetic premise.",
+  "proved_loader_scope": "Aligned flat ABI serialization of the three resolved instruction arguments and the instruction trailer, and unchanged-buffer deserialization for all five slot alias patterns within representability bounds",
+  "proved_failed_commit_scope": "For any failed modeled transaction, executeTxn followed by SlotBank.commit preserves every token-program-owned account at every bank key, including account existence, data and lamports, as well as every pre-existing token supply invariant. Includes fees, durable nonces, CPI and late failures.",
+  "proved_successful_commit_scope": "For an admitted transaction containing one covered signed, funded ordinary owner transfer under the pinned-image and flat-ABI conditions, executeTxn followed by SlotBank.commit either rolls back all p-token accounts or commits the exact requested debit and credit at the two original bank addresses. Other program-owned accounts and every mint supply are preserved. The input bank stores only live accounts. A complete inventory for the transferred mint gives the positive path its arithmetic bound. Empty-balance recipients can enter the inventory.",
+  "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
+  "proved_self_transfer_scope": "A single admitted funded tag-3 owner self-transfer with duplicate source/destination, separate signing authority, canonical token program and flat aligned ABI preserves every non-system program-owned bank account at commit. No mint supply bound or writable token account is required. The VM reaches its alias branch in 66 instructions and writes only five stack words. Zero costs 124 VM units and positive costs 125, plus heap setup.",
+  "main_bank_access_proof_blob": "9bd94b900833d8d2fff3ed348048ace74410fff6",
+  "proved_transaction_history_scope": "Any finite executeBlockTxns sequence of covered ordinary funded single-owner transfers, covered funded self-transfers, and arbitrary failing transactions preserves the initially recorded supply and complete circulating holdings of the tracked mints. A positive distinct-account transfer must name a tracked mint. The proof propagates its arithmetic bound to each step. Bank liveness and complete inventories are required only at the initial bank. Slot prepare/finalize and successful multi-instruction transactions are open.",
+  "open_obligations": [
+    "establish mint supply at initialization and preserve it across the remaining successful instruction classes",
+    "full execution of rejection handlers, including log syscalls and runtime errors",
+    "execution paths where the signing authority aliases a token account, including all three positions sharing a slot",
+    "segmented copied inputs, direct mapping, and other instruction layouts",
+    "checked transfers, delegated and multisig authorization, and system/incinerator exceptions",
+    "minting, burning, wrapped SOL lifecycle, rent backing, and closing at the instruction level",
+    "initialization, authority management, successful multi-instruction transactions, new instruction classes and slot boundaries",
+    "kernel-checked connection between complete ELF loading/relocation and proved code predicates",
+    "production-validator equivalence and deployed-artifact identity"
+  ]
+}

@@ -1,4 +1,5 @@
 import Svm.Proof.StatusCache
+import Svm.Proof.Memory
 
 /-!
 # Durable nonces are used once
@@ -83,7 +84,9 @@ theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank t
     a.before = a.keys.map (fun k => (bank.account k).getD emptyAccount) ∧
     checkAge bank tx a.keys a.writable a.before = .ok a.nonce ∧
     ¬ ((List.range a.keys.size).any fun i =>
-        (a.keys.extract (i + 1) a.keys.size).contains a.keys[i]!) = true := by
+        (a.keys.extract (i + 1) a.keys.size).contains a.keys[i]!) = true ∧
+    a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
+               budget := a.budget, computeUnitsLeft := a.budget.unitLimit } := by
   unfold admitTxn at h
   simp only [] at h
   split at h
@@ -107,7 +110,7 @@ theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank t
   rename_i nonce hage
   simp only [Except.ok.injEq] at h
   subst h
-  exact ⟨⟨lookedUp, rfl⟩, rfl, hage, hdup⟩
+  exact ⟨⟨lookedUp, rfl⟩, rfl, hage, hdup, rfl⟩
 
 /-! ## The advanced nonce account -/
 
@@ -123,11 +126,6 @@ theorem storedNonce_value {acct : Account} {a : Pubkey} {d : ByteArray}
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
   obtain ⟨_, _, _, rfl⟩ := h
   rfl
-
-theorem storeLE_size (b : ByteArray) (off v n : Nat) : (storeLE b off v n).size = b.size := by
-  induction n generalizing b off v with
-  | zero => rfl
-  | succ n ih => simp [storeLE, ih]
 
 theorem copySlice_prefix (src dest : ByteArray) :
     src.copySlice 0 dest 0 src.size = src ++ dest.extract src.size dest.size := by
@@ -214,7 +212,7 @@ theorem admitTxn_nonce {bank : Bank} {tx : Txn} {a : Admitted} {n : NonceInfo}
       tx.staticKeys[n.index]? = some key ∧
       (tx.instrs[0]?.bind (·.accounts[0]?)) = some n.index ∧
       storedNonce ((bank.account key).getD emptyAccount) = some (authority, tx.recentBlockhash) := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, _⟩ := admitTxn_ok h
+  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, _, _⟩ := admitTxn_ok h
   rw [hn] at hage
   obtain ⟨acct, authority, hacct, hst, hlt, hidx, _⟩ := nonceUse_some (checkAge_nonce hage)
   have hkey : a.keys[n.index]? = tx.staticKeys[n.index]? := by
@@ -362,7 +360,7 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false) :
     NonceSpent tx (((b.commit tx o).account key).getD emptyAccount) := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup⟩ := admitTxn_ok ha
+  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup, _⟩ := admitTxn_ok ha
   rw [hn] at hage
   have huse := checkAge_nonce hage
   obtain ⟨acct, authority, hacct, _, hlt, _, _⟩ := nonceUse_some huse

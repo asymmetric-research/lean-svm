@@ -21,6 +21,7 @@ NAMES = {
     "LOADER_V4_PROG_ID": "loaderV4", "ED25519_SV_PROG_ID": "ed25519Precompile",
     "KECCAK_SECP_PROG_ID": "secp256k1Precompile", "SECP256R1_PROG_ID": "secp256r1Precompile",
     "COMPUTE_BUDGET_PROG_ID": "computeBudgetProgram", "ADDR_LUT_PROG_ID": "addressLookupTableProgram",
+    "TOKEN_PROG_ID": "tokenProgram",
     "ZK_TOKEN_PROG_ID": "zkTokenProofProgram", "ZK_EL_GAMAL_PROG_ID": "zkElGamalProofProgram",
 }
 
