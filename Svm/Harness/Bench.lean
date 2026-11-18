@@ -46,7 +46,7 @@ def run (ctx side : ByteArray) : IO String := do
     (do
       let s ← MainnetBlock.parseSide side
       let some input := Pb.decode ctx | throw "undecodable block context"
-      let setup ← BlockTest.setupCtx input (ownParent := false)
+      let setup ← MainnetBlock.withBls s (← BlockTest.setupCtx input (ownParent := false))
       -- Look an account up so that building the table is counted here.
       if (setup.bank.account Pubkey.sysvarClock).isNone then throw "no clock"
       pure (setup, s) : Except String (BlockTest.Setup × MainnetBlock.Side))
