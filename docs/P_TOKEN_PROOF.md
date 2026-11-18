@@ -1,7 +1,9 @@
 # P-token funds verification
 
-**Lean proves account-level conservation for the non-native transfer suffix that
-starts at PC 5183. The whole-program no-loss property remains open.**
+**Lean proves exact conservation from the loaded entrypoint through account
+writeback for a funded, positive, single-owner transfer in the flat ABI. It
+also proves that a signed zero transfer leaves the entire transaction context
+unchanged. The whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Commit `9403dd7` captures
 the performance changes from the local `main` working tree on top of
@@ -13,16 +15,14 @@ the performance changes from the local `main` working tree on top of
 The target is the unmodified `spl_p_token-1.0.0.so` bundled in Agave at
 `e2e0c9e72d848aa53cb4b4139ba81efb662fb92f`, SHA-256
 `8190d3f7ceb6cb7a7a8d8924bff89f9f611e15ce1f806f2b6237f3311a98f697`.
-The artifact is included for reproducibility. Its provenance is
-https://github.com/anza-xyz/agave/blob/e2e0c9e72d848aa53cb4b4139ba81efb662fb92f/program-binaries/src/programs/spl_p_token-1.0.0.so.
-The deployed mainnet program's identity has NOT been checked.
+The gate checks the bundled artifact and the program returned by the modeled loader.
+Its identity with the deployed mainnet program is still open. [Pinned Agave artifact](https://github.com/anza-xyz/agave/blob/e2e0c9e72d848aa53cb4b4139ba81efb662fb92f/program-binaries/src/programs/spl_p_token-1.0.0.so)
 
 The locally available token source at `57bd873fdec3f6c7585068b190f6122e998cd4df`
-was inspected to formulate obligations. It has NOT been shown to build this
-binary. No source-to-binary correspondence is assumed by the local block proof.
+helped identify the obligations. Source-to-binary reproducibility remains open.
+The instruction proofs use the ELF words directly.
 
-"No loss" needs multiple properties, rather than equality of balances after
-every call:
+The whole-program target covers these properties.
 
 * Transfers debit and credit exactly the same amount of the same mint.
 * Authorized burns reduce account balances and mint supply equally.
@@ -30,40 +30,44 @@ every call:
 * A debit requires the appropriate owner/delegate/multisig authorization,
   including the program's documented system-owner/incinerator exceptions.
 * Non-native accounts cannot close with a positive token balance. Native
-  closure returns the lamports; native transfers preserve rent backing.
+  closure returns the lamports, and native transfers preserve rent backing.
 * Failed transactions commit no program writes, with explicit exceptions for
   transaction fees and durable nonce advancement.
 * Initialization and all other instructions preserve the invariants needed by
   these properties, over arbitrary transaction sequences.
 
-These are safety claims. They do not promise availability despite freezes,
-authority revocation, intentional burns, or program upgrades.
-
 ## Checked results
 
-`Svm/Examples/PToken/Accounting.lean` proves universal arithmetic lemmas for
-64-bit transfers, burns, minting, native backing, and closing. Totals are in
-`Nat`, not modular arithmetic. The supply invariant explicitly includes the
-balances of all other accounts of the mint. It is a hypothesis, not a
-reachable-state theorem. A checked negative example shows the wraparound
-possible if that hypothesis is dropped; it is not a reachable exploit.
+The statements below use the original instruction semantics and the modeled
+runtime's `bpfExecute`. The entrypoint is PC 225. The signer, amount, mint,
+owner and balances are read from the loader's serialization. The authority
+can have arbitrary data within the runtime limit, except the 355-byte multisig
+layout. The proof derives the location of the nine instruction bytes from
+the padded authority length.
 
-`Svm/Examples/PToken/TransferBlock.lean` proves the effects of the actual five
-instructions at `.text` PCs 5183–5187. For arbitrary amounts and balances,
-the block subtracts the requested amount, stores the source balance, loads
-the destination balance, adds the same amount, and stores the destination.
-Under the supply invariant, the two written amounts conserve the mathematical
-total. The proof specifies the resulting memory as two `Memory.store`
-operations and the next PC as 5188.
+| Path | Lean result |
+| --- | --- |
+| Positive ordinary transfer | `OwnerTransfer.execute` proves successful return and writeback in 76 VM compute units plus heap setup. The final source and destination slots reflect the exact debit and credit. |
+| Zero ordinary transfer | `OwnerTransfer.execute_zero` proves successful return with the entire original transaction context in 94 VM compute units plus heap setup. The program checks both runtime account owners against the token program ID. This result holds independently of supply and the allocation counter. |
+| Insufficient funds | `OwnerTransfer.rejection_guards` proves that the VM reaches PC 5078 after 36 instructions with its original memory and call frames. |
+| Sufficient funds, missing owner signature | The same theorem reaches PC 6159 after 66 instructions with its original memory and call frames, including for a zero request. Both rejection statements end at the handler entry. |
 
-The strongest result is `FlatTransfer.resolved_writeback` in
-`Svm/Examples/PToken/TransferWriteback.lean`. The proof takes the source,
-destination and authority resolved against the transaction's key and account
-tables. It runs PCs 5183–5190 and the outer exit at PC 3798, obtains return
-status zero, and proves the result of the loader's actual `pullAccounts`,
-`bufferAfter` and `deserializeParameters`. The loader succeeds. For the accounts
-looked up at the original source and destination slots, it proves, in natural
-numbers,
+The execution theorems cover the ordinary tag-3 instruction with exactly three
+resolved arguments in distinct transaction slots. Source and destination have
+distinct keys, the same mint and initialized, writable, program-owned 165-byte
+accounts. The source identifies the supplied authority as owner, has its delegate
+tag byte clear and has a non-native source tag. The runtime uses the contiguous,
+aligned ABI, up to 256 transaction keys, representable account lengths and
+lamports, a permitted heap and sufficient compute. Positive and zero success
+both require the authority's signer privilege. Zero success additionally uses
+the canonical token program ID.
+
+For positive transfers the source must cover the request and the allocation
+counter must be in bounds. The supply hypothesis is
+`source + destination + rest = supply` in natural numbers, with `supply` a
+64-bit value. It rules out overflow in the destination credit. Establishing
+this relationship for reachable accounts of a mint is a separate obligation.
+For the balances read back from the final transaction accounts, Lean proves
 
 ```text
 source_after + amount = source_before
@@ -71,62 +75,41 @@ destination_after = destination_before + amount
 source_after + destination_after = source_before + destination_before
 ```
 
-The key table is preserved. Both token accounts retain their lamports, owner
-and executable flag. Every byte outside their two eight-byte amount fields
-agrees with its original value, and every other complete transaction account
-agrees with its original value.
+The two amount fields are at input offsets `0xa0` and `0x29a8`. The proof
+derives their nonoverlap from the serialized layout, translates the actual
+loads and stores, and identifies their transaction slots through writeback.
+Every byte outside the two eight-byte fields is preserved. Both accounts
+keep their lamports, owner and executable flag. The key table and every other
+transaction account stay equal to their originals.
 
-The theorem has the following entry conditions.
+### Memory, aliasing and runtime components
 
-* The aligned, contiguous ABI serializes exactly three resolved arguments.
-  The transaction has at most 256 keys. Source and destination have distinct
-  keys, contain 165 bytes each, are writable, and belong to the invoked
-  program. The source's native tag byte at data offset 109 is zero.
-* At PC 5183 the VM is in its outer frame, r1 points to the serialized input,
-  r2 contains the amount, and r3 holds the source balance. The input region
-  equals the original serialization. The source covers the amount and the
-  stated supply invariant bounds the combined balances.
-* Lamport amounts fit the loader's u64 fields, the authority's data length fits
-  the runtime limit, and the allocation counter is within its transaction
-  limit. These allow the theorem to establish writeback success directly.
-  `ExitsIn.run` gives metered execution from this PC for any budget of at
-  least nine CUs.
+* `FlatTransfer.resolved_writeback` also works independently from PC 5183.
+  Its nine-instruction suffix permits the authority to alias either token
+  account when the suffix's entry conditions hold. The binary uses different
+  entry paths for those aliases.
+* `AlignedInput.serialize_call` locates the instruction trailer and represents
+  fresh records and eight-byte duplicate markers for all five alias patterns
+  among three positions. Slot identity is `indexInTxn`. A duplicate points
+  to the first position's metadata. `AlignedOutput.roundtrip_three` proves
+  that writing back the original buffer restores the entire original
+  transaction for every pattern, under the loader's representability bounds.
+* `Accounting.lean` proves mathematical balance and supply equations for
+  transfers, minting and burning, and arithmetic for native backing and
+  closing. A checked arithmetic example shows how an out-of-invariant
+  destination balance can wrap.
+* `Runtime.lean` proves lamport conservation from a successful runtime
+  frame balance check, and account preservation on a failed transaction
+  commit outside the fee payer and durable nonce accounts.
 
-`AlignedInput.serialize_three` derives the descriptor and field bounds from
-the serializer. Slot identity comes from `indexInTxn`. Distinct resolved keys
-imply distinct slots even if their account data match. For each of the five
-possible alias patterns of three positions, a repeated slot occupies an
-eight-byte marker containing its first instruction position and shares that
-position's VM metadata. A fresh slot gets a full record. The loader walks
-those same slots and skips every repeat. A fresh authority keeps its original
-bytes, including when its reference is read-only.
-
-`AlignedOutput.roundtrip_three` proves that feeding the original serialized
-buffer into the actual deserializer returns success and the entire original
-transaction context. This holds for all five alias patterns, arbitrary access
-flags and allocation-counter values, with the stated account count, length
-and u64 bounds. It discharges the loader side of an unchanged-buffer path,
-including a self-transfer once its execution-side frame is established.
-
-The two VM amount addresses are input offsets `0xa0` and `0x29a8`. The
-proof keeps the loader's 10 KiB reserve symbolic, proves the two translated
-intervals disjoint, then uses byte-range frame lemmas to recover headers and
-payloads. The field equations and account-frame result hold for arbitrary
-input bytes satisfying the hypotheses. `hasTransferBlock_of_words` and
-`hasTransferReturn_of_words` connect the decoding predicates to nine raw
-words. The artifact script verifies their PCs, words and relocation
-overlaps in the SHA-pinned ELF. A formal theorem about loading the complete
-ELF remains open.
-
-`Svm/Examples/PToken/Runtime.lean` proves that the runtime's successful pop
-balance check implies lamport conservation, and that a failed transaction's
-commit preserves every account other than the fee payer and durable nonce.
-The first theorem assumes the relevant frame is present. Neither theorem
-establishes token balance conservation inside account data.
-
-The axiom audit for the new theorems reports only `propext`, `Classical.choice`,
-and `Quot.sound` (or subsets). No new axioms, admissions, `native_decide`, or
-compiler-trust axioms are used in these proofs.
+The artifact gate verifies the SHA-256, loads and verifies the ELF in the
+modeled runtime, and evaluates the same code predicate used by the theorems.
+It compares 110 instruction words, including the high words of double-word
+immediates, before and after relocation. This link to the particular ELF is an
+executable check. The symbolic execution and account conclusions are Lean
+theorems about every loaded program satisfying the predicate. The proof gate
+also rejects any axiom in the entrypoint execution and rejection theorems
+outside `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Using the memory proof helpers
 
@@ -147,6 +130,10 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 
 | Proof obligation | Helper |
 | --- | --- |
+| Match loaded instruction words and compose bounded traces at a semantic cut point | `CodeBlock.Matches.fetch`, `sbpf_path`, `RunsTo.bind` |
+| Derive VM reads of nested or unaligned fields and four-word public keys | `BytesAt.nested`, `FlatInput.read_slice`, `Memory.ReadSlice.pubkey` |
+| Read the instruction length, bytes, and fresh signer flags relative to the actual account layout | `AlignedInput.serialize_call`, `AlignedInput.word_align8` |
+| Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
 | Read back the low bytes of a narrower field | `Memory.load_store_input` |
 | Select a segment by its reserved bounds, then translate a field within its current data length | `Memory.inputIdx_eq_of_bounds`, `Memory.translate_input` |
 | Keep a second read intact across a store in another region or a disjoint byte interval | `Memory.load_store_disjoint` |
@@ -166,37 +153,33 @@ specification at any write width.
 
 ## Binary regressions
 
-`Svm/Harness/PToken.lean` runs 112 concrete scenarios with flat copied input,
+`Svm/Harness/PToken.lean` runs 117 concrete scenarios with flat copied input,
 segmented copied account data, and segmented directly mapped account data.
 The last profile also enables direct account pointers. The middle profile
 enables virtual-address adjustment to exercise separate account-data regions.
 The harness uses the runtime loader, verifier, entrypoint, account
 serialization/deserialization, and top-level execution. The profiles include
 the SVM's assumed feature baseline, v0 reenablement, instruction-data offset,
-and the general sysvar syscall. They are explicit test profiles, not a claim
-to reproduce the full current mainnet feature set. Rent is supplied with
+and the general sysvar syscall. The profiles use explicit feature lists.
+Rent is supplied with
 3480 lamports/byte-year and a 2.0 exemption threshold.
 
 The tests include transfer/checked transfer, burn/checked burn, mint/checked
 mint, missing signatures, wrong authorities, delegate allowance exhaustion,
 self-transfers, signing authorities that alias source or destination, frozen and mismatched-mint accounts, readonly and externally
-owned accounts, truncated data, CU exhaustion, native transfer/synchronization,
+owned accounts, truncated data, authority lengths across padding boundaries, CU exhaustion, native transfer/synchronization,
 and account closure. Every successful case checks complete account bytes,
 lamports, owner, executable status, unchanged accounts, and total instruction
-lamports. Rejection tests check exact errors; they do not mistake failed
-instruction scratch state for committed transaction state.
-
-These are finite tests. Multisig, batch instructions, all initialization and
-authority-management paths, arbitrary byte inputs, and all instruction
-sequences are not exhaustively covered. No reference-validator differential
-run was performed for these new p-token cases.
+lamports. Rejection tests check exact instruction errors. The separate
+failed-commit theorem covers committed state. A reference-validator
+comparison of these p-token fixtures remains open.
 
 As a non-vacuity check on the test harness, replacing the destination ADD
-instruction with SUB in a temporary copy of the ELF causes 24 cases to fail,
+instruction with SUB in a temporary copy of the ELF causes 33 cases to fail,
 including concrete balance mismatches in each account-mapping mode.
 `scripts/p_token/check_mutation.py` reproduces this check.
 
-Run all completed checks:
+Run the proof and regression gate with
 
 ```sh
 scripts/check_p_token.sh
@@ -206,30 +189,27 @@ The command prints the incomplete status even when the component checks pass.
 Use `scripts/check_p_token.sh --require-complete` for a gate that exits 2 until
 the whole-program claim is established.
 
-Reproduce a concrete execution trace:
+The diagnostic harness can print the instructions for a concrete transfer.
 
 ```sh
 .lake/build/bin/p-token-check --trace transfer/false/10/20/4
 .lake/build/bin/p-token-check --trace native/sync-donation
 ```
 
-The tracing helper is diagnostic; proofs use the original interpreter.
-
 ## Outstanding proof work
 
-The next obligation for an ordinary owner transfer is to start at the
-entrypoint, derive the amount from the instruction bytes, and establish the
-register, input-memory and sufficient-balance premises at PC 5183. This also
-requires proving the mint, owner, signer and account-state checks that lead
-there. Flat-mode traces of the pinned ELF take another path for both
-concrete authority-alias cases. Their loader behavior is proven and their complete executions are
-covered by regressions. The self-transfer program path, checked and delegated
-transfers, multisig and the segmented and direct-mapped layouts also require
-instruction-level proofs. For segmented layouts the next memory lemma must
-relate each argument's region metadata and descriptor to its transaction slot.
-Translation needs bounds against the current data length, and a growing write
-also needs the reserved capacity. The final account frame must then pass
-through `pullAccounts` for those descriptors.
+The two rejection prefixes reach handlers that call logging code. Extending
+the trace through those calls, error translation, and the instruction outcome
+would give an end-to-end rejection theorem. For aliases, the unchanged-buffer
+roundtrip already supplies the loader result for a self-transfer once the
+alternate execution path has been shown to preserve memory.
+
+Checked transfers, delegation, multisig, alternative authority/owner checks,
+and segmented and direct-mapped inputs require further execution proofs. For
+segmented layouts, each argument's descriptor must be tied to its transaction
+slot. Translation uses current data length, while a growing write also uses
+reserved capacity. The account frame must then pass through `pullAccounts`
+for the affected descriptors.
 
 A whole-program result additionally requires minting, burning, wrapped SOL
 and account closure, initialization of supply and backing invariants, and

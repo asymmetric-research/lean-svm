@@ -40,17 +40,18 @@
       "0x95"
     ]
   ],
-  "proved_transfer_scope": "PC 5183 to status-zero return and flat ABI v1 loader writeback, with distinct writable program-owned source and destination and the block entry and supply hypotheses",
-  "proved_loader_scope": "Aligned flat ABI serialization and unchanged-buffer deserialization for all alias patterns of three resolved instruction arguments within runtime bounds",
+  "proved_transfer_scope": "From the loaded entrypoint at PC 225 through bpfExecute in the flat aligned ABI for ordinary tag-3 single-owner transfers with three distinct transaction slots. Positive funded transfers conserve actual account balances under the supply invariant in 76 VM CUs. Signed zero transfers at the token program ID preserve the entire transaction in 94 VM CUs.",
+  "proved_loader_scope": "Aligned flat ABI serialization of the three resolved instruction arguments and the instruction trailer, and unchanged-buffer deserialization for all five slot alias patterns within representability bounds",
+  "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
   "open_obligations": [
-    "reachable-state initialization and supply invariant",
-    "entrypoint dispatch and derivation of the PC 5183 register, input-memory and balance premises",
-    "other instruction implementations, including checked transfers, minting, burning, and closing",
-    "owner/delegate/multisig authorization including system/incinerator exceptions",
-    "source/destination self-transfer execution, alternate authority-alias paths, segmented copied inputs, direct mapping, and other instruction layouts",
-    "ELF loading and relocation connection to the complete program theorem",
-    "wrapped SOL lifecycle, rent changes, and backing invariant",
-    "batch instructions and arbitrary transaction sequences",
+    "reachable-state initialization and preservation of the mint supply invariant",
+    "full execution of rejection handlers, including log syscalls and runtime errors",
+    "source/destination self-transfer execution and alternate authority-alias paths",
+    "segmented copied inputs, direct mapping, and other instruction layouts",
+    "checked transfers, delegated and multisig authorization, and system/incinerator exceptions",
+    "minting, burning, wrapped SOL lifecycle, rent backing, and closing at the instruction level",
+    "initialization, authority management, batch instructions, and arbitrary transaction sequences",
+    "kernel-checked connection between complete ELF loading/relocation and proved code predicates",
     "production-validator equivalence and deployed-artifact identity"
   ]
 }

@@ -9,6 +9,7 @@ fi
 python3 scripts/p_token/check_artifact.py
 scripts/check_layers.sh
 lake build SvmProof SvmExamples p-token-check
+lake env lean --run scripts/p_token/CheckLoaded.lean
 lake env lean scripts/p_token/Audit.lean
 .lake/build/bin/p-token-check
 python3 scripts/p_token/check_mutation.py

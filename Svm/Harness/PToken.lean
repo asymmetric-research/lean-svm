@@ -9,9 +9,7 @@ namespace Svm.Harness.PToken
 
 def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
 def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
-def tokenId : Pubkey :=
-  ⟨⟨#[0x06, 0xdd, 0xf6, 0xe1, 0xd7, 0x65, 0xa1, 0x93, 0xd9, 0xcb, 0xe1, 0x46, 0xce, 0xeb, 0x79, 0xac,
-      0x1c, 0xb4, 0x85, 0xed, 0x5f, 0x5b, 0x37, 0x91, 0x3a, 0x8c, 0xf5, 0x85, 0x7e, 0xff, 0x00, 0xa9]⟩, rfl⟩
+abbrev tokenId := Pubkey.tokenProgram
 
 def nativeMint : Pubkey :=
   ⟨⟨#[0x06, 0x9b, 0x88, 0x57, 0xfe, 0xab, 0x81, 0x84, 0xfb, 0x68, 0x7f, 0x63, 0x46, 0x18, 0xc0, 0x35,
@@ -55,6 +53,7 @@ structure Case where
   signer : Bool := true
   signerIndex : Nat := 4
   authority : Pubkey := key 4
+  authorityAccount : Account := { data := ByteArray.empty, lamports := 1, owner := Pubkey.zero, executable := false }
   sourceWritable : Bool := true
   cu : Nat := 200000
   expected : Except InstrError Unit := .ok ()
@@ -81,10 +80,9 @@ def resultEq : Except InstrError Unit → Except InstrError Unit → Bool
 
 def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run do
   let program : Account := { data := elf, lamports := 1, owner := Pubkey.bpfLoader, executable := true }
-  let authority : Account := { data := zeros 0, lamports := 1, owner := Pubkey.zero, executable := false }
   let t : TxnCtx :=
     { keys := #[tokenId, key 1, key 2, key 3, c.authority]
-      accounts := #[program, c.source, c.destination, c.mint, authority] }
+      accounts := #[program, c.source, c.destination, c.mint, c.authorityAccount] }
   let instr : InstrInfo :=
     { programIdx := 0, data := c.data
       accounts := c.indices.map fun i =>
@@ -137,6 +135,12 @@ def cases : Array Case := Id.run do
     { name := "transfer", source := account (tokenData 10)
       destination := account (tokenData 20 (key 6)), mint := account (mintData 30)
       indices := #[1,2,4], data := amountIx 3 4 }
+  -- The instruction trailer moves with the padded authority length.
+  for (length, amount) in #[(7,4), (8,0), (9,4), (354,0), (356,1)] do
+    cs := cs.push { base with
+      name := s!"transfer/authority-data-{length}", data := amountIx 3 amount
+      authorityAccount := { base.authorityAccount with data := zeros length }
+      after := #[(1, account (tokenData (10-amount))), (2, account (tokenData (20+amount) (key 6)))] }
   for signerIdx in [1, 2] do
     let owner := key (UInt8.ofNat signerIdx)
     cs := cs.push { base with
@@ -233,8 +237,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
   let program : Account := { data := elf, lamports := 1, owner := Pubkey.bpfLoader, executable := true }
   let t : TxnCtx :=
     { keys := #[tokenId, key 1, key 2, key 3, c.authority]
-      accounts := #[program, c.source, c.destination, c.mint,
-        { data := zeros 0, lamports := 1, owner := Pubkey.zero, executable := false }] }
+      accounts := #[program, c.source, c.destination, c.mint, c.authorityAccount] }
   let instr : InstrInfo :=
     { programIdx := 0, data := c.data
       accounts := c.indices.map fun i =>
@@ -242,9 +245,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
           isSigner := i == c.signerIndex && c.signer } }
   let some l := loadProgram f program | throw (IO.userError "ELF failed loading/verifying")
-  let cfg : SerializeCfg :=
-    { vasAdjust := f.active .virtual_address_space_adjustments,
-      directMapping := f.active .account_data_direct_mapping, directAccountPointers := f.active .direct_account_pointers_in_program_input }
+  let cfg := SerializeCfg.ofFeatures f
   let .ok sr := serializeParameters cfg t instr false | throw (IO.userError "serialization failed")
   let p := l.toProgram f
   let mem : Memory :=

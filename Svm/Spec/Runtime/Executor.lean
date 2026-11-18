@@ -145,16 +145,30 @@ def remapAccessViolation (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
         | .ok () => .invalidRealloc
   return none
 
+/-- Account mapping selected by the loader's active features. -/
+def SerializeCfg.ofFeatures (f : FeatureSet) : SerializeCfg :=
+  { vasAdjust := f.active .virtual_address_space_adjustments
+    directMapping := f.active .account_data_direct_mapping
+    directAccountPointers := f.active .direct_account_pointers_in_program_input }
+
+/-- Interpret a returning VM's status and apply the account loader's writeback. -/
+@[inline] def bpfReturn (cfg : SerializeCfg) (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
+    (isDeprecated : Bool) (s : VmState) : InstrOutcome := Id.run do
+  let t := pullAccounts sr.regions instr t s.mem
+  let cu := s.cu
+  let status := (s.getReg 0).toNat
+  if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
+  let buf := sr.bufferAfter s.mem.input
+  let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
+  return { txn := t, cu, result }
+
 /-- Firedancer `bpf_execute`: serialize, run the VM, interpret the result and
 deserialize. -/
 def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)
     (rp : ReadyProgram) (isDeprecated : Bool) : InstrOutcome := Id.run do
   let l := rp.loaded
   let f := env.features
-  let cfg : SerializeCfg :=
-    { vasAdjust := f.active .virtual_address_space_adjustments
-      directMapping := f.active .account_data_direct_mapping
-      directAccountPointers := f.active .direct_account_pointers_in_program_input }
+  let cfg := SerializeCfg.ofFeatures f
   let sr ← match serializeParameters cfg t instr isDeprecated with
     | .ok sr => pure sr
     | .error e => return { txn := t, cu, result := .error e }
@@ -176,14 +190,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
       accMetas := sr.metas, regions := sr.regions }
   match run p (syscallHandler f p.memCfg invoke) s ctx with
-  | .exit s' ctx' =>
-    let t := pullAccounts sr.regions instr ctx'.txn s'.mem
-    let cu := s'.cu
-    let status := (s'.getReg 0).toNat
-    if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
-    let buf := sr.bufferAfter s'.mem.input
-    let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
-    return { txn := t, cu, result }
+  | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
     if let some gap := ctx'.unmodelled then

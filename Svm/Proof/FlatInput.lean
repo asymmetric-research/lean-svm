@@ -36,6 +36,27 @@ theorem translate {m : Memory} {b : ByteArray} (layout : m.input = regions b)
   simpa only [region, Nat.zero_add] using Memory.translate_input slot cfg off n write
     (by simpa [region] using addrFits) (by simpa [region] using idx) inBounds (by simp [region])
 
+theorem read? {mem : Memory} {b : ByteArray} (layout : mem.input = regions b)
+    (cfg : MemCfg) (off n : Nat) (address : off < 2^32) (room : off+n ≤ b.size) :
+    mem.read? cfg (inputRegionStart + UInt64.ofNat off) n = some (loadLE64 b off n) := by
+  simp only [Memory.read?, translate layout cfg off n false address room, Option.map_some,
+    Memory.load, bytes_eq layout]
+
+/-- Read relative to a known slice of a flat buffer, including nested
+account fields and unaligned instruction arguments. -/
+theorem read_slice {mem : Memory} {b field : ByteArray} {start : Nat}
+    (layout : mem.input = regions b) (cfg : MemCfg) (slice : BytesAt b start field)
+    (off n : Nat) (address : start+off < 2^32) (room : off+n ≤ field.size) :
+    mem.read? cfg (inputRegionStart + UInt64.ofNat (start+off)) n = some (loadLE64 field off n) := by
+  rw [read? layout cfg _ _ address (by have := slice.fits; omega), slice.loadLE64_eq off n room]
+
+theorem reads_slice {mem : Memory} {b data : ByteArray} {start : Nat}
+    (layout : mem.input = regions b) (cfg : MemCfg) (slice : BytesAt b start data)
+    (address : start+data.size < 2^32) : mem.ReadSlice cfg (inputRegionStart + UInt64.ofNat start) data := by
+  intro off n room
+  simpa only [UInt64.ofNat_add, UInt64.add_assoc] using
+    read_slice layout cfg slice off n (by omega) room
+
 /-- Descriptor for a single copied region covering the serialization buffer. -/
 def descriptor (n : Nat) : RegionDesc :=
   { bufOff := 0, regionSz := n, addressSpaceReserved := n, writable := true,

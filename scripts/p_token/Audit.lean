@@ -1,7 +1,8 @@
+import Lean.Util.CollectAxioms
 import Svm.Proof
 import Svm.Examples.PToken.Accounting
 import Svm.Examples.PToken.TransferBlock
-import Svm.Examples.PToken.TransferWriteback
+import Svm.Examples.PToken.ZeroTransfer
 import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.transfer_conserves
 #print axioms Svm.Examples.PToken.burn_conserves
@@ -40,3 +41,27 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.pop_conserves_lamports
 #print axioms Svm.Examples.PToken.failed_commit_preserves_account
 #print axioms Svm.Steps.run
+#print axioms Svm.Examples.PToken.OwnerTransfer.reads
+#print axioms Svm.Examples.PToken.OwnerTransfer.rejection_guards
+#print axioms Svm.Examples.PToken.OwnerTransfer.entrypoint
+#print axioms Svm.Examples.PToken.OwnerTransfer.execute
+#print axioms Svm.Examples.PToken.OwnerTransfer.execute_zero
+#print axioms Svm.CodeBlock.Matches.fetch
+#print axioms Svm.RunsTo.bind
+#print axioms Svm.exec_lddw_at
+#print axioms Svm.AlignedInput.serialize_call
+#print axioms Svm.AlignedInput.word_align8
+#print axioms Svm.FlatInput.reads_slice
+#print axioms Svm.AlignedOutput.writeback_original
+#print axioms Svm.bpfExecute_of_exits
+
+-- Enforce the trust boundary for the full execution claims and rejection prefixes.
+open Lean in
+run_cmd
+  let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+  for claim in #[``Svm.Examples.PToken.OwnerTransfer.execute,
+                 ``Svm.Examples.PToken.OwnerTransfer.execute_zero,
+                 ``Svm.Examples.PToken.OwnerTransfer.rejection_guards] do
+    for ax in ← collectAxioms claim do
+      unless allowed.contains ax do
+        throwError "{claim} depends on an unexpected axiom {ax}"

@@ -106,6 +106,15 @@ theorem pull_flat {sr : Serialized} (desc : sr.regions = #[FlatInput.descriptor 
   simp only [pullAccounts, desc, ← Array.foldl_toList, Array.toList_zip]
   cases mem.input.toList <;> rfl
 
+/-- Synchronizing and copying an unmodified flat VM input gives the original
+deserialization, including its result and its full transaction state. -/
+theorem writeback_original {sr : Serialized} (desc : sr.regions = #[FlatInput.descriptor sr.buffer.size])
+    (cfg : SerializeCfg) (instr : InstrInfo) (t : TxnCtx) (mem : Memory) (deprecated : Bool)
+    (input : mem.input = sr.inputRegions t instr) (delta : mem.resizeDelta = t.resizeDelta) :
+    deserializeParameters cfg (pullAccounts sr.regions instr t mem) instr deprecated sr.preLens
+      (sr.bufferAfter mem.input) = deserializeParameters cfg t instr deprecated sr.preLens sr.buffer := by
+  rw [pull_flat desc, delta, input, FlatInput.inputRegions desc, FlatInput.bufferAfter desc rfl]
+
 /-- Compose the three actual iterations of the aligned loader. -/
 theorem three_steps {cfg : SerializeCfg} {instr : InstrInfo} {pre : Array Nat} {buf : ByteArray}
     {t t₁ t₂ t₃ : TxnCtx} {c₁ c₂ c₃ : Nat × Array Nat}
@@ -143,7 +152,7 @@ private theorem unchanged {instr : InstrInfo} {i start : Nat} {seen : Array Nat}
 /-- The aligned loader accepts an unmodified serialization and returns the
 entire original transaction context, for all alias patterns of three positions
 and arbitrary signer, writable, owner and allocation-counter values. -/
-private theorem roundtrip_layout {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
+theorem roundtrip_of_layout {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
     (args : instr.accounts = #[s.arg, d.arg, a.arg]) {sr : Serialized}
     (layout : AlignedInput.ThreeLayout sr s d a)
     (sb : AccountFits s.account) (db : AccountFits d.account) (ab : AccountFits a.account) :
@@ -190,7 +199,7 @@ theorem roundtrip_three {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccoun
     ∃ sr, serializeParameters AlignedInput.flatCfg t instr false = .ok sr ∧
       deserializeParameters AlignedInput.flatCfg t instr false sr.preLens sr.buffer = (.ok (), t) := by
   obtain ⟨sr, serialized, layout⟩ := AlignedInput.serialize_three instr s d a args limit program
-  exact ⟨sr, serialized, roundtrip_layout instr s d a args layout sb db ab⟩
+  exact ⟨sr, serialized, roundtrip_of_layout instr s d a args layout sb db ab⟩
 
 private theorem can_replace {instr : InstrInfo} {i : Nat} {t : TxnCtx} {arg : InstrAccount}
     {a : Account} (pos : instr.accounts[i]? = some arg) (slot : t.accounts[arg.indexInTxn]? = some a)

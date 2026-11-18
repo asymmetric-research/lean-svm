@@ -1,4 +1,5 @@
 import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Runtime.Pubkey
 
 /-! Little-endian fields and the effects of writes in the sBPF memory model. -/
 
@@ -31,6 +32,17 @@ theorem prepend {buf bytes : ByteArray} {off : Nat} (h : BytesAt buf off bytes) 
   constructor
   · simpa only [ByteArray.size_append, Nat.add_assoc] using Nat.add_le_add_left h.fits head.size
   · rw [Nat.add_assoc, ByteArray.extract_append_size_add, h.extract]
+
+/-- Compose account-relative and buffer-relative slices, with no assumption
+about the contents of surrounding memory. -/
+theorem nested {b data field : ByteArray} {start off : Nat} (outer : BytesAt b start data)
+    (inner : BytesAt data off field) : BytesAt b (start+off) field := by
+  have inside := Nat.add_le_add_left inner.fits start
+  constructor
+  · simpa only [Nat.add_assoc] using Nat.le_trans inside outer.fits
+  · have read := congrArg (fun a : ByteArray => a.extract off (off+field.size)) outer.extract
+    simp only [ByteArray.extract_extract, Nat.min_eq_left inside, inner.extract] at read
+    simpa only [Nat.add_assoc] using read
 
 end BytesAt
 
@@ -115,6 +127,12 @@ theorem BytesAt.loadLE_eq {b data : ByteArray} {start : Nat} (slice : BytesAt b 
     loadLE b (start + off) n = loadLE data off n := by
   rw [← loadLE_extract b start (start + data.size) off n (by rw [slice.extract]; exact room), slice.extract]
 
+/-- Read at any width through a slice without expanding its enclosing buffer. -/
+theorem BytesAt.loadLE64_eq {b data : ByteArray} {start : Nat} (slice : BytesAt b start data)
+    (off n : Nat) (room : off+n ≤ data.size) :
+    loadLE64 b (start+off) n = loadLE64 data off n := by
+  simp only [loadLE64_eq_ofNat, slice.loadLE_eq off n room]
+
 theorem BytesAt.readU64LE_eq {b data : ByteArray} {start : Nat} (slice : BytesAt b start data)
     (off : Nat) (room : off + 8 ≤ data.size) :
     readU64LE b (start + off) = readU64LE data off := by
@@ -168,6 +186,25 @@ theorem loadLE_storeLE_self (b : ByteArray) (off value n : Nat)
   rw [loadLE_storeLE _ _ _ _ hb, Nat.mod_eq_of_lt hfit]
 
 namespace Memory
+
+/-- A checked read through the VM's virtual address space. -/
+def read? (mem : Memory) (cfg : MemCfg) (addr : U64) (n : Nat) : Option U64 :=
+  (mem.translate cfg addr n false).map fun loc => mem.load loc n
+
+/-- Every in-bounds read starting at this virtual address observes the
+corresponding slice bytes. This view describes reads and grants no write permission. -/
+def ReadSlice (mem : Memory) (cfg : MemCfg) (addr : U64) (data : ByteArray) : Prop :=
+  ∀ off n, off+n ≤ data.size → mem.read? cfg (addr + UInt64.ofNat off) n = some (loadLE64 data off n)
+
+/-- A public-key comparison compiled as four qword loads. -/
+theorem ReadSlice.pubkey {mem : Memory} {cfg : MemCfg} {addr : U64} {key : Pubkey}
+    (h : mem.ReadSlice cfg addr key.bytes) :
+    mem.read? cfg addr 8 = some (loadLE64 key.bytes 0 8) ∧
+    mem.read? cfg (addr + 8) 8 = some (loadLE64 key.bytes 8 8) ∧
+    mem.read? cfg (addr + 16) 8 = some (loadLE64 key.bytes 16 8) ∧
+    mem.read? cfg (addr + 24) 8 = some (loadLE64 key.bytes 24 8) := by
+  exact ⟨by simpa using h 0 8 (by rw [key.size_eq]; decide), h 8 8 (by rw [key.size_eq]; decide),
+    h 16 8 (by rw [key.size_eq]; decide), h 24 8 (by rw [key.size_eq]; decide)⟩
 
 /-- Select the first input region whose reserved end lies past the address.
 The premises use region descriptors and work with copied or directly mapped data. -/

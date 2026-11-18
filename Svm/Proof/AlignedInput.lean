@@ -13,6 +13,31 @@ def nextRecord (start dataLen : Nat) : Nat :=
   start + 88 + dataLen + (maxPermittedDataIncrease +
     (Serialize.alignUp dataLen bpfAlignOfU128 - dataLen)) + 8
 
+/-- The loader reserves the payload rounded to eight bytes, independently of its contents. -/
+theorem nextRecord_eq (start n : Nat) :
+    nextRecord start n = start + 10336 + Serialize.alignUp n 8 := by
+  simp only [nextRecord, maxPermittedDataIncrease, bpfAlignOfU128, Serialize.alignUp]
+  omega
+
+/-- The align-up instruction idiom agrees with the loader's natural-number alignment. -/
+theorem word_align8 (n : Nat) (bound : n+7 < 2^64) :
+    (UInt64.ofNat n + 7) &&& 0xfffffffffffffff8 = UInt64.ofNat (Serialize.alignUp n 8) := by
+  let x := n + 7
+  let mask : Nat := 0xfffffffffffffff8
+  have high : (x &&& mask) / 8 = x/8 := calc
+    _ = (x / 8) &&& (mask / 8) := Nat.and_div_two_pow (n := 3)
+    _ = (x / 8) &&& (2^61-1) := by rw [show mask / 8 = 2^61-1 by dsimp only [mask]]
+    _ = _ := Nat.and_two_pow_sub_one_of_lt_two_pow (by dsimp [x]; omega)
+  have low : (x &&& mask) % 8 = 0 := calc
+    _ = (x % 8) &&& (mask % 8) := Nat.and_mod_two_pow (n := 3)
+    _ = 0 := by rw [show mask % 8 = 0 by dsimp only [mask], Nat.and_zero]
+  apply UInt64.toNat_inj.mp
+  simp only [UInt64.toNat_and, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.toNat_ofNat,
+    Nat.mod_eq_of_lt (show n < 2^64 by omega), Nat.mod_eq_of_lt bound, Serialize.alignUp]
+  change x &&& mask = ((n+8-1)/8*8) % 2^64
+  dsimp [x] at high low ⊢
+  omega
+
 /-- Byte ranges read by the loader for a fresh record. -/
 structure RecordFields (buf : ByteArray) (start : Nat) (key : Pubkey) (account : Account) : Prop where
   keyBytes : BytesAt buf (start + 8) key.bytes
@@ -77,6 +102,10 @@ theorem read_word {buf : ByteArray} {off n : Nat} (h : BytesAt buf off (Serializ
   have read := h.loadLE_eq 0 8 (by simp only [word_size, Nat.zero_add, Nat.le_refl])
   rw [Nat.add_zero] at read
   exact read.trans (loadLE_storeLE_self _ 0 n 8 (by decide) fits)
+
+theorem read_word64 {buf : ByteArray} {off n : Nat} (h : BytesAt buf off (Serialize.u64le n))
+    (fits : n < 2^64) : loadLE64 buf off 8 = UInt64.ofNat n := by
+  rw [loadLE64_eq_ofNat, read_word h fits]
 
 /-- Parse a public key from a complete serialized field. -/
 theorem read_key {buf : ByteArray} {off : Nat} {key : Pubkey} (h : BytesAt buf off key.bytes) :
@@ -177,9 +206,12 @@ private theorem pair_end {t : TxnCtx} (s d : ResolvedAccount t) :
 private def thirdBytes {t : TxnCtx} (s d a : ResolvedAccount t) : ByteArray :=
   (thirdRef s d a).elim (record a) duplicate
 
-private structure Prefix {t : TxnCtx} (sr : Serialized) (s d a : ResolvedAccount t) : Prop where
+private def trailer (instr : InstrInfo) (program : Pubkey) : ByteArray :=
+  Serialize.u64le instr.data.size ++ instr.data ++ program.bytes
+
+private structure Prefix {t : TxnCtx} (sr : Serialized) (s d a : ResolvedAccount t) (tail : ByteArray) : Prop where
   flat : sr.regions = #[FlatInput.descriptor sr.buffer.size]
-  bytes : ∃ tail, sr.buffer = Serialize.u64le 3 ++ record s ++
+  bytes : sr.buffer = Serialize.u64le 3 ++ record s ++
     (if s.arg.indexInTxn = d.arg.indexInTxn then duplicate 0 else record d) ++ thirdBytes s d a ++ tail
   key0 : sr.metas[0]!.vmKeyAddr = inputRegionStart.toNat + (8 + 8)
   data0 : sr.metas[0]!.vmDataAddr = inputRegionStart.toNat + (8 + 88)
@@ -194,7 +226,7 @@ private structure Prefix {t : TxnCtx} (sr : Serialized) (s d a : ResolvedAccount
 private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
     (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
     {program : Pubkey} (prog : t.programKey? instr = some program) :
-    ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ Prefix sr s d a := by
+    ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ Prefix sr s d a (trailer instr program) := by
   have si := s.index_lt limit
   have di := d.index_lt limit
   have ai := a.index_lt limit
@@ -234,11 +266,10 @@ private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : Resol
         rw [ref] at ht
         obtain rfl | rfl : i = 0 ∨ i = 1 := by omega
         all_goals cases ht <;> rfl,
-      bytes := ⟨_, by
+      bytes := by
         simp only [thirdBytes, ref, Option.elim, same, ite_true, ite_false,
-          record, header, flags, flag, duplicate, Serialize.St.pushRegion, Serialize.St.push,
-          ByteArray.empty_append, ByteArray.append_assoc]
-        rfl⟩ }⟩
+          trailer, record, header, flags, flag, duplicate, Serialize.St.pushRegion, Serialize.St.push,
+          ByteArray.empty_append, ByteArray.append_assoc] }⟩
   all_goals simp [same, secondStart, nextRecord, Serialize.St.pushRegion,
     Serialize.St.push, Serialize.St.vaddr, Serialize.St.regionsEnd, FlatInput.descriptor,
     zeros_size, word_size, padding, mk_size, Pubkey.size_eq, Nat.add_assoc]
@@ -251,19 +282,13 @@ private theorem bytes_in_record {t : TxnCtx} (a : ResolvedAccount t) (pre post :
   exact ⟨(key.prepend pre).append post, (data.prepend pre).append post,
     (len.prepend pre).append post, (owner.prepend pre).append post, (lamports.prepend pre).append post⟩
 
-/-- Actual ABI v1 serialization of three resolved arguments. The third
-argument can alias either earlier position. Duplicate records contain the
-first instruction index and share its VM metadata. -/
-theorem serialize_three {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
-    (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
-    {program : Pubkey} (prog : t.programKey? instr = some program) :
-    ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ ThreeLayout sr s d a := by
-  obtain ⟨sr, ok, h⟩ := serialize_prefix instr s d a args limit prog
-  obtain ⟨tail, bytes⟩ := h.bytes
+private theorem account_layout {t : TxnCtx} {sr : Serialized} {s d a : ResolvedAccount t} {tail : ByteArray}
+    (limit : t.keys.size ≤ 256) (h : Prefix sr s d a tail) : ThreeLayout sr s d a := by
+  have bytes := h.bytes
   have buf := bytes.trans ByteArray.append_assoc
   have src := bytes_in_record s (Serialize.u64le 3) _ (buf.trans ByteArray.append_assoc)
   rw [word_size] at src
-  refine ⟨sr, ok, h.flat, ⟨src, h.key0, h.data0⟩, ?_, ?_, h.pre0, h.pre1, ?_, ?_⟩
+  refine ⟨h.flat, ⟨src, h.key0, h.data0⟩, ?_, ?_, h.pre0, h.pre1, ?_, ?_⟩
   · have fields : RecordFields sr.buffer (secondStart s d) d.key d.account := by
       by_cases same : s.arg.indexInTxn = d.arg.indexInTxn
       · simpa only [secondStart, ite_eq_left same, ← (s.same_slot d same).1,
@@ -290,5 +315,91 @@ theorem serialize_three {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccoun
     simp only [thirdBytes, index, Option.elim] at bytes
     rw [bytes, ← pair_end s d]
     exact BytesAt.middle _ _ _
+
+/-- Actual ABI v1 serialization of three resolved arguments. The third
+argument can alias either earlier position. Duplicate records contain the
+first instruction index and share its VM metadata. -/
+theorem serialize_three {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
+    (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
+    {program : Pubkey} (prog : t.programKey? instr = some program) :
+    ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ ThreeLayout sr s d a := by
+  obtain ⟨sr, ok, h⟩ := serialize_prefix instr s d a args limit prog
+  exact ⟨sr, ok, account_layout limit h⟩
+
+/-- Position of the instruction-data length after three physical records. -/
+def instructionStart {t : TxnCtx} (s d a : ResolvedAccount t) : Nat :=
+  if (authorityRef s d a).isSome then afterPair s d + 8 else nextRecord (afterPair s d) a.account.data.size
+
+/-- Fresh records expose their marker and the signer privilege of the first reference. -/
+structure FreshAt (buf : ByteArray) (start : Nat) (arg : InstrAccount) : Prop where
+  marker : loadLE64 buf start 1 = 255
+  signer : loadLE64 buf (start+1) 1 = if arg.isSigner then 1 else 0
+
+private theorem fresh_at {t : TxnCtx} (a : ResolvedAccount t) (pre post : ByteArray)
+    {buf : ByteArray} (eq : buf = pre ++ record a ++ post) : FreshAt buf pre.size a.arg := by
+  have raw : BytesAt buf pre.size (flags a.arg a.account) := by
+    rw [eq]
+    simpa only [header, record, ByteArray.append_assoc] using
+      BytesAt.middle pre (flags a.arg a.account) (a.key.bytes ++ a.account.owner.bytes ++
+        Serialize.u64le a.account.lamports ++ Serialize.u64le a.account.data.size ++
+        a.account.data ++ padding a.account.data.size ++ Serialize.u64le (2^64-1) ++ post)
+  constructor
+  · exact (raw.loadLE64_eq 0 1 (by rw [flags_size]; decide)).trans (by
+      cases h : a.arg.isSigner <;> cases w : a.arg.isWritable <;> cases e : a.account.executable <;>
+        simp only [flags, flag, h, w, e] <;> rfl)
+  · exact (raw.loadLE64_eq 1 1 (by rw [flags_size]; decide)).trans (by
+      cases h : a.arg.isSigner <;> cases w : a.arg.isWritable <;> cases e : a.account.executable <;>
+        simp only [flags, flag, h, w, e] <;> rfl)
+
+/-- Fields programs read to dispatch on the input, including the instruction trailer. -/
+structure CallLayout {t : TxnCtx} (sr : Serialized) (instr : InstrInfo) (s d a : ResolvedAccount t) : Prop
+    extends ThreeLayout sr s d a where
+  count : loadLE64 sr.buffer 0 1 = 3
+  destFresh : s.arg.indexInTxn ≠ d.arg.indexInTxn → FreshAt sr.buffer (nextRecord 8 s.account.data.size) d.arg
+  authorityFresh : s.arg.indexInTxn ≠ a.arg.indexInTxn → d.arg.indexInTxn ≠ a.arg.indexInTxn →
+    FreshAt sr.buffer (afterPair s d) a.arg
+  instructionLength : BytesAt sr.buffer (instructionStart s d a) (Serialize.u64le instr.data.size)
+  instructionData : BytesAt sr.buffer (instructionStart s d a + 8) instr.data
+
+theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
+    (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
+    {program : Pubkey} (prog : t.programKey? instr = some program) :
+    ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ CallLayout sr instr s d a := by
+  obtain ⟨sr, ok, h⟩ := serialize_prefix instr s d a args limit prog
+  let pair := Serialize.u64le 3 ++ record s ++ (if s.arg.indexInTxn = d.arg.indexInTxn then duplicate 0 else record d)
+  let pre := pair ++ thirdBytes s d a
+  have bytes : sr.buffer = pre ++ trailer instr program := h.bytes
+  have finish : pre.size = instructionStart s d a := by
+    simp only [pre, thirdBytes, thirdRef_eq s d a limit, instructionStart]
+    cases authorityRef s d a with
+    | none =>
+      change (pair ++ record a).size = nextRecord (afterPair s d) a.account.data.size
+      rw [record_end, show pair.size = afterPair s d from pair_end s d]
+    | some i =>
+      change (pair ++ duplicate i).size = afterPair s d + 8
+      rw [ByteArray.size_append, show pair.size = afterPair s d from pair_end s d]
+      rfl
+  refine ⟨sr, ok, account_layout limit h, ?_, ?_, ?_, ?_, ?_⟩
+  · have head : BytesAt sr.buffer 0 (Serialize.u64le 3) := by
+      rw [h.bytes]
+      simpa only [ByteArray.empty_append, ByteArray.size_empty, ByteArray.append_assoc] using
+        BytesAt.middle ByteArray.empty (Serialize.u64le 3) (record s ++ _ ++ thirdBytes s d a ++ trailer instr program)
+    exact (head.loadLE64_eq 0 1 (by decide)).trans (by decide)
+  · intro sd
+    have b := h.bytes
+    simp only [ite_eq_right sd, ByteArray.append_assoc] at b
+    have eq : sr.buffer = (Serialize.u64le 3 ++ record s) ++ record d ++
+        (thirdBytes s d a ++ trailer instr program) := by simpa only [ByteArray.append_assoc] using b
+    simpa only [record_end, word_size] using fresh_at d _ _ eq
+  · intro sa da
+    have b := h.bytes
+    simp only [thirdBytes, thirdRef_eq s d a limit, authorityRef, ite_eq_right sa, ite_eq_right da, Option.elim] at b
+    simpa only [pair_end] using fresh_at a _ _ b
+  · rw [bytes, ← finish]
+    simpa only [trailer, ByteArray.append_assoc] using
+      BytesAt.middle pre (Serialize.u64le instr.data.size) (instr.data ++ program.bytes)
+  · rw [bytes, ← finish]
+    simpa only [trailer, ByteArray.append_assoc, ByteArray.size_append, word_size] using
+      BytesAt.middle (pre ++ Serialize.u64le instr.data.size) instr.data program.bytes
 
 end Svm.AlignedInput
