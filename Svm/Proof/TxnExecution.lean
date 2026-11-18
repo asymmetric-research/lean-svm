@@ -1,3 +1,4 @@
+import Svm.Proof.Access
 import Svm.Proof.BankWrite
 import Svm.Proof.Invocation
 
@@ -12,11 +13,8 @@ theorem Txn.instrInfo_writable (tx : Txn) (writable : Array Bool) (ix : Compiled
   rfl
 
 theorem admitted_writable {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
-    a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) := by
-  unfold admitTxn at admitted
-  simp only [] at admitted
-  repeat' (split at admitted <;> first | contradiction | skip)
-  all_goals cases admitted; rfl
+    a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) :=
+  admitTxn_writable admitted
 
 /-- A reserved key can never be written back by an admitted transaction. -/
 theorem admitted_reserved {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a)
