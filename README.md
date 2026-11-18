@@ -52,8 +52,10 @@ a refinement theorem.
 Lean proves the exact committed debit and credit for a funded, single-owner
 transfer in the pinned p-token ELF. A covered self-transfer preserves every
 token account and mint record. Any failed modeled transaction preserves the
-token-program-owned bank accounts. These results compose across a finite
-sequence of covered transactions within one slot.
+token-program-owned bank accounts. A transaction can contain several of
+these transfers, including a recipient spending an earlier credit. Lean
+proves each address's exact net change at commit. Covered transactions
+compose across a finite sequence within one slot.
 
 Successful execution is proved for ordinary tag-3 transfers in the flat,
 aligned account layout. Checked transfers, delegated and multisig authority,

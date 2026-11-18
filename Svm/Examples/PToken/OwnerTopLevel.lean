@@ -20,6 +20,9 @@ private theorem before_program (call : OwnerTransfer (t.bpfTopLevel instr index)
     t.programKey? instr = some call.program := by
   simpa only [TxnCtx.programKey?, TxnCtx.bpfTopLevel_keys] using call.programKey
 
+/-- Metered VM instructions on the ordinary transfer path, excluding heap setup. -/
+def units (amount : U64) : Nat := if amount = 0 then 94 else 76
+
 /-- Status and account-level effects visible to the next instruction. -/
 structure TopLevelResult (call : OwnerTransfer (t.bpfTopLevel instr index) instr) (result : InstrOutcome)
     (remaining : Nat) : Prop where
@@ -112,7 +115,7 @@ structure OwnerInvocation (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (inde
 namespace OwnerInvocation
 variable {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {index : Nat}
 
-def units (v : OwnerInvocation env t instr index) : Nat := if v.call.amount = 0 then 94 else 76
+abbrev units (v : OwnerInvocation env t instr index) : Nat := OwnerTransfer.units v.call.amount
 
 theorem run (v : OwnerInvocation env t instr index) (cu : Nat) (empty : t.stack = [])
     (room : t.trace.size < maxInstructionTraceLength) (fuel : heapCost env.heapSize + v.units ≤ cu)
@@ -120,11 +123,11 @@ theorem run (v : OwnerInvocation env t instr index) (cu : Nat) (empty : t.stack 
     (pair : v.call.amount ≠ 0 → v.call.sourceBalance.toNat + v.call.destBalance.toNat < 2^64) :
     v.call.TopLevelResult (executeTopLevel env t instr cu index) (cu-heapCost env.heapSize-v.units) := by
   by_cases zero : v.call.amount = 0
-  · simp only [units, zero, ite_true] at fuel ⊢
+  · simp only [units, OwnerTransfer.units, zero, ite_true] at fuel ⊢
     rw [v.call.topLevel_zero env v.image cu empty room v.selected v.flat v.code v.heap fuel v.signed zero v.token]
     refine ⟨rfl, rfl, rfl, ?_, v.call.receipt_zero zero, Ledger.total_bpfTopLevel t instr index v.call.program⟩
     exact congrArg (fun x : TxnCtx => {x with stack := []}) (t.bpfTopLevel_context instr index)
-  · simp only [units, ite_eq_right zero] at fuel ⊢
+  · simp only [units, OwnerTransfer.units, ite_eq_right zero] at fuel ⊢
     exact v.call.topLevel_of_pair env v.image cu empty room v.selected v.flat v.code v.heap fuel budget
       v.signed zero enough (pair zero)
 

@@ -14,6 +14,8 @@ import Svm.Proof.Invocation
 import Svm.Proof.StatusCache
 import Svm.Proof.Nonce
 import Svm.Proof.ProgramAccounts
+import Svm.Proof.TransactionView
+import Svm.Proof.InstructionHistory
 import Svm.Proof.BankHistory
 import Svm.Proof.Conservation
 import Svm.Proof.Replay

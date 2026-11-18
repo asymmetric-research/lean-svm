@@ -15,6 +15,12 @@ def span (off width i : Nat) : Prop := off ≤ i ∧ i < off + width
 theorem refl (b : ByteArray) (writes : Nat → Prop) : ByteFrame b b writes :=
   ⟨rfl, fun _ _ _ => rfl⟩
 
+/-- Repeated writes within the same footprint preserve all bytes outside it. -/
+theorem trans {a b c : ByteArray} {writes : Nat → Prop}
+    (first : ByteFrame a b writes) (second : ByteFrame b c writes) : ByteFrame a c writes :=
+  ⟨second.size_eq.trans first.size_eq, fun i room away =>
+    (second.outside i (first.size_eq ▸ room) away).trans (first.outside i room away)⟩
+
 /-- A little-endian store, including a store partially outside the buffer. -/
 theorem store (b : ByteArray) (off value width : Nat) :
     ByteFrame b (storeLE b off value width) (span off width) :=

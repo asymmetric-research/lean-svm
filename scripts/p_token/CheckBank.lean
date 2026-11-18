@@ -1,4 +1,4 @@
-import Svm.Examples.PToken.OwnerBank
+import Svm.Examples.PToken.BatchBank
 import Svm.Harness.PToken
 
 /-! Exercise the pinned ELF using real transaction admission, fees, the
@@ -69,6 +69,32 @@ private def checkHistory (bank : SlotBank) : IO Unit := do
          Ledger.circulating tokens tokenId (key 3) #[key 1, key 2, key 5] == 15 do
     throw (IO.userError "incorrect balances or mint supply after the transaction sequence")
 
+/-- The second owner spends from an initially empty account in the same
+transaction. Later instructions reuse both endpoints, including a self-transfer. -/
+private def checkBatch (bank : SlotBank) (lateFailure : Bool) : IO Unit := do
+  let bank := (bank.put (key 7) (account (tokenData 0))).put (key 6) {emptyAccount with lamports := 5_000_000}
+  let ix := fun (s d owner n : Nat) => ({programIdx := 5, accounts := #[s, d, owner], data := amountIx 3 n} : CompiledInstr)
+  let orders := #[ix 2 3 0 6, ix 3 4 1 4, ix 4 4 0 1, ix 4 2 0 2, ix 3 4 1 0]
+  let tx : Txn :=
+    { version := .legacy, numSignatures := 2, numReadonlySigned := 1, numReadonlyUnsigned := 2
+      staticKeys := #[key 4, key 6, key 1, key 2, key 7, tokenId, Pubkey.sysvarInstructions]
+      recentBlockhash := zeros 32, instrs := if lateFailure then orders.push (ix 3 2 1 3) else orders }
+  let out := executeTxn bank.toBank tx
+  let post := bank.commit tx out
+  let expected := if lateFailure then some (.instructionError 5 (.custom 1)) else none
+  unless out.unmodelled.isNone && decide (out.error = expected) do
+    throw (IO.userError s!"unexpected batch outcome {repr out.error}")
+  unless lateFailure || out.computeUnitsLeft + 447 == out.budget.unitLimit do
+    throw (IO.userError "incorrect batch compute charge")
+  let balances := if lateFailure then (10, 0, 0) else (6, 2, 2)
+  unless accountEq (post.get (key 1)) (account (tokenData balances.1)) &&
+         accountEq (post.get (key 2)) (account (tokenData balances.2.1 (key 6))) &&
+         accountEq (post.get (key 7)) (account (tokenData balances.2.2)) &&
+         accountEq (post.get (key 3)) (bank.get (key 3)) && accountEq (post.get (key 5)) (bank.get (key 5)) &&
+         (post.get (key 4)).lamports + tx.signatureFee == (bank.get (key 4)).lamports &&
+         Ledger.circulating (post.programAccounts tokenId) tokenId (key 3) #[key 1, key 2, key 7, key 5] == 15 do
+    throw (IO.userError s!"incorrect token accounts or fee after batch, lateFailure={lateFailure}")
+
 def main : IO Unit := do
   let bank := makeBank (← IO.FS.readBinFile "examples/p-token/spl_p_token-1.0.0.so")
   check bank #[4] none 4 (some 76)
@@ -77,5 +103,7 @@ def main : IO Unit := do
   check bank #[4, 7] (some (.instructionError 1 (.custom 1))) 0 none
   check bank #[4] none 0 (some 125) (destination := 1)
   check bank #[0] none 0 (some 124) (destination := 1)
+  checkBatch bank false
+  checkBatch bank true
   checkHistory bank
-  IO.println "6 bank transfer regressions and a four-transaction execution sequence passed"
+  IO.println "8 bank transfer regressions and a four-transaction execution sequence passed"

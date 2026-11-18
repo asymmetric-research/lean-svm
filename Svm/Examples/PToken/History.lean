@@ -1,18 +1,11 @@
 import Svm.Proof.BankHistory
 import Svm.Examples.PToken.OwnerBank
-import Svm.Examples.PToken.SelfBank
+import Svm.Examples.PToken.BatchBank
 
 /-! Conservation along a finite sequence of actual commits. A tracked mint
 has a fixed issued quantity and a complete inventory of its bank holders.
 The inventory may grow when a transfer creates a new positive balance. -/
 namespace Svm.Examples.PToken.Ledger
-
-/-- The tracked mint quantities agree with both the mint records and the
-complete circulating holdings. The caller chooses which mints to track. -/
-def BalancesAccounted (b : SlotBank) (quantities : Pubkey → Option U64) : Prop :=
-  ∀ mint n, quantities mint = some n →
-    issued? (b.programAccounts Pubkey.tokenProgram) Pubkey.tokenProgram mint = some n ∧
-    ∃ inventory, SupplyAccounted (b.programAccounts Pubkey.tokenProgram) Pubkey.tokenProgram mint inventory
 
 /-- Recover the complete, duplicate-free set of holdings and its exact sum
 for any tracked mint. The inventory may include zero-balance accounts. -/
@@ -38,6 +31,9 @@ inductive CoveredTxn (quantities : Pubkey → Option U64) (b : SlotBank) (tx : T
       (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
       (fuel : heapCost a.budget.heapSize + SelfPath.units v.call.amount ≤ a.budget.unitLimit)
       (enough : v.call.amount ≤ v.call.balance)
+  | batch {a : Admitted} {orders : List TransferOrder}
+      (calls : TransferBatchCall b tx a (executeTxn b.toBank tx).feePayerLamports quantities orders)
+      (admitted : admitTxn b.toBank tx = .ok a)
 
 private theorem BalancesAccounted.of_view {b after : SlotBank} {quantities : Pubkey → Option U64}
     (before : BalancesAccounted b quantities) (same : after.programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram) :
@@ -48,6 +44,10 @@ theorem CoveredTxn.preserves {b : SlotBank} {tx : Txn} {quantities : Pubkey → 
     BalancesAccounted (b.commit tx (executeTxn b.toBank tx)) quantities := by
   cases covered with
   | failed err => exact initial.of_view (failed_txn_accounts b tx err)
+  | batch calls admitted =>
+    cases err : (executeTxn b.toBank tx).error with
+    | some _ => exact initial.of_view (failed_txn_accounts b tx (by simp [err]))
+    | none => exact (calls.committed admitted rfl err live initial).2.2.accounted initial
   | selfTransfer v admitted single fuel enough =>
     have step := SingleSelfCall.outcome v admitted rfl single live fuel enough
     exact initial.of_view (step.1 Pubkey.tokenProgram (by decide))

@@ -1,18 +1,19 @@
 # P-token funds verification
 
 Lean proves how the pinned p-token program changes bank accounts for two
-successful transfer paths. It also proves a rollback property for every
-failed modeled transaction. **Whole-program no-loss-of-funds remains open.**
+successful transfer paths, including batches that reuse the same accounts.
+It also proves a rollback property for every failed modeled transaction. **Whole-program no-loss-of-funds remains open.**
 
 | Case | Guarantee at the bank |
 | --- | --- |
 | Transfer between distinct accounts | The source loses exactly the requested amount and the destination gains it. Both keep every byte outside their amount fields and all metadata. All other token-program-owned accounts remain identical. [Owner transfer theorem](../Svm/Examples/PToken/OwnerBank.lean) |
 | Self-transfer | Both instruction arguments resolve to the same physical account. All five VM stores land on the stack. Every token account and mint record retains its full value. [Self-transfer theorem](../Svm/Examples/PToken/SelfBank.lean) |
 | Any transaction returning an error | Commit preserves the entire token-program-owned account map, including account existence and lamports. This includes failures after earlier instructions or CPI. [Rollback theorem](../Svm/Examples/PToken/BankLedger.lean) |
-| A finite sequence within a slot | Each tracked mint keeps its initial issued quantity, and its complete circulating balances sum to that quantity after the last commit. Each step is a covered transfer or an arbitrary failed transaction. [History theorem](../Svm/Examples/PToken/History.lean) |
+| Several transfers in one transaction | At every address, closing balance plus debits equals opening balance plus credits for each mint. Records keep their metadata and all bytes outside the amount field. A failure rolls back earlier instructions. [Batch theorem](../Svm/Examples/PToken/BatchBank.lean) · [Balance and byte-frame theorems](../Svm/Examples/PToken/TransferOrders.lean) |
+| A finite sequence within a slot | Each tracked mint keeps its initial issued quantity, and its complete circulating balances sum to that quantity after the last commit. Each step is a covered transfer batch or an arbitrary failed transaction. [History theorem](../Svm/Examples/PToken/History.lean) |
 
-The successful bank theorems cover one funded tag-3 instruction with a
-separate signing owner, sufficient compute, and the contiguous aligned ABI.
+The successful bank theorems cover funded tag-3 instructions with a
+separate signing owner per instruction, sufficient compute, and the contiguous aligned ABI.
 For a positive transfer between distinct accounts, the arithmetic bound
 comes from the mint's complete initial holder inventory. The history theorem
 carries that accounting forward as new holders receive tokens.
@@ -20,8 +21,8 @@ carries that accounting forward as new holders receive tokens.
 **Still open.** Successful checked transfers, delegate and multisig paths,
 authority aliases, segmented or directly mapped inputs, mint and burn
 instructions, wrapped SOL and closure all need execution proofs. The supply
-invariant also needs a proof from initialization. Successful multi-instruction
-transactions and slot boundaries extend beyond the history theorem.
+invariant also needs a proof from initialization. Successful transactions that include other instruction classes or CPI,
+and slot boundaries, extend beyond the history theorem.
 Deployment identity and validator equivalence are separate verification steps.
 [Detailed obligations](#outstanding-proof-work)
 
@@ -167,12 +168,45 @@ at 2040. The remaining balance, signer and runtime owner checks return
 success. All five stores resolve to in-bounds stack intervals. The account
 input and allocation counter stay identical through deserialization.
 
+### Several transfers in one transaction
+
+`TransferBatchCall.outcome` follows the actual instruction loop and bank
+commit for any list of covered owner transfers and self-transfers within
+the transaction's compute and trace limits. Different instructions can
+use different owners and mints. A later instruction can spend an earlier
+credit. Each order is tied to the compiled instruction's wire amount,
+resolved addresses and signer privileges.
+
+On success, for every mint and address, Lean proves the natural-number equation
+
+```text
+closing balance + sum of debits = opening balance + sum of credits
+```
+
+A self-transfer contributes zero to both sums. Every token-owned account
+keeps its existence, lamports, owner, executable flag, data length and all
+bytes outside the eight-byte amount field. An address outside all distinct
+transfer endpoints keeps the entire record. The remaining compute units
+equal the initial budget minus the sum of the actual instruction charges,
+including heap setup at each invocation. On error the entire token-owned
+account map equals its original value.
+
+The proof needs a live starting bank, sufficient funds when each instruction
+is reached, and one complete initial inventory for each tracked mint. Each
+positive distinct-account transfer must use a tracked mint. It derives
+the intermediate inventories and the credit bound after every instruction.
+`Admitted.programView` reads writable accounts from the current table and
+all other keys from the bank. The instructions-sysvar marker is read-only
+at commit. The proof checks that each token-owned account in the final view
+still has lamports before identifying it with the stored bank account.
+[Transaction view](../Svm/Proof/TransactionView.lean) · [Instruction loop](../Svm/Proof/InstructionHistory.lean)
+
 ### A sequence of bank transactions
 
 `Ledger.executeBlockTxns_preserves` follows the real `executeBlockTxns`
 loop for any finite list. Each transaction runs against the bank produced by
-its predecessors. The list can mix the covered distinct-account transfers,
-covered self-transfers, and **any transaction that errors**, including a
+its predecessors. The list can mix the covered transfer batches, individual self-transfers or distinct-account
+transfers, and **any transaction that errors**, including a
 failure after earlier instructions have written accounts.
 
 Choose the mints and their issued quantities in the initial bank. For each
@@ -186,7 +220,7 @@ circulating balance equals the original issued quantity in natural numbers.
 The starting bank stores only positive-lamport accounts.
 `SlotBank.Live.commit` proves this convention survives every kind of commit.
 The theorem covers the transaction loop within a slot. Slot preparation,
-finalization and successful multi-instruction transactions remain open.
+finalization and successful transactions with other instruction classes remain open.
 
 ### Every failed transaction
 
@@ -275,6 +309,9 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
 | Restrict a verified write footprint to account coordinates and retain an untouched field | `ByteFrame.extract`, `ByteFrame.keep` |
 | Project an admitted transaction slot through bank writeback and zero-lamport deletion | `SlotBank.commit_success_at`, `Admitted.Successful.commit_unchanged_key` |
+| Relate an in-flight writable slot to its bank address across instructions and successful commit | `Admitted.programView_at`, `Admitted.programView_mark`, `Admitted.Successful.commitView` |
+| Carry an invariant and the compute budget along the actual instruction loop | `EveryInstruction.preserves` |
+| Compose write footprints at a fixed bank address | `ByteFrame.trans`, `AccountDataFrame.trans` |
 | Carry a bank invariant across the actual transaction loop | `EveryTxn.preserves`, `SlotBank.Live.commit` |
 | Transport a change at two named keys through a finite inventory | `AccountTable.total_two_keys`, `AccountTable.insertKey` |
 | Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |
@@ -302,9 +339,13 @@ specification at any write width.
 ## Binary regressions
 
 `scripts/p_token/CheckBank.lean` executes the pinned ELF in complete bank
-transactions. Its six cases check positive and zero requests with distinct or
+transactions. Its eight cases check positive and zero requests with distinct or
 shared endpoints, two successful transfers in one transaction, and rollback
-when a second transfer fails. A four-transaction sequence checks a transfer,
+when a second transfer fails. A five-instruction batch has two signing owners,
+spends from an initially empty recipient, revisits both endpoints, and
+includes a self-transfer and a zero transfer. Its six-instruction variant
+fails on the last transfer and checks rollback of all prior writes.
+A four-transaction sequence checks a transfer,
 a self-transfer, insufficient funds and a later successful transfer against the
 preceding bank. The fee payer
 is the authority, the destination initially holds zero, and a frozen holder
@@ -360,6 +401,7 @@ for the affected descriptors.
 
 A whole-program result additionally requires minting, burning, wrapped SOL
 and account closure, initialization of supply and backing invariants, and
-preservation across histories with additional successful instructions and across slot boundaries. The machine-readable list
+preservation across histories with other successful instruction classes or
+CPI, and across slot boundaries. The machine-readable list
 is in `examples/p-token/manifest.json`. Production-validator equivalence and
 deployed-artifact identity remain separate obligations.

@@ -41,6 +41,17 @@ theorem SupplyAccounted.circulating_of_issued {lookup : AccountLookup} {program 
   obtain rfl := Option.some.inj (issued.symm.trans quantity)
   exact total
 
+/-- Chosen mints have the recorded quantities and a complete holder inventory
+in this lookup. The lookup can describe the bank or an in-flight transaction. -/
+def AccountedMints (lookup : AccountLookup) (quantities : Pubkey → Option U64) : Prop :=
+  ∀ mint n, quantities mint = some n →
+    issued? lookup Pubkey.tokenProgram mint = some n ∧
+    ∃ inventory, SupplyAccounted lookup Pubkey.tokenProgram mint inventory
+
+/-- The bank's tracked mint quantities and complete circulating holdings. -/
+abbrev BalancesAccounted (b : SlotBank) (quantities : Pubkey → Option U64) : Prop :=
+  AccountedMints (b.programAccounts Pubkey.tokenProgram) quantities
+
 /-- Covers all failing transactions, regardless of instruction type, account
 aliases, CPI, mapping mode or how far a program ran before failure. -/
 theorem failed_txn_accounts (bank : SlotBank) (tx : Txn)

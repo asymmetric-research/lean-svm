@@ -88,6 +88,13 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.SingleSelfCall.outcome
 
 #print axioms Svm.SlotBank.Live.commit
+#print axioms Svm.EveryInstruction.preserves
+#print axioms Svm.Admitted.Successful.commitView
+#print axioms Svm.Examples.PToken.CoveredTransfer.execute
+#print axioms Svm.Examples.PToken.TransferBatchCall.outcome
+#print axioms Svm.Examples.PToken.TransferBatch.frame
+#print axioms Svm.Examples.PToken.TransferBatch.untouched
+#print axioms Svm.Examples.PToken.TransferBatch.balance
 #print axioms Svm.EveryTxn.preserves
 #print axioms Svm.Examples.PToken.Ledger.BalancesAccounted.balance_sum
 #print axioms Svm.Examples.PToken.Ledger.executeBlockTxns_preserves
@@ -108,6 +115,11 @@ run_cmd
                  ``Svm.Examples.PToken.SelfTransfer.execute,
                  ``Svm.Examples.PToken.SelfTransfer.topLevel,
                  ``Svm.Examples.PToken.SingleSelfCall.outcome,
+                 ``Svm.Examples.PToken.CoveredTransfer.execute,
+                 ``Svm.Examples.PToken.TransferBatchCall.outcome,
+                 ``Svm.Examples.PToken.TransferBatch.balance,
+                 ``Svm.Examples.PToken.TransferBatch.frame,
+                 ``Svm.Examples.PToken.TransferBatch.untouched,
                  ``Svm.Examples.PToken.Ledger.executeBlockTxns_preserves,
                  ``Svm.Examples.PToken.Ledger.BalancesAccounted.balance_sum,
                  ``Svm.Examples.PToken.OwnerTransfer.rejection_guards] do
