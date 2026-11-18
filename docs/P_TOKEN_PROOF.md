@@ -7,8 +7,9 @@ every failed transaction preserves every token-program-owned account. The
 whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
-`b0f962e`, including the earlier VM performance updates, transaction
-admission, replay checks and durable nonce proofs. The manifest records
+`002dee4`, based on main at `ce3f5a8` with its in-progress transaction
+conservation and replay proofs. It includes the earlier VM performance
+updates, transaction admission and durable nonce proofs. The manifest records
 the snapshot and its underlying main revision.
 
 ## Target and meaning

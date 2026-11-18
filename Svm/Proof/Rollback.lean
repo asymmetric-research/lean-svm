@@ -15,14 +15,11 @@ private theorem validateFeePayer_foreign (bank : Bank) (rent : ByteArray) (fee :
     (foreign : payer.owner ≠ Pubkey.systemProgram) :
     validateFeePayer bank rent payer fee = .error .invalidAccountForFee := by
   by_cases empty : payer.lamports = 0 <;>
-    simp [validateFeePayer, empty, foreign, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+    simp [validateFeePayer, empty, foreign]
 
 private theorem admitTxn_base_stage {bank : Bank} {tx : Txn} {a : Admitted}
     (ok : admitTxn bank tx = .ok a) : a.base.stage = .rejected := by
-  unfold admitTxn at ok
-  simp only [] at ok
-  repeat' (split at ok <;> first | contradiction | skip)
-  all_goals cases ok; rfl
+  rw [(admitTxn_ok ok).2.2.2.2]
 
 /-- Reaching either charged stage implies a system-owned fee payer. -/
 theorem executeAdmitted_payer_owner {bank : Bank} {tx : Txn} {a : Admitted}

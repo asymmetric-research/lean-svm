@@ -13,3 +13,5 @@ import Svm.Proof.Invocation
 import Svm.Proof.StatusCache
 import Svm.Proof.Nonce
 import Svm.Proof.Rollback
+import Svm.Proof.Conservation
+import Svm.Proof.Replay
