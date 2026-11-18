@@ -22,6 +22,13 @@ structure Side where
   lthash : ByteArray
   capitalization : Nat
   footer : Option Footer
+  /-- What Firedancer derived from the footer; the model derives it itself
+  and is compared with this. -/
+  plan : Option FooterPlan := none
+  /-- The validators of the epoch as Firedancer's stake snapshot has them:
+  vote account, identity, stake, compressed BLS key and whether that key
+  is valid. -/
+  validators : Array (Pubkey × Pubkey × Nat × ByteArray × Bool) := #[]
   /-- Accounts the footer wrote, as Firedancer left them. -/
   post : Array (Pubkey × Account)
 
@@ -102,15 +109,87 @@ def parseSide (bytes : ByteArray) : Except String Side := do
   let (m, r) ← r.nat 4
   let (finalSigners, r) ← Rd.many signer m r
   let (cnt, r) ← r.nat 4
-  let (post, _) ← Rd.many Rd.acct cnt r
+  let (post, r) ← Rd.many Rd.acct cnt r
+  if r.pos ≥ bytes.size then throw "sidecar without validator tables (re-dump with the current patch)"
+  let validator (r : Rd) : Except String ((Pubkey × Pubkey × Nat × ByteArray × Bool × Nat) × Rd) := do
+    let (vote, r) ← r.key
+    let (node, r) ← r.key
+    let (stake, r) ← r.nat 8
+    let (bls, r) ← r.take 48
+    let (ok, r) ← r.nat 1
+    let (rank, r) ← r.nat 2
+    pure ((vote, node, stake, bls, ok ≠ 0, rank), r)
+  let certTable (r : Rd) : Except String ((Array (Pubkey × Pubkey × Nat × ByteArray × Bool × Nat) × List Nat) × Rd) := do
+    let (present, r) ← r.nat 1
+    if present = 0 then return ((#[], []), r)
+    let (n, r) ← r.nat 4
+    let (vs, r) ← Rd.many validator n r
+    let (m, r) ← r.nat 4
+    let (ranks, r) ← Rd.many (fun r => r.nat 2) m r
+    pure ((vs, ranks.toList), r)
+  let ((rewardTable, rewardRanks), r) ← certTable r
+  let ((finalTable, finalRanks), _) ← certTable r
+  let table := if rewardTable.isEmpty then finalTable else rewardTable
   let footer : Footer :=
-    { producerTimeNanos := time, leaderVote
+    { producerTimeNanos := time
+      reward := if hasReward = 0 then none else some { slot := rewardSlot, ranks := rewardRanks }
+      final := if hasFinal = 0 then none else some { slot := finalSlot, ranks := finalRanks } }
+  let plan : FooterPlan :=
+    { leaderVote
       reward := if hasReward = 0 then none else some
         { slot := rewardSlot, timeNanos := rewardTime, totalStake, maxReward, slotsPerEpoch
           migrationEpoch, signers := rewardSigners.toList }
       final := if hasFinal = 0 then none else some
         { slot := finalSlot, timeNanos := finalTime, signers := finalSigners.toList.map (·.1) } }
-  return { slot, bankHash, lthash, capitalization, footer := some footer, post }
+  return { slot, bankHash, lthash, capitalization, footer := some footer, plan := some plan, post
+           validators := table.map fun (vote, node, stake, bls, ok, _) => (vote, node, stake, bls, ok) }
+
+/-- Give the stakes of the block context the BLS keys of the sidecar (the
+context does not carry them), after checking that both describe the same
+validators. -/
+def withBls (s : Side) (setup : BlockTest.Setup) : Except String BlockTest.Setup := do
+  let keys : Std.HashMap ByteArray (Pubkey × Nat × ByteArray × Bool) :=
+    s.validators.foldl (fun t (vote, node, stake, bls, ok) => t.insert vote.bytes (node, stake, bls, ok)) {}
+  if keys.size ≠ setup.bank.leaderStakes.size then
+    throw s!"validator sets differ: {keys.size} in the sidecar, {setup.bank.leaderStakes.size} in the block context"
+  let stakes ← setup.bank.leaderStakes.mapM fun v =>
+    match keys[v.vote.bytes]? with
+    | some (node, stake, bls, ok) =>
+      if node ≠ v.node || stake ≠ v.stake then throw "validator sets differ in an identity or a stake"
+      else pure { v with blsPubkey := if ok then some bls else none }
+    | none => throw "validator of the block context missing in the sidecar"
+  return { setup with bank := { setup.bank with leaderStakes := stakes }, leaderStakes := stakes }
+
+/-- Compare the footer plan the model derives on `b` with Firedancer's. -/
+def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
+  let (some f, some want) := (s.footer, s.plan) | return #[]
+  match Alpenglow.plan b f with
+  | .error e => return #[s!"footer plan: {e}"]
+  | .ok none => return #["footer plan: the model finds the footer invalid"]
+  | .ok (some got) =>
+    let mut errs := #[]
+    if got.leaderVote ≠ want.leaderVote then
+      errs := errs.push s!"footer plan: leader vote account {BlockTest.hex got.leaderVote.bytes}, Firedancer {BlockTest.hex want.leaderVote.bytes}"
+    let canon (l : List Pubkey) : List String := (l.map fun k => BlockTest.hex k.bytes).mergeSort (· ≤ ·)
+    match got.reward, want.reward with
+    | some g, some w =>
+      if canon (g.signers.map (·.1)) ≠ canon (w.signers.map (·.1))
+          || (g.signers.map (·.2)).foldl (· + ·) 0 ≠ (w.signers.map (·.2)).foldl (· + ·) 0 then
+        errs := errs.push s!"footer plan: reward signers differ ({g.signers.length} computed, {w.signers.length} in the dump)"
+      if (g.timeNanos, g.totalStake, g.maxReward, g.slotsPerEpoch, g.migrationEpoch)
+          ≠ (w.timeNanos, w.totalStake, w.maxReward, w.slotsPerEpoch, w.migrationEpoch) then
+        errs := errs.push s!"footer plan: reward (time, total stake, budget, slots per epoch, migration epoch) {(g.timeNanos, g.totalStake, g.maxReward, g.slotsPerEpoch, g.migrationEpoch)}, Firedancer {(w.timeNanos, w.totalStake, w.maxReward, w.slotsPerEpoch, w.migrationEpoch)}"
+    | none, none => pure ()
+    | _, _ => errs := errs.push "footer plan: reward certificate present on one side only"
+    match got.final, want.final with
+    | some g, some w =>
+      if canon g.signers ≠ canon w.signers then
+        errs := errs.push s!"footer plan: finalization signers differ ({g.signers.length} computed, {w.signers.length} in the dump)"
+      if g.timeNanos ≠ w.timeNanos then
+        errs := errs.push s!"footer plan: finalization time {g.timeNanos}, Firedancer {w.timeNanos}"
+    | none, none => pure ()
+    | _, _ => errs := errs.push "footer plan: finalization certificate present on one side only"
+    return errs
 
 /-- Run the model on a dumped block and compare with what Firedancer
 computed. -/
@@ -118,7 +197,8 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
-  let r ← BlockTest.runCtx input input (ownParent := false) (footer := s.footer)
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer)
   let mut errs : Array String := #[]
   if !r.o.valid then errs := errs.push "the model rejects the block"
   if r.o.bankHash ≠ s.bankHash then
@@ -126,6 +206,7 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
   if r.o.bank.capitalization ≠ s.capitalization then
     errs := errs.push s!"capitalization {r.o.bank.capitalization}, expected {s.capitalization}"
   if r.o.bank.lthash ≠ s.lthash then errs := errs.push "lthash differs"
+  errs := errs ++ planDiffs r.o.bank s ++ r.trace
   if !errs.isEmpty then
     let all ← match post with
       | some p => parsePost p
@@ -159,6 +240,120 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
         errs := errs.push s!"account {BlockTest.hex k.bytes}: lamports {got.lamports}/{a.lamports} size {got.data.size}/{a.data.size} first data difference at {off}"
   return errs
 
+/-! ## Chained replay
+
+A dumped block starts from the accounts Firedancer had.  In a chain, only
+the first block does: each later block runs on the bank the model itself
+left (`SlotBank.child`), and an account comes from the dump only if no
+earlier block of the chain had it in view.  An error in any account, balance
+or counter therefore carries into the following blocks, and the model's
+state is also compared with the dump's, account by account, wherever they
+overlap. -/
+
+/-- The model's state after the blocks so far. -/
+structure Chain where
+  bank : SlotBank
+  bankHash : ByteArray
+  /-- The state of every account an earlier block had in view (`none`: it
+  does not exist). -/
+  known : Std.HashMap ByteArray (Option Account) := {}
+  programs : BlockTest.ProgramCache := {}
+
+structure ChainStep where
+  chain : Chain
+  errs : Array String
+  /-- Accounts of this block's dump that the chain already knew, and how
+  many of them the model has in a different state than the dump. -/
+  overlap : Nat := 0
+  diverged : Nat := 0
+
+def sameAccount (a b : Account) : Bool :=
+  a.lamports == b.lamports && a.owner == b.owner && a.executable == b.executable
+    && a.data.size == b.data.size && hash a.data == hash b.data
+
+/-- Run the next dumped block on the chain (`none`: this is the first). -/
+def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String ChainStep := do
+  let s ← parseSide side
+  let some input := Pb.decode ctx | throw "undecodable block context"
+  if s.footer.isNone then throw "unmodelled: block without footer"
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let mut errs : Array String := #[]
+  let mut overlap := 0
+  let mut diverged := 0
+  let known := (prev.map Chain.known).getD {}
+  let fresh := setup.accounts.fold (init := #[]) fun acc k a => if known.contains k then acc else acc.push a
+  let programs := BlockTest.ProgramCache.add ((prev.map Chain.programs).getD {}) setup.features fresh
+  let bank ← match prev with
+    | none => pure { setup.bank with programLoader := programs.load setup.features }
+    | some c =>
+      if setup.bank.parentSlot ≠ c.bank.slot then
+        throw s!"chain broken: block {setup.bank.slot} builds on slot {setup.bank.parentSlot}, the chain is at {c.bank.slot}"
+      for (k, a) in setup.accounts do
+        if let some st := known[k]? then
+          overlap := overlap + 1
+          if !(st.map (sameAccount · a)).getD false then
+            diverged := diverged + 1
+            if diverged ≤ 5 then
+              errs := errs.push s!"before the block, account {BlockTest.hex k}: model lamports {(st.map (·.lamports)).getD 0} size {(st.map (·.data.size)).getD 0}, dump lamports {a.lamports} size {a.data.size}"
+      let child := c.bank.child c.bankHash setup.bank.slot
+      if child.capitalization ≠ setup.bank.capitalization then
+        errs := errs.push s!"before the block, capitalization {child.capitalization}, dump {setup.bank.capitalization}"
+      if child.lthash ≠ setup.bank.lthash then errs := errs.push "before the block, lthash differs from the dump's"
+      if child.blockhashQueue ≠ setup.bank.blockhashQueue then
+        errs := errs.push "before the block, blockhash queue differs from the dump's"
+      if child.lamportsPerSignature ≠ setup.bank.lamportsPerSignature then
+        errs := errs.push s!"before the block, lamports per signature {child.lamportsPerSignature}, dump {setup.bank.lamportsPerSignature}"
+      let accounts := setup.accounts
+      let lookup (k : Pubkey) : Option Account :=
+        match known[k.bytes]? with
+        | some st => st
+        | none => accounts[k.bytes]?
+      pure { child with account := lookup, parentAccount := lookup
+                        programLoader := programs.load setup.features }
+  let r ← BlockTest.runBank setup bank input (ownParent := false) (footer := s.footer)
+  if !r.o.valid then errs := errs.push "the model rejects the block"
+  if r.o.bankHash ≠ s.bankHash then
+    errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
+  if r.o.bank.capitalization ≠ s.capitalization then
+    errs := errs.push s!"capitalization {r.o.bank.capitalization}, expected {s.capitalization}"
+  errs := errs ++ planDiffs r.o.bank s ++ r.trace
+  -- Everything this block had in view is the model's from now on.
+  let keys := setup.accounts.fold (init := #[]) fun acc k _ => acc.push k
+  let keys := keys ++ setup.keys.map (·.bytes)
+    ++ r.o.results.foldl (fun (acc : Array ByteArray) o => acc ++ o.keys.map (·.bytes)) #[]
+  let known := keys.foldl (init := known) fun t k =>
+    match Pubkey.ofBytes? k with
+    | some key => t.insert k (r.o.bank.account key)
+    | none => t
+  return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known, programs }
+           errs, overlap, diverged }
+
+/-- Replay protection on a real block: run it with every transaction
+followed by a copy of itself.  A copy must not be executed: it is rejected
+as already processed, or, for a transaction with a durable nonce, because
+its nonce has been used.  Returns the copies by outcome and the copies that
+were not rejected. -/
+def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Array String) := do
+  let s ← parseSide side
+  let some input := Pb.decode ctx | throw "undecodable block context"
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup := { setup with txns := setup.txns.foldl (fun acc x => (acc.push x).push x) #[]
+                            sigs := setup.sigs.foldl (fun acc x => (acc.push x).push x) #[] }
+  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer)
+  let results := r.o.results.toArray
+  let mut counts : List (String × Nat) := []
+  let mut bad : Array String := #[]
+  for i in [0:results.size / 2] do
+    let (some first, some copy) := (results[2 * i]?, results[2 * i + 1]?) | continue
+    if first.stage = TxnStage.rejected then continue
+    let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
+      else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
+    counts := match counts.find? (·.1 = what) with
+      | some _ => counts.map fun (w, n) => if w = what then (w, n + 1) else (w, n)
+      | none => (what, 1) :: counts
+    if copy.stage ≠ TxnStage.rejected then bad := bad.push s!"copy of transaction {i} was executed"
+  return (counts, bad)
+
 /-- Pre-state of the accounts of a dumped transaction fixture. -/
 def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState) := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
@@ -182,7 +377,8 @@ def traceBlock (ctx side : ByteArray) (pre : Std.HashMap ByteArray (Array AcctSt
       if got.lamports ≠ a.lamports || (a.lamports ≠ 0 && (got.data ≠ data || got.owner ≠ a.owner)) then
         some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size}"
       else none
-  let r ← BlockTest.runCtx input input (ownParent := false) (footer := s.footer) (probe := probe)
+  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)
   return r.trace
 
 end Svm.Harness.MainnetBlock

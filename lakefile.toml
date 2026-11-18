@@ -2,6 +2,11 @@ name = "svm"
 version = "0.1.0"
 defaultTargets = ["SvmSpec", "SvmProof", "SvmExamples", "SvmHarness", "svm-test"]
 
+# Warnings fail the build: deprecated lemmas, unused variables and simp
+# arguments, ambiguous opens.
+[leanOptions]
+warningAsError = true
+
 # Layering (enforced by scripts/check_layers.sh):
 #   Spec      imports nothing outside Svm.Spec
 #   Proof     imports Spec

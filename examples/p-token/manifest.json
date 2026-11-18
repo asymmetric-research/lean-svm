@@ -9,7 +9,7 @@
   "source_inspected_repository": "https://github.com/solana-program/token",
   "source_inspected_commit": "57bd873fdec3f6c7585068b190f6122e998cd4df",
   "source_matches_artifact_verified": false,
-  "svm_base_commit": "9403dd7650f4aa746a2b5774043e6b32daaebd6b",
+  "svm_base_commit": "b0f962e3463dd88de19c3bb8c4a1ffebbd8f7e44",
   "svm_main_commit_at_snapshot": "04e8842cdcc3c3dcbbe0d3ca9bae40fa929d9f53",
   "full_no_loss_proof": false,
   "transfer_block": {

@@ -5,10 +5,10 @@ writeback for a funded, positive, single-owner transfer in the flat ABI. It
 also proves that a signed zero transfer leaves the entire transaction context
 unchanged. The whole-program no-loss property remains open.**
 
-The isolated branch is `proof/p-token-funds`. Commit `9403dd7` captures
-the performance changes from the local `main` working tree on top of
-`04e8842`, including native `UInt64` machine words and in-place VM stores.
-`examples/p-token/manifest.json` records both revisions.
+The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
+`b0f962e`, including the earlier VM performance updates, transaction
+admission, replay checks and durable nonce proofs. The manifest records
+the snapshot and its underlying main revision.
 
 ## Target and meaning
 

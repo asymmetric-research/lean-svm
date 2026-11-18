@@ -90,6 +90,40 @@ def main (args : List String) : IO UInt32 := do
       (← IO.getStdout).flush
     IO.println s!"mainnet: {names.size} blocks, {failed} mismatches, {skipped} skipped"
     return if failed == 0 && skipped == 0 && names.size > 0 then 0 else 1
+  | ["mainnet-chain", dir] => do
+    -- Consecutive dumped blocks, each on the model's own state after the
+    -- previous one.
+    let names := (← System.FilePath.readDir dir).map (·.fileName) |>.filter (·.endsWith ".blockctx")
+    let names := names.qsort (· < ·)
+    let mut chain : Option MainnetBlock.Chain := none
+    let mut failed := 0
+    let mut done := 0
+    for n in names do
+      let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
+      let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
+      match MainnetBlock.chainStep chain ctx side with
+      | .error e => IO.eprintln s!"stop at {n}: {e}"; break
+      | .ok st =>
+        done := done + 1
+        chain := some st.chain
+        if st.errs.isEmpty then IO.println s!"ok {n} (overlap {st.overlap} accounts, known {st.chain.known.size})"
+        else
+          failed := failed + 1
+          IO.eprintln s!"FAIL {n} ({st.diverged} of {st.overlap} overlapping accounts differ):"
+          for e in st.errs.toList.take 12 do IO.eprintln s!"  {e}"
+      (← IO.getStdout).flush
+    IO.println s!"mainnet-chain: {done} of {names.size} blocks, {failed} mismatches"
+    return if failed == 0 && done == names.size && done > 0 then 0 else 1
+  | ["mainnet-dup", ctxPath, sidePath] => do
+    -- A dumped block with every transaction included twice: no copy may
+    -- be executed.
+    match MainnetBlock.dupCheck (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) with
+    | .error e => IO.eprintln s!"error: {e}"; return 1
+    | .ok (counts, bad) =>
+      for (w, n) in counts do IO.println s!"{n} copies {w}"
+      for b in bad.toList.take 10 do IO.eprintln b
+      IO.println s!"mainnet-dup: {bad.size} copies executed"
+      return if bad.isEmpty then 0 else 1
   | ["mainnet-trace", ctxPath, sidePath, txDir] => do
     -- Find where a dumped block and the model part ways: `txDir` holds the
     -- transaction fixtures Firedancer dumped for the same slot.

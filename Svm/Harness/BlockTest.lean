@@ -46,10 +46,10 @@ def sameBytes (a b : ByteArray) : Bool :=
 /-- Programs waiting to be loaded, by fingerprint of their account data. -/
 abbrev ProgramCache := Std.HashMap UInt64 (List (Account × Thunk (Option ReadyProgram)))
 
-/-- One entry per program account among `accts`; nothing is loaded yet. -/
-def ProgramCache.build (features : FeatureSet) (accts : Array Account) : ProgramCache :=
+/-- Add one entry per program account among `accts`; nothing is loaded yet. -/
+def ProgramCache.add (cache : ProgramCache) (features : FeatureSet) (accts : Array Account) : ProgramCache :=
   let loaders := [Pubkey.bpfLoaderUpgradeable, Pubkey.bpfLoader, Pubkey.bpfLoaderDeprecated]
-  accts.foldl (init := {}) fun t a =>
+  accts.foldl (init := cache) fun t a =>
     if loaders.contains a.owner && a.data.size ≥ 64 then
       let k := fingerprint a.data
       t.insert k ((a, Thunk.mk fun _ => readyProgram features a) :: (t.getD k []))
@@ -92,6 +92,9 @@ structure Setup where
   keys : Array Pubkey
   leaderStakes : Array VoteStake
   epochSchedule : ByteArray
+  /-- The accounts the context supplies. -/
+  accounts : Std.HashMap ByteArray Account := {}
+  features : FeatureSet
 
 /-- Execute a block context.  `ownParent`: the harness makes the bank its
 own parent, so lookup tables and program data are read as the previous
@@ -127,7 +130,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
     let collector := if v4 then (Pubkey.ofBytes? (v.bytes 8)).getD node else node
     pure ({ vote, node, stake := v.nat 3, blockRevenueCollector := collector
             blockRevenueCommissionBps := if v4 then v.nat 9 % 65536 else 10000 } : VoteStake)
-  let programs := ProgramCache.build features (table.fold (fun acc _ a => acc.push a) #[])
+  let programs := ProgramCache.add {} features (table.fold (fun acc _ a => acc.push a) #[])
   let bank : SlotBank :=
     { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
       account := store, parentAccount := store, rent, epochSchedule
@@ -158,12 +161,15 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
   if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
     throw "unmodelled: partitioned epoch rewards"
   return { bank, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
-           keys := accts.map (·.address), leaderStakes, epochSchedule }
+           keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
-def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
+/-- Execute the block of `setup` on `bank` (the bank of `setup`, or one that
+continues an earlier block). -/
+def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool := true)
+    (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
     Except String Run := do
-  let { bank, txns, sigs, poh, keys, leaderStakes, epochSchedule } ← setupCtx input ownParent
+  let { txns, sigs, poh, keys, leaderStakes, epochSchedule, .. } := setup
   -- The harness makes the bank its own parent, so lookup tables and program
   -- data are read as the previous transaction left them, not as of the end
   -- of the parent slot.  The block is therefore run step by step here
@@ -178,6 +184,14 @@ def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Foot
     let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
     let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
     let (over, b) := rebase base over (b.commit tx r) r.keys
+    -- A durable nonce is spent by the transaction that uses it
+    -- (`Svm/Proof/Nonce.lean` proves this for failed transactions only).
+    let tr := match r.nonce.bind fun n => r.keys[n.index]? with
+      | some key =>
+        if ((storedNonce (b.get key)).map (·.2)) == some tx.recentBlockhash then
+          tr.push s!"txn {i}: its durable nonce is still usable after the transaction"
+        else tr
+      | none => tr
     (b, rs.push r, tr, over)
   if let some gap := results.findSome? (·.unmodelled) then throw s!"unmodelled: {gap}"
   let b ← match footer with
@@ -190,6 +204,12 @@ def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Foot
     | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
   return { out, o := { bank := b, bankHash, results := results.toList }
            keys, leaderStakes, epochSchedule, trace }
+
+def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
+    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
+    Except String Run := do
+  let setup ← setupCtx input ownParent
+  runBank setup setup.bank out ownParent footer probe
 
 def run (bytes : ByteArray) : Except String Run := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"

@@ -27,6 +27,9 @@ structure VoteStake where
   stake : Nat
   blockRevenueCollector : Pubkey
   blockRevenueCommissionBps : Nat := 10000
+  /-- The compressed BLS public key the account had registered, if it is a
+  valid one (a point of the prime-order subgroup other than infinity). -/
+  blsPubkey : Option ByteArray := none
 
 namespace Leaders
 

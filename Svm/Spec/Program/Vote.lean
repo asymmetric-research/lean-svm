@@ -29,7 +29,7 @@ Not modelled, reported as gaps: the V5 vote state and `UpdateLocation`
 
 namespace Svm.Vote
 
-open System (Rd)
+open _root_.Svm.System (Rd)
 
 /-! ## Instructions -/
 
