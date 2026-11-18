@@ -98,6 +98,12 @@ theorem BytesAt.of_frame {b out field : ByteArray} {off : Nat} (h : BytesAt b of
   simpa only [getByte_eq, getElem!_pos out (off+k) left, getElem!_pos b (off+k) right] using
     agree (off+k) (by omega) (by omega)
 
+/-- Read a byte at an account-relative offset in an extracted field. -/
+theorem getByte_extract (b : ByteArray) (start stop i : Nat) (hi : i < (b.extract start stop).size) :
+    (b.extract start stop).get! i = b.get! (start+i) := by
+  have hb : start+i < b.size := by rw [ByteArray.size_extract] at hi; omega
+  simp only [getByte_eq, getElem!_pos (b.extract start stop) i hi, getElem!_pos b (start+i) hb, ByteArray.getElem_extract hi]
+
 /-- A field wholly inside an extracted account-data slice has the same
 value at its absolute offset in the serialization buffer. -/
 theorem loadLE_extract (b : ByteArray) (start stop off n : Nat)
@@ -107,12 +113,7 @@ theorem loadLE_extract (b : ByteArray) (start stop off n : Nat)
   | zero => rfl
   | succ n ih =>
     have hi : off < (b.extract start stop).size := by omega
-    have hb : start + off < b.size := by
-      rw [ByteArray.size_extract] at hi
-      omega
-    simp only [loadLE, getByte_eq, getElem!_pos (b.extract start stop) off hi,
-      getElem!_pos b (start + off) hb,
-      ByteArray.getElem_extract hi, ih (off + 1) (by omega), Nat.add_assoc]
+    simp only [loadLE, getByte_extract b start stop off hi, ih (off+1) (by omega), Nat.add_assoc]
 
 /-- Read a full register-sized field using an account-relative offset. -/
 theorem readU64LE_extract (b : ByteArray) (start stop off : Nat)

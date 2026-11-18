@@ -82,6 +82,19 @@ Every byte outside the two eight-byte fields is preserved. Both accounts
 keep their lamports, owner and executable flag. The key table and every other
 transaction account stay equal to their originals.
 
+### Holdings over the account table
+
+`OwnerTransfer.execute_conserves` counts tokens from the actual account
+table before and after execution. It includes initialized and frozen
+165-byte accounts belonging to the program and counts each transaction
+slot once. For a funded positive transfer, if the loaded accounts' total
+for the transferred mint fits in 64 bits, **every mint has the same total
+after writeback**. The caller supplies neither a numerical supply nor a
+remainder for other slots. The proof derives the bound on the two balances
+from their membership in this table. The theorem measures the accounts
+loaded by the transaction. A bank-wide supply invariant must also account
+for holdings at other keys.
+
 ### Memory, aliasing and runtime components
 
 * `FlatTransfer.resolved_writeback` also works independently from PC 5183.
@@ -134,6 +147,8 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Derive VM reads of nested or unaligned fields and four-word public keys | `BytesAt.nested`, `FlatInput.read_slice`, `Memory.ReadSlice.pubkey` |
 | Read the instruction length, bytes, and fresh signer flags relative to the actual account layout | `AlignedInput.serialize_call`, `AlignedInput.word_align8` |
 | Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
+| Restrict a verified write footprint to account coordinates and retain an untouched field | `ByteFrame.extract`, `ByteFrame.keep` |
+| Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |
 | Read back the low bytes of a narrower field | `Memory.load_store_input` |
 | Select a segment by its reserved bounds, then translate a field within its current data length | `Memory.inputIdx_eq_of_bounds`, `Memory.translate_input` |
 | Keep a second read intact across a store in another region or a disjoint byte interval | `Memory.load_store_disjoint` |

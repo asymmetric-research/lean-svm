@@ -3,6 +3,8 @@ import Svm.Proof.Exits
 import Svm.Proof.Steps
 import Svm.Proof.Refine
 import Svm.Proof.Path
+import Svm.Proof.ByteFrame
+import Svm.Proof.AccountTotals
 import Svm.Proof.AlignedOutput
 import Svm.Proof.Privilege
 import Svm.Proof.Commit
