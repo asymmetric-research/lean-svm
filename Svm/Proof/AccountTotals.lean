@@ -72,4 +72,56 @@ theorem total_after_two (value : α → Nat) {before after : Array α} {i j : Na
   change total value first + _ = _ at h₁
   omega
 
+/-- Extend the support of a finite account inventory, retaining its order. -/
+def insertKey [DecidableEq α] (keys : Array α) (key : α) : Array α :=
+  if key ∈ keys then keys else keys.push key
+
+@[simp] theorem mem_insertKey [DecidableEq α] {keys : Array α} {key k : α} :
+    k ∈ insertKey keys key ↔ k ∈ keys ∨ k = key := by
+  unfold insertKey
+  split <;> simp_all
+
+theorem nodup_insertKey [DecidableEq α] {keys : Array α} (unique : keys.toList.Nodup) (key : α) :
+    (insertKey keys key).toList.Nodup := by
+  unfold insertKey
+  split
+  · exact unique
+  · rename_i absent
+    simp [List.nodup_append, unique]
+    exact fun _ member same => absent (same ▸ member)
+
+theorem total_insertKey [DecidableEq α] (value : α → Nat) (keys : Array α) (key : α)
+    (zero : key ∉ keys → value key = 0) : total value (insertKey keys key) = total value keys := by
+  unfold insertKey
+  split
+  · rfl
+  · rename_i absent
+    simp [total, zero absent]
+
+/-- Integrate a change in two named accounts over a duplicate-free inventory.
+All other pointwise observations are fixed. -/
+theorem total_two_keys (before after : α → Nat) {keys : Array α} (unique : keys.toList.Nodup)
+    {a b : α} (apart : a ≠ b) (first : a ∈ keys) (second : b ∈ keys)
+    (other : ∀ k, a ≠ k → b ≠ k → after k = before k) :
+    total after keys + (before a + before b) = total before keys + (after a + after b) := by
+  obtain ⟨i, ai⟩ := Array.mem_iff_getElem?.mp first
+  obtain ⟨j, bj⟩ := Array.mem_iff_getElem?.mp second
+  have indices : i ≠ j := by intro same; subst j; exact apart (Option.some.inj (ai.symm.trans bj))
+  have lookup (f : α → Nat) (k : Nat) : (keys.map f)[k]? = keys[k]?.map f := Array.getElem?_map
+  have diff := total_after_two id indices (by rw [lookup, ai, Option.map_some])
+    (by rw [lookup, bj, Option.map_some]) (by rw [lookup, ai, Option.map_some]) (by rw [lookup, bj, Option.map_some])
+    (before := keys.map before) (after := keys.map after) (by
+      intro k ni nj
+      simp only [lookup]
+      cases slot : keys[k]? with
+      | none => rfl
+      | some key =>
+        have different {p : Nat} {v : α} (atP : keys[p]? = some v) (np : p ≠ k) : v ≠ key := by
+          intro eq
+          subst v
+          have bound : p < keys.toList.length := (Array.getElem?_eq_some_iff.mp atP).choose
+          exact np ((unique.getElem?_inj bound).mp (by simpa using atP.trans slot.symm))
+        simp [other key (different ai ni) (different bj nj)])
+  simpa only [id_eq, total, Array.map_id] using diff
+
 end Svm.AccountTable

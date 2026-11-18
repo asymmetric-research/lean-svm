@@ -17,6 +17,13 @@ private theorem validateFeePayer_foreign (bank : Bank) (rent : ByteArray) (fee :
   by_cases empty : payer.lamports = 0 <;>
     simp [validateFeePayer, empty, foreign]
 
+theorem validateFeePayer_owner {bank : Bank} {rent : ByteArray} {fee left : Nat} {payer : Account}
+    (paid : validateFeePayer bank rent payer fee = .ok left) : payer.owner = Pubkey.systemProgram := by
+  apply Classical.byContradiction
+  intro foreign
+  rw [validateFeePayer_foreign bank rent fee payer foreign] at paid
+  contradiction
+
 private theorem admitTxn_base_stage {bank : Bank} {tx : Txn} {a : Admitted}
     (ok : admitTxn bank tx = .ok a) : a.base.stage = .rejected := by
   rw [(admitTxn_ok ok).2.2.2.2]

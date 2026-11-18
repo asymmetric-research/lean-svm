@@ -12,6 +12,9 @@ namespace ByteFrame
 
 def span (off width i : Nat) : Prop := off ≤ i ∧ i < off + width
 
+theorem refl (b : ByteArray) (writes : Nat → Prop) : ByteFrame b b writes :=
+  ⟨rfl, fun _ _ _ => rfl⟩
+
 /-- A little-endian store, including a store partially outside the buffer. -/
 theorem store (b : ByteArray) (off value width : Nat) :
     ByteFrame b (storeLE b off value width) (span off width) :=

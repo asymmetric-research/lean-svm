@@ -300,6 +300,13 @@ def checkAfter (bank : Bank) (rent : ByteArray) (keys : Array Pubkey) (writable 
     .error .unbalancedTransaction
   else .ok ()
 
+/-- Resolve a compiled instruction's transaction positions and privileges. -/
+def Txn.instrInfo (tx : Txn) (writable : Array Bool) (ix : CompiledInstr) : InstrInfo :=
+  { programIdx := ix.programIdx, data := ix.data
+    accounts := ix.accounts.map fun idx =>
+      { indexInTxn := idx, indexInCaller := idx, isWritable := writable.getD idx false
+        isSigner := tx.isSigner idx } }
+
 /-- Firedancer `fd_execute_txn`: run the instructions in order. -/
 def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnCtx) (cu : Nat) :
     (i : Nat) → (fuel : Nat) → TxnCtx × Nat × Option (Nat × InstrError) × Option String
@@ -308,12 +315,7 @@ def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnC
     match tx.instrs[i]? with
     | none => (t, cu, none, none)
     | some ix =>
-      let instr : InstrInfo :=
-        { programIdx := ix.programIdx, data := ix.data
-          accounts := ix.accounts.map fun idx =>
-            { indexInTxn := idx, indexInCaller := idx, isWritable := writable.getD idx false
-              isSigner := tx.isSigner idx } }
-      let o := executeTopLevel env t instr cu i
+      let o := executeTopLevel env t (tx.instrInfo writable ix) cu i
       match o.unmodelled, o.result with
       | some gap, _ => (o.txn, o.cu, none, some gap)
       | none, .error e => (o.txn, o.cu, some (i, e), none)
@@ -371,6 +373,28 @@ def admitTxn (bank : Bank) (tx : Txn) : Except TxnOutcome Admitted :=
   | .error e => .error { base with error := some e }
   | .ok nonce => .ok { rent, keys, writable, before, budget, base, nonce }
 
+/-- Transaction accounts at the start of instruction execution, after paying
+the fee and materializing the instructions sysvar. -/
+def Admitted.instructionContext (a : Admitted) (tx : Txn) (feePayerLamports : Nat) : TxnCtx :=
+  let payer := a.before[0]?.getD emptyAccount
+  let accounts := (a.before.set! 0 {payer with lamports := feePayerLamports}).mapIdx fun i acct =>
+    if a.keys[i]! = Pubkey.sysvarInstructions then tx.instructionsSysvar a.keys a.writable else acct
+  { keys := a.keys, accounts, txnInstrData := tx.instrs.map (·.data) }
+
+/-- Environment passed to the instructions of an admitted transaction. The
+bank supplies the program cache and any separately loaded program-data accounts. -/
+def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account) : ExecEnv :=
+  let executables := accounts.filterMap fun acct => do
+    let pd ← programDataOf acct
+    if a.keys.contains pd then none
+    let p ← bank.parentAccount pd
+    pure (pd, p)
+  { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
+    heapSize := a.budget.heapSize
+    lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
+    alpenglowMigrationSlot := Vote.migrationSlot bank.account
+    programLoader := bank.programLoader }
+
 /-- An admitted transaction pays its fee, loads its accounts and runs. -/
 def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
   let rent := a.rent
@@ -394,12 +418,11 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
   | .ok feePayerLamports =>
     let paid : TxnOutcome := { base with signatureFee, priorityFee, feePayerLamports, nonce }
     -- Loading.
-    let accounts := (before.set! 0 { feePayer with lamports := feePayerLamports }).mapIdx fun i a =>
-      if keys[i]! = Pubkey.sysvarInstructions then tx.instructionsSysvar keys writable else a
+    let start := a.instructionContext tx feePayerLamports
     let load :=
       if tx.instructionsSysvarOverflows && keys.contains Pubkey.sysvarInstructions then
         (0, Except.error TxnError.maxLoadedAccountsDataSizeExceeded)
-      else loadAccounts bank tx keys accounts budget.loadedAccountsDataSizeLimit
+      else loadAccounts bank tx keys start.accounts budget.loadedAccountsDataSizeLimit
     match load.2 with
     | .error e =>
       let size :=
@@ -411,20 +434,8 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
       { paid with stage := .feesOnly, error := some e, loadedAccountsDataSize := size }
     | .ok _ =>
       -- Execution.
-      let executables : Array (Pubkey × Account) := accounts.filterMap fun a => do
-        let pd ← programDataOf a
-        if keys.contains pd then none
-        let p ← bank.parentAccount pd
-        pure (pd, p)
-      let env : ExecEnv :=
-        { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
-          heapSize := budget.heapSize
-          lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
-          alpenglowMigrationSlot := Vote.migrationSlot bank.account
-          programLoader := bank.programLoader }
-      let res :=
-        runInstructions env tx writable { keys, accounts, txnInstrData := tx.instrs.map (·.data) }
-          budget.unitLimit 0 tx.instrs.size
+      let env := a.executionEnv bank start.accounts
+      let res := runInstructions env tx writable start budget.unitLimit 0 tx.instrs.size
       let ran : TxnOutcome :=
         { paid with stage := .executed, after := res.1.accounts, computeUnitsLeft := res.2.1
                     loadedAccountsDataSize := load.1, returnData := res.1.returnData

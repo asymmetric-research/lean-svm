@@ -1,10 +1,10 @@
 # P-token funds verification
 
-**At the top-level instruction boundary, Lean proves exact debit, credit and
-per-mint conservation for a funded, positive, single-owner transfer in the
-flat ABI. A signed zero transfer writes no token account. At bank commit,
-every failed transaction preserves every token-program-owned account. The
-whole-program no-loss property remains open.**
+**At bank commit, Lean proves an exact debit and credit for a funded, signed
+ordinary owner transfer in a single-instruction transaction. It preserves
+every other token-program-owned account and every mint's supply accounting.
+Every failed transaction preserves the complete token-program-owned bank
+view. The whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
 `002dee4`, based on main at `ce3f5a8` with its in-progress transaction
@@ -97,6 +97,31 @@ positive receipt frames all other accounts relative to the start of BPF
 execution and gives the exact eight-byte write allowance for each endpoint.
 The zero result returns precisely the post-mark account table.
 
+### A transfer in the bank
+
+`SingleOwnerCall.outcome` follows a single compiled transfer through actual
+transaction admission, fee payment, privilege resolution, loading, instruction
+execution, post-execution checks and `SlotBank.commit`. If the transaction
+returns an error, every token-program-owned account is preserved. If it
+succeeds, the two named bank accounts reflect exactly the requested debit and
+credit. Both retain all metadata and every byte outside their amount fields.
+Every other token-program-owned account is identical at its bank address.
+The result also gives the exact compute charge and an empty modeling-gap field.
+
+The input bank stores positive-lamport accounts. The instruction is the
+covered canonical owner transfer described above and has enough compute and
+source funds. For a positive amount, the arithmetic bound comes from a
+complete accounting of the transferred mint in the bank. The supplied
+`OwnerInvocation` describes the call at the image selected by the loader.
+It contains no execution postcondition. The fee payer may be the signing
+authority, and the transaction may load the instructions sysvar.
+
+`SingleOwnerCall.preserves_supply` transports a complete accounting for
+**any** mint through either outcome. Its inventory grows by at most the
+source and destination keys so that a recipient with no previous tokens can
+become a holder. Frozen accounts and holders outside the transaction count
+towards circulating supply. The mint record itself stays unchanged.
+
 ### Every failed transaction
 
 `Ledger.failed_txn_accounts` covers the real `executeTxn` followed by
@@ -112,9 +137,8 @@ The proof also covers a nonce account that pays its own fee.
 `Ledger.SupplyAccounted` ties the supply in the mint record to a
 duplicate-free enumeration that contains every address with a nonzero
 balance of that mint. `Ledger.failed_txn_supply` proves that this invariant
-holds after a failed transaction exactly when it held before. Successful
-instruction coverage and establishment of the invariant at initialization
-remain separate obligations.
+holds after a failed transaction exactly when it held before. The ordinary-transfer theorem above covers one successful instruction class.
+Establishment at mint initialization remains open.
 
 ### Holdings over the account table
 
@@ -183,6 +207,8 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Lift a balanced BPF result through loader dispatch, stack push and stack pop | `executeTopLevel_bpf_ok`, `TxnCtx.bpfTopLevel_agrees` |
 | Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
 | Restrict a verified write footprint to account coordinates and retain an untouched field | `ByteFrame.extract`, `ByteFrame.keep` |
+| Project an admitted transaction slot through bank writeback and zero-lamport deletion | `SlotBank.commit_success_at`, `Admitted.Successful.commit_unchanged_key` |
+| Transport a change at two named keys through a finite inventory | `AccountTable.total_two_keys`, `AccountTable.insertKey` |
 | Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |
 | Read back the low bytes of a narrower field | `Memory.load_store_input` |
 | Select a segment by its reserved bounds, then translate a field within its current data length | `Memory.inputIdx_eq_of_bounds`, `Memory.translate_input` |
@@ -202,6 +228,12 @@ lets program proofs reason about its output using the byte-level `storeLE`
 specification at any write width.
 
 ## Binary regressions
+
+`scripts/p_token/CheckBank.lean` executes the pinned ELF in complete bank
+transactions. It checks positive and zero requests, two successful transfers
+in one transaction, and rollback when a second transfer fails. The fee payer
+is the authority, the destination initially holds zero, and a frozen holder
+at an unloaded key accounts for the rest of the minted supply.
 
 `Svm/Harness/PToken.lean` runs 117 concrete scenarios with flat copied input,
 segmented copied account data, and segmented directly mapped account data.

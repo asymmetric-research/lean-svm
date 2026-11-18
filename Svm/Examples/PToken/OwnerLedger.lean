@@ -68,6 +68,10 @@ structure Receipt (call : OwnerTransfer t instr) (after : Array Account) : Prop 
     (readU64LE data amountOffset).toNat = call.destBalance.toNat + call.amount.toNat
   other : ∀ i, call.source.arg.indexInTxn ≠ i → call.destination.arg.indexInTxn ≠ i → after[i]? = t.accounts[i]?
 
+theorem receipt_zero (call : OwnerTransfer t instr) (zero : call.amount = 0) : call.Receipt t.accounts :=
+  ⟨⟨_, call.source.accountAt, ByteFrame.refl .., by simp [zero]⟩,
+   ⟨_, call.destination.accountAt, ByteFrame.refl .., by simp [zero]⟩, fun _ _ _ => rfl⟩
+
 theorem Effect.receipt {sr : Serialized} {out : ByteArray} {final : TxnCtx} {delta : Int}
     (e : call.Effect sr out final delta) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr) :
     call.Receipt final.accounts := by

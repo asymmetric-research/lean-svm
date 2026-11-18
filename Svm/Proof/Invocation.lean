@@ -148,11 +148,15 @@ theorem bpfTopLevel_absent (t : TxnCtx) (instr : InstrInfo) (index : Nat)
   let raw := {t.beginTopLevel instr index with stack := [⟨instr, t.instrLamports instr⟩]}
   exact congrArg (fun x : TxnCtx => {x with returnData := {}}) (markCurrentInstr_absent raw index absent)
 
+theorem bpfTopLevel_other (t : TxnCtx) (instr : InstrInfo) (index i : Nat)
+    (other : t.keys[i]? ≠ some Pubkey.sysvarInstructions) : (t.bpfTopLevel instr index).accounts[i]? = t.accounts[i]? :=
+  markCurrentInstr_other _ index i other
+
 theorem bpfTopLevel_agrees (t : TxnCtx) (instr : InstrInfo) (index : Nat)
     (other : ∀ arg ∈ instr.accounts, t.keys[arg.indexInTxn]? ≠ some Pubkey.sysvarInstructions) :
     t.AgreesOn (t.bpfTopLevel instr index) instr :=
   ⟨t.bpfTopLevel_keys instr index,
-    fun arg member => markCurrentInstr_other _ index _ (other arg member)⟩
+    fun arg member => t.bpfTopLevel_other instr index _ (other arg member)⟩
 
 /-- Preserve every observed slot, also when a transaction includes the
 instructions sysvar and it is actually updated. -/

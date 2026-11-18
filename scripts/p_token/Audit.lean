@@ -3,7 +3,7 @@ import Svm.Proof
 import Svm.Examples.PToken.Accounting
 import Svm.Examples.PToken.TransferBlock
 import Svm.Examples.PToken.ZeroTransfer
-import Svm.Examples.PToken.OwnerTopLevel
+import Svm.Examples.PToken.OwnerBank
 import Svm.Examples.PToken.BankLedger
 import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.transfer_conserves
@@ -71,6 +71,12 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.Examples.PToken.OwnerTransfer.topLevel
 #print axioms Svm.Examples.PToken.OwnerTransfer.topLevel_zero
 
+#print axioms Svm.SlotBank.commit_success_at
+#print axioms Svm.Admitted.Successful.commit_unchanged_key
+#print axioms Svm.Examples.PToken.Ledger.SupplyAccounted.pair_bound
+#print axioms Svm.Examples.PToken.SingleOwnerCall.outcome
+#print axioms Svm.Examples.PToken.SingleOwnerCall.preserves_supply
+
 -- Enforce the trust boundary for the full execution claims and rejection prefixes.
 open Lean in
 run_cmd
@@ -81,6 +87,8 @@ run_cmd
                  ``Svm.Examples.PToken.OwnerTransfer.topLevel,
                  ``Svm.Examples.PToken.OwnerTransfer.topLevel_zero,
                  ``Svm.Examples.PToken.Ledger.failed_txn_supply,
+                 ``Svm.Examples.PToken.SingleOwnerCall.outcome,
+                 ``Svm.Examples.PToken.SingleOwnerCall.preserves_supply,
                  ``Svm.Examples.PToken.OwnerTransfer.rejection_guards] do
     for ax in ← collectAxioms claim do
       unless allowed.contains ax do
