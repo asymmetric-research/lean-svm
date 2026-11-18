@@ -23,13 +23,33 @@ private theorem fixed_record {b out : ByteArray} {amount : U64} {start : Nat} {k
 /-- The exact token data at the two transaction slots after writeback.
 Both accounts retain their other fields, and every other complete account and
 the key table are preserved. -/
-structure Posted {t : TxnCtx} (s d : ResolvedAccount t) (out : ByteArray) (final : TxnCtx) : Prop where
-  keys : final.keys = t.keys
+structure Posted {t : TxnCtx} (s d : ResolvedAccount t) (out : ByteArray) (final : TxnCtx)
+    (delta : Int := final.resizeDelta) : Prop where
+  context : final = {t with accounts := final.accounts, resizeDelta := delta}
   source : final.accounts[s.arg.indexInTxn]? = some {s.account with
     data := out.extract sourceDataOffset (sourceDataOffset + tokenAccountSize)}
   destination : final.accounts[d.arg.indexInTxn]? = some {d.account with
     data := out.extract destDataOffset (destDataOffset + tokenAccountSize)}
   other : ∀ j, s.arg.indexInTxn ≠ j → d.arg.indexInTxn ≠ j → final.accounts[j]? = t.accounts[j]?
+
+theorem Posted.keys {t final : TxnCtx} {s d : ResolvedAccount t} {out : ByteArray} {delta : Int}
+    (h : Posted s d out final delta) : final.keys = t.keys := by
+  have eq := congrArg TxnCtx.keys h.context
+  exact eq
+
+/-- Any account observation independent of the data bytes is unchanged at
+every slot, including missing slots. -/
+theorem Posted.observe {t final : TxnCtx} {s d : ResolvedAccount t} {out : ByteArray} {delta : Int}
+    (h : Posted s d out final delta) (observe : Account → α)
+    (keep : ∀ (a : Account) (data : ByteArray), observe {a with data} = observe a) (i : Nat) :
+    final.accounts[i]?.map observe = t.accounts[i]?.map observe := by
+  by_cases source : s.arg.indexInTxn = i
+  · subst i
+    rw [h.source, s.accountAt, Option.map_some, Option.map_some, keep]
+  by_cases dest : d.arg.indexInTxn = i
+  · subst i
+    rw [h.destination, d.accountAt, Option.map_some, Option.map_some, keep]
+  rw [h.other i source dest]
 
 /-- Any output with the transfer's byte frame is accepted by the actual
 flat loader for two writable, program-owned token accounts. -/
@@ -46,7 +66,7 @@ theorem post_fields {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
     {amount : U64} (update : FieldsUpdated sr.buffer (sr.bufferAfter mem.input) amount) :
     let out := sr.bufferAfter mem.input
     ∃ final, deserializeParameters AlignedInput.flatCfg (pullAccounts sr.regions instr t mem)
-      instr false sr.preLens out = (.ok (), final) ∧ Posted s d out final := by
+      instr false sr.preLens out = (.ok (), final) ∧ Posted s d out final mem.resizeDelta := by
   let out := sr.bufferAfter mem.input
   have slots := s.index_ne_of_key_ne d apart
   have ds : AlignedInput.nextRecord 8 s.account.data.size = 0x2910 := by rw [slen]; decide
@@ -107,7 +127,7 @@ theorem resolved_writeback {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAcc
     ∃ last final, ExitsIn p 9 m last ∧ last.getReg 0 = 0 ∧
       let out := sr.bufferAfter last.mem.input
       deserializeParameters AlignedInput.flatCfg (pullAccounts sr.regions instr t last.mem)
-        instr false sr.preLens out = (.ok (), final) ∧ Posted s d out final ∧
+        instr false sr.preLens out = (.ok (), final) ∧ Posted s d out final m.mem.resizeDelta ∧
       FieldsUpdated sr.buffer out (m.getReg 2) ∧
       ∃ src' dst', final.accounts[s.arg.indexInTxn]? = some src' ∧ final.accounts[d.arg.indexInTxn]? = some dst' ∧
         let balance := fun (acc : Account) => (readU64LE acc.data amountOffset).toNat
@@ -121,6 +141,7 @@ theorem resolved_writeback {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAcc
   subst sr'
   obtain ⟨final, wrote, slots⟩ := post_fields instr s d a args program layout apart slen dlen
     sw so dw dOwner sLam dLam aLam aLen last.mem (delta ▸ budget) update
+  rw [delta] at slots
   refine ⟨last, final, exits, ok, wrote, slots, update, _, _, slots.source, slots.destination, debit, credit, ?_⟩
   change (accountAmount (sr.bufferAfter last.mem.input) sourceDataOffset).toNat +
     (accountAmount (sr.bufferAfter last.mem.input) destDataOffset).toNat =

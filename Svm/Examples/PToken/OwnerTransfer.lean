@@ -60,6 +60,22 @@ abbrev sourceBalance := readU64LE call.source.account.data amountOffset
 abbrev destBalance := readU64LE call.destination.account.data amountOffset
 abbrev authorityLength := UInt64.ofNat call.authority.account.data.size
 
+/-- The same transfer call in a context that agrees on all its arguments. -/
+def transport {t' : TxnCtx} (view : t.AgreesOn t' instr) : OwnerTransfer t' instr :=
+  let s := call.source.transport view (by simp [call.accounts])
+  let d := call.destination.transport view (by simp [call.accounts])
+  let a := call.authority.transport view (by simp [call.accounts])
+  { source := s, destination := d, authority := a, program := call.program, mint := call.mint, amount := call.amount
+    accounts := call.accounts, programKey := by simpa only [TxnCtx.programKey?, view.keys] using call.programKey
+    keyLimit := view.keys ▸ call.keyLimit, instruction := call.instruction
+    distinct := call.distinct, sourceFresh := call.sourceFresh, destFresh := call.destFresh
+    sourceToken := ⟨call.sourceToken.length, call.sourceToken.initialized, call.sourceToken.mintAt,
+      call.sourceToken.writable, call.sourceToken.owned, call.sourceToken.lamports⟩
+    destToken := ⟨call.destToken.length, call.destToken.initialized, call.destToken.mintAt,
+      call.destToken.writable, call.destToken.owned, call.destToken.lamports⟩
+    ownerAt := call.ownerAt, noDelegate := call.noDelegate, nonNative := call.nonNative
+    singleOwner := call.singleOwner, authorityFits := call.authorityFits }
+
 theorem reads {sr : Serialized} (layout : AlignedInput.CallLayout sr instr call.source call.destination call.authority)
     (p : Program) (mem : Memory) (flat : mem.input = FlatInput.regions sr.buffer) :
     let x : OwnerPath.Input := ⟨mem, inputRegionStart, []⟩
@@ -177,8 +193,8 @@ theorem rejection_guards (p : Program) (code : OwnerCode.Matches p) (cu : Nat) (
 
 /-- The final account table and the copied-back buffer observe the same debit
 and credit. All sums are mathematical natural numbers. -/
-structure Effect (sr : Serialized) (out : ByteArray) (final : TxnCtx) : Prop where
-  accounts : Posted call.source call.destination out final
+structure Effect (sr : Serialized) (out : ByteArray) (final : TxnCtx) (delta : Int := t.resizeDelta) : Prop where
+  accounts : Posted call.source call.destination out final delta
   bytes : FieldsUpdated sr.buffer out call.amount
   balances : ∃ src dst, final.accounts[call.source.arg.indexInTxn]? = some src ∧
     final.accounts[call.destination.arg.indexInTxn]? = some dst ∧
@@ -199,7 +215,7 @@ theorem entrypoint {sr : Serialized}
     ∃ last final, ExitsIn p 76 (p.initState cu mem r2).toMachine last ∧ last.getReg 0 = 0 ∧
       let out := sr.bufferAfter last.mem.input
       deserializeParameters AlignedInput.flatCfg (pullAccounts sr.regions instr t last.mem)
-        instr false sr.preLens out = (.ok (), final) ∧ call.Effect sr out final := by
+        instr false sr.preLens out = (.ok (), final) ∧ call.Effect sr out final mem.resizeDelta := by
   obtain ⟨sr', ok, layout⟩ := AlignedInput.serialize_call instr call.source call.destination call.authority
     call.accounts call.keyLimit call.programKey
   have eq := Except.ok.inj (ok.symm.trans serialized)
@@ -220,6 +236,7 @@ theorem entrypoint {sr : Serialized}
     call.sourceToken.lamports call.destToken.lamports call.authorityFits.1 call.authorityFits.2
     p mid code.transfer code.returnCode pc frames base (memEq ▸ input)
     (memEq ▸ budget) balance supply rest inv (amount ▸ enough)
+  rw [memEq] at posted
   rw [amount] at bytes money
   exact ⟨last, final, path.then_exit done, status, wrote, posted, bytes, money⟩
 
@@ -243,6 +260,7 @@ theorem execute (invoke : Invoker) (env : ExecEnv) (rp : ReadyProgram) (cu : Nat
   intro mem r2 input delta
   obtain ⟨last, final, exit, zero, wrote, effect⟩ := call.entrypoint ok code _ r2 mem input
     (delta ▸ budget) signed positive enough inv
+  rw [delta] at effect
   refine ⟨last, exit, ?_⟩
   rw [flat, bpfReturn_ok _ zero wrote]
   exact ⟨rfl, rfl, rfl, sr, _, ok, effect⟩

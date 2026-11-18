@@ -24,6 +24,20 @@ def holding (program mint : Pubkey) (a : Account) : Nat :=
 def total (program mint : Pubkey) (accounts : Array Account) : Nat :=
   AccountTable.total (holding program mint) accounts
 
+/-- The runtime marks the instructions sysvar in the last two bytes. Even
+for a 165-byte account, that store misses every field used to value holdings. -/
+theorem holding_mark (program mint : Pubkey) (a : Account) (index : Nat) :
+    holding program mint {a with data := storeLE a.data (a.data.size-2) (index%65536) 2} = holding program mint a := by
+  by_cases length : a.data.size = tokenAccountSize
+  · have n : a.data.size = 165 := length
+    have frame := ByteFrame.store a.data (a.data.size-2) (index%65536) 2
+    have state := frame.read 108 1 (by omega) (by unfold ByteFrame.span; omega)
+    have amount := frame.read amountOffset 8 (by unfold amountOffset; omega)
+      (by unfold ByteFrame.span amountOffset; omega)
+    have key := frame.slice_eq 0 32 (by omega) (by unfold ByteFrame.span; omega)
+    simp only [holding, mintOf?, storeLE_size, state, readU64LE_toNat, amount, key]
+  · simp [holding, mintOf?, length]
+
 /-- Facts that identify an account even if its amount changes. -/
 structure TokenAccount (a : Account) (program mint : Pubkey) : Prop where
   owned : a.owner = program

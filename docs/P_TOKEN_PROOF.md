@@ -1,9 +1,10 @@
 # P-token funds verification
 
-**Lean proves exact conservation from the loaded entrypoint through account
-writeback for a funded, positive, single-owner transfer in the flat ABI. It
-also proves that a signed zero transfer leaves the entire transaction context
-unchanged. The whole-program no-loss property remains open.**
+**At the top-level instruction boundary, Lean proves exact debit, credit and
+per-mint conservation for a funded, positive, single-owner transfer in the
+flat ABI. A signed zero transfer writes no token account. At bank commit,
+every failed transaction preserves every token-program-owned account. The
+whole-program no-loss property remains open.**
 
 The isolated branch is `proof/p-token-funds`. Its main-tree snapshot is
 `b0f962e`, including the earlier VM performance updates, transaction
@@ -81,6 +82,19 @@ loads and stores, and identifies their transaction slots through writeback.
 Every byte outside the two eight-byte fields is preserved. Both accounts
 keep their lamports, owner and executable flag. The key table and every other
 transaction account stay equal to their originals.
+
+### Dispatch and the instruction stack
+
+`OwnerTransfer.topLevel` and `OwnerTransfer.topLevel_zero` follow
+`executeTopLevel` through trace insertion, stack push, loader image
+selection, VM execution and the lamport check on pop. They require room
+for the top-level instruction, an empty incoming stack and an environment
+that selects the matching non-deprecated image. The runtime clears return
+data and can mark the instructions sysvar. Lean proves this two-byte sysvar
+write preserves holdings for every mint, even if that key is loaded. The
+positive receipt frames all other accounts relative to the start of BPF
+execution and gives the exact eight-byte write allowance for each endpoint.
+The zero result returns precisely the post-mark account table.
 
 ### Every failed transaction
 
@@ -165,6 +179,7 @@ example {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
 | Match loaded instruction words and compose bounded traces at a semantic cut point | `CodeBlock.Matches.fetch`, `sbpf_path`, `RunsTo.bind` |
 | Derive VM reads of nested or unaligned fields and four-word public keys | `BytesAt.nested`, `FlatInput.read_slice`, `Memory.ReadSlice.pubkey` |
 | Read the instruction length, bytes, and fresh signer flags relative to the actual account layout | `AlignedInput.serialize_call`, `AlignedInput.word_align8` |
+| Lift a balanced BPF result through loader dispatch, stack push and stack pop | `executeTopLevel_bpf_ok`, `TxnCtx.bpfTopLevel_agrees` |
 | Lift execution from VM initialization to a metered loader outcome | `bpfExecute_of_exits`, `bpfReturn_ok` |
 | Restrict a verified write footprint to account coordinates and retain an untouched field | `ByteFrame.extract`, `ByteFrame.keep` |
 | Derive the change in a table-wide total from two slots and a frame for other slots | `AccountTable.pair_le_total`, `AccountTable.total_after_two` |

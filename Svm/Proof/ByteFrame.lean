@@ -12,6 +12,11 @@ namespace ByteFrame
 
 def span (off width i : Nat) : Prop := off ≤ i ∧ i < off + width
 
+/-- A little-endian store, including a store partially outside the buffer. -/
+theorem store (b : ByteArray) (off value width : Nat) :
+    ByteFrame b (storeLE b off value width) (span off width) :=
+  ⟨storeLE_size .., fun i _ separate => getByte_storeLE_outside _ _ _ _ _ (by unfold span at separate; omega)⟩
+
 /-- Express the same frame with an allowed footprint in the observer's coordinates. -/
 theorem weaken {b out : ByteArray} {writes allowed : Nat → Prop} (f : ByteFrame b out writes)
     (covers : ∀ i < b.size, writes i → allowed i) : ByteFrame b out allowed :=
@@ -40,6 +45,15 @@ theorem keep {b out field : ByteArray} {writes : Nat → Prop} (f : ByteFrame b 
     BytesAt out off field :=
   h.of_frame (f.size_eq ▸ h.fits) fun i lo hi =>
     f.outside i (Nat.lt_of_lt_of_le hi h.fits) (disjoint i ⟨lo,hi⟩)
+
+/-- Every byte of a disjoint, in-bounds field is unchanged. -/
+theorem slice_eq {b out : ByteArray} {writes : Nat → Prop} (f : ByteFrame b out writes)
+    (off width : Nat) (room : off+width ≤ b.size) (disjoint : ∀ i, span off width i → ¬ writes i) :
+    out.extract off (off+width) = b.extract off (off+width) := by
+  let field := b.extract off (off+width)
+  have len : field.size = width := by simp [field, Nat.min_eq_left room]
+  have atField : BytesAt b off field := ⟨len ▸ room, by rw [len]⟩
+  simpa only [len] using (f.keep atField (len ▸ disjoint)).extract
 
 end ByteFrame
 end Svm

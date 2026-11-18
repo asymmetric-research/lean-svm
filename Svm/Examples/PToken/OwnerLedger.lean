@@ -17,8 +17,8 @@ variable {t : TxnCtx} {instr : InstrInfo} {call : OwnerTransfer t instr}
 
 /-- Recover both account-relative byte frames from the serialization that the
 VM actually used. -/
-theorem Effect.account_frames {sr : Serialized} {out : ByteArray} {final : TxnCtx}
-    (e : call.Effect sr out final) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr) :
+theorem Effect.account_frames {sr : Serialized} {out : ByteArray} {final : TxnCtx} {delta : Int}
+    (e : call.Effect sr out final delta) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr) :
     ByteFrame call.source.account.data (out.extract sourceDataOffset (sourceDataOffset+tokenAccountSize))
       (ByteFrame.span amountOffset 8) ∧
     ByteFrame call.destination.account.data (out.extract destDataOffset (destDataOffset+tokenAccountSize))
@@ -33,8 +33,8 @@ theorem Effect.account_frames {sr : Serialized} {out : ByteArray} {final : TxnCt
 
 /-- The actual result of writeback preserves every mint's total, including
 mints other than the transferred mint. -/
-theorem Effect.totals {sr : Serialized} {out : ByteArray} {final : TxnCtx}
-    (e : call.Effect sr out final) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr)
+theorem Effect.totals {sr : Serialized} {out : ByteArray} {final : TxnCtx} {delta : Int}
+    (e : call.Effect sr out final delta) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr)
     (mint : Pubkey) : Ledger.total call.program mint final.accounts = Ledger.total call.program mint t.accounts := by
   obtain ⟨sframe, dframe⟩ := e.account_frames serialized
   obtain ⟨src, dst, srcAt, dstAt, _, _, sum⟩ := e.balances
@@ -56,6 +56,26 @@ theorem Effect.totals {sr : Serialized} {out : ByteArray} {final : TxnCtx}
   · simp only [Ledger.holding, s.mintOf, d.mintOf, newS.mintOf, newD.mintOf, Option.some.injEq, same,
       ite_false, Nat.add_zero] at change
     exact change
+
+/-- The account-level receipt of a transfer. At each endpoint only the eight
+amount bytes may differ. Every other account is preserved in full. -/
+structure Receipt (call : OwnerTransfer t instr) (after : Array Account) : Prop where
+  source : ∃ data, after[call.source.arg.indexInTxn]? = some {call.source.account with data} ∧
+    ByteFrame call.source.account.data data (ByteFrame.span amountOffset 8) ∧
+    (readU64LE data amountOffset).toNat + call.amount.toNat = call.sourceBalance.toNat
+  destination : ∃ data, after[call.destination.arg.indexInTxn]? = some {call.destination.account with data} ∧
+    ByteFrame call.destination.account.data data (ByteFrame.span amountOffset 8) ∧
+    (readU64LE data amountOffset).toNat = call.destBalance.toNat + call.amount.toNat
+  other : ∀ i, call.source.arg.indexInTxn ≠ i → call.destination.arg.indexInTxn ≠ i → after[i]? = t.accounts[i]?
+
+theorem Effect.receipt {sr : Serialized} {out : ByteArray} {final : TxnCtx} {delta : Int}
+    (e : call.Effect sr out final delta) (serialized : serializeParameters AlignedInput.flatCfg t instr false = .ok sr) :
+    call.Receipt final.accounts := by
+  obtain ⟨sframe, dframe⟩ := e.account_frames serialized
+  obtain ⟨src, dst, srcAt, dstAt, debit, credit, _⟩ := e.balances
+  obtain rfl := Option.some.inj (srcAt.symm.trans e.accounts.source)
+  obtain rfl := Option.some.inj (dstAt.symm.trans e.accounts.destination)
+  exact ⟨⟨_, e.accounts.source, sframe, debit⟩, ⟨_, e.accounts.destination, dframe, credit⟩, e.accounts.other⟩
 
 /-- Holds whenever the balances of the transaction's accounts for this mint
 fit in its 64-bit supply. The remainder is determined by the other slots. -/

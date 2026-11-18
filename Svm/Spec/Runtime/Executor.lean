@@ -219,6 +219,22 @@ def deprecatedLoaderUnits : Nat := 1140
 /-- Compute budget program cost (`DEFAULT_COMPUTE_UNITS`). -/
 def computeBudgetUnits : Nat := 150
 
+/-- Select the account containing a BPF program's ELF. An upgradeable program
+uses its program-data account and cannot execute an image deployed in this slot. -/
+def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Account :=
+  if prog.owner = Pubkey.bpfLoaderUpgradeable then
+    match LoaderState.decode prog.data with
+    | some (.program pd) =>
+      match env.executableAccount t pd with
+      | none => none
+      | some pda =>
+        if pda.data.size < programdataMetadataSize then none
+        else match LoaderState.decode pda.data with
+          | some (.programData slot _) => if slot ≥ env.slot then none else some pda
+          | _ => none
+    | _ => none
+  else some prog
+
 /-- Firedancer `fd_bpf_loader_program_execute`. -/
 def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) : InstrOutcome := Id.run do
@@ -240,22 +256,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
     | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
     | .ok cu => return unsupported cu
   let isDeprecated := prog.owner = Pubkey.bpfLoaderDeprecated
-  -- An upgradeable program executes the ELF of its program-data account,
-  -- which must not have been (re)deployed in the current slot.
-  let progdata? : Option Account ←
-    if prog.owner = Pubkey.bpfLoaderUpgradeable then
-      match LoaderState.decode prog.data with
-      | some (.program pd) =>
-        match env.executableAccount t pd with
-        | none => pure none
-        | some pda =>
-          if pda.data.size < programdataMetadataSize then pure none
-          else match LoaderState.decode pda.data with
-            | some (.programData slot _) => pure (if slot ≥ env.slot then none else some pda)
-            | _ => pure none
-      | _ => pure none
-    else pure (some prog)
-  let some progdata := progdata? | return unsupported cu
+  let some progdata := env.bpfImage? t prog | return unsupported cu
   let some rp := env.programLoader progdata | return unsupported cu
   return bpfExecute invoke env t instr cu rp isDeprecated
 

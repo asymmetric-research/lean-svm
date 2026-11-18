@@ -1,4 +1,5 @@
 import Svm.Proof.StatusCache
+import Svm.Proof.Memory
 
 /-!
 # Durable nonces are used once
@@ -123,11 +124,6 @@ theorem storedNonce_value {acct : Account} {a : Pubkey} {d : ByteArray}
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
   obtain ⟨_, _, _, rfl⟩ := h
   rfl
-
-theorem storeLE_size (b : ByteArray) (off v n : Nat) : (storeLE b off v n).size = b.size := by
-  induction n generalizing b off v with
-  | zero => rfl
-  | succ n ih => simp [storeLE, ih]
 
 theorem copySlice_prefix (src dest : ByteArray) :
     src.copySlice 0 dest 0 src.size = src ++ dest.extract src.size dest.size := by

@@ -10,7 +10,23 @@ structure ResolvedAccount (t : TxnCtx) where
   keyAt : t.keys[arg.indexInTxn]? = some key
   accountAt : t.accounts[arg.indexInTxn]? = some account
 
+/-- The same transaction keys and the same account values at the positions
+visible to an instruction. Unrelated slots can have changed. -/
+structure TxnCtx.AgreesOn (before after : TxnCtx) (instr : InstrInfo) : Prop where
+  keys : after.keys = before.keys
+  slot : ∀ arg ∈ instr.accounts, after.accounts[arg.indexInTxn]? = before.accounts[arg.indexInTxn]?
+
+theorem TxnCtx.AgreesOn.of_tables {before after : TxnCtx} (instr : InstrInfo)
+    (keys : after.keys = before.keys) (accounts : after.accounts = before.accounts) : before.AgreesOn after instr :=
+  ⟨keys, fun _ _ => accounts ▸ rfl⟩
+
 namespace ResolvedAccount
+
+/-- Carry a resolved reference through a push or metadata update. No key or
+account lookup is assumed for slots outside the instruction. -/
+def transport {t t' : TxnCtx} {instr : InstrInfo} (a : ResolvedAccount t)
+    (view : t.AgreesOn t' instr) (member : a.arg ∈ instr.accounts) : ResolvedAccount t' :=
+  ⟨a.arg, a.key, a.account, view.keys ▸ a.keyAt, (view.slot a.arg member).trans a.accountAt⟩
 
 theorem index_lt {t : TxnCtx} (a : ResolvedAccount t) (limit : t.keys.size ≤ 256) :
     a.arg.indexInTxn < 256 :=
