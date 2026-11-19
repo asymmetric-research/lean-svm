@@ -70,6 +70,12 @@ structure Program where
   isSyscall : U32 → Bool
   /-- Feature `virtual_address_space_adjustments`. -/
   vasAdjust : Bool
+  /-- Every word of `text`, decoded on first use and then kept with the
+  program (an execution aid: the semantics read `text`; see `stepFast`).
+  Lazy, so that checking a program that is not run costs nothing. -/
+  decoded : Thunk (Array (Option Instr)) :=
+    Thunk.mk fun _ => text.map fun w => decode version (RawInstr.ofWord w)
+  decoded_eq : decoded.get = text.map (fun w => decode version (RawInstr.ofWord w)) := by rfl
 
 namespace Program
 
@@ -300,21 +306,146 @@ def step (p : Program) (s : VmState) : StepResult :=
       | none => .fault .unsupportedInstruction { s with cu }
       | some i => (exec p s.toMachine i).withCu s.toMachine cu
 
-/-! `step` is compiled as `stepFast`, which differs for store instructions
-only: `step` keeps the state before the instruction for the fault case, so
-the memory has two owners as `exec` writes to it and every store copies
-a whole buffer.  A store can only fault before it writes; `stepFast` checks
-that first and then gives up the old state, so that the buffer is written in
-place. -/
+/-! ## Compiled form
+
+`step` keeps the state before the instruction for the fault case, so as
+`exec` runs the machine has two owners, and every register or memory write
+copies the register vector or a whole memory buffer.  `step` is compiled
+as `stepFast`, which avoids both:
+
+* a store can only fault before it writes; `stepFast` checks that first and
+  then gives up the old state, so that the buffer is written in place;
+* other instructions run through `execFast`, which is `exec` except that a
+  fault hands back the machine it was given (`execFast_eq`), so the caller
+  need not keep its own reference;
+* the instruction is fetched from `Program.decoded`, decoded once per
+  program, not decoded from `text` at every step (`decoded_getElem?`). -/
+
+theorem Program.decoded_getElem? (p : Program) (pc : Nat) :
+    p.decoded.get[pc]? = p.text[pc]?.map fun w => decode p.version (RawInstr.ofWord w) := by
+  rw [p.decoded_eq, Array.getElem?_map]
+
+/-- `ExecResult` with the machine to report on a fault. -/
+inductive ExecResultF where
+  | next (m : Machine)
+  | syscall (key : U32) (m : Machine)
+  | exit (m : Machine)
+  | fault (f : Fault) (m : Machine)
+
+/-- An `ExecResult` with `m` as the machine of a fault. -/
+def ExecResult.keep (m : Machine) : ExecResult → ExecResultF
+  | .next m' => .next m'
+  | .syscall key m' => .syscall key m'
+  | .exit m' => .exit m'
+  | .fault f => .fault f m
+
+/-- `ExecResultF.withCu` is `ExecResult.withCu` (`withCu_keep`). -/
+def ExecResultF.withCu : ExecResultF → Nat → StepResult
+  | .next m, cu => .next { m with cu }
+  | .syscall key m, cu => .syscall key { m with cu }
+  | .exit m, cu => .exit { m with cu }
+  | .fault f m, cu => .fault f { m with cu }
+
+theorem withCu_keep (r : ExecResult) (m : Machine) (cu : Nat) :
+    (r.keep m).withCu cu = r.withCu m cu := by
+  cases r <;> rfl
+
+/-- `exec`, with a fault reporting the input machine (`execFast_eq`).
+Every fault arm returns `m` before anything is written to it, so `m` is
+used once on every path. -/
+def execFast (p : Program) (m : Machine) : Instr → ExecResultF
+  | .alu w op d src =>
+    match aluEval p.version w op src.isImm (m.getReg d) (src.sx m) with
+    | .ok x => .next ((m.setReg d x).advance)
+    | .error f => .fault f m
+  | .neg w d => .next ((m.setReg d (negEval w (m.getReg d))).advance)
+  | .pqr w op d src =>
+    match pqrEval w op (m.getReg d) (src.sx m) (src.zx m) with
+    | .ok x => .next ((m.setReg d x).advance)
+    | .error f => .fault f m
+  | .hor64 d imm => .next ((m.setReg d (m.getReg d ||| (zx32 imm <<< 32))).advance)
+  | .lddw d lo =>
+    match p.text[m.pc + 1]? with
+    | none => .fault .executionOverrun m
+    | some w2 =>
+      .next ((m.setReg d (zx32 lo ||| (zx32 (RawInstr.ofWord w2).imm <<< 32))).advance 2)
+  | .endian big d bits =>
+    match endianEval big bits (m.getReg d) with
+    | .ok x => .next ((m.setReg d x).advance)
+    | .error f => .fault f m
+  | .load sz d src off =>
+    let vaddr := m.getReg src + sx16 off
+    match m.mem.translate p.memCfg vaddr sz.bytes false with
+    | none => .fault (.accessViolation vaddr sz.bytes false) m
+    | some l => .next ((m.setReg d (m.mem.load l sz.bytes)).advance)
+  | .store sz d off src =>
+    let vaddr := m.getReg d + sx16 off
+    let mem := m.mem.growForWrite p.memCfg vaddr sz.bytes
+    match mem.translate p.memCfg vaddr sz.bytes true with
+    | none => .fault (.accessViolation vaddr sz.bytes true) m
+    | some l => .next ((m.setMem (mem.store l sz.bytes (src.sx m))).advance)
+  | .ja off => .next (m.setPc (jumpTarget m.pc off))
+  | .jmp w c d src off =>
+    let taken :=
+      match w with
+      | .w64 => c.eval (m.getReg d) (src.sx m)
+      | .w32 => c.eval32 (lo32 (m.getReg d)) (lo32 (src.sx m))
+    .next (if taken then m.setPc (jumpTarget m.pc off) else m.advance)
+  | .call src imm =>
+    if p.version.staticSyscalls then
+      if src.val = 0 then
+        if p.isSyscall imm then .syscall imm m.advance else .fault .unsupportedInstruction m
+      else if src.val = 1 then
+        let target : Int := (m.pc : Int) + imm.toInt32.toInt + 1
+        if target < 0 ∨ target ≥ (p.text.size : Int) then .fault .unsupportedInstruction m
+        else
+          match pushFrame p m with
+          | .ok m' => .next (m'.setPc target.toNat)
+          | .error f => .fault f m
+      else .fault .unsupportedInstruction m
+    else if p.isSyscall imm then .syscall imm m.advance
+    else if imm = entrypointHash then
+      match pushFrame p m with
+      | .ok m' => .next (m'.setPc p.entryPc)
+      | .error f => .fault f m
+    else
+      let target := (pchashInverse imm).toNat
+      if target ≥ p.text.size ∨ !p.isCalldest target then .fault .unsupportedInstruction m
+      else
+        match pushFrame p m with
+        | .ok m' => .next (m'.setPc target)
+        | .error f => .fault f m
+  | .callx d src imm =>
+    match pushFrame p m with
+    | .error f => .fault f m
+    | .ok m' =>
+      let vaddr :=
+        if p.version.callxUsesSrcReg then m.getReg src
+        else if p.version.callxUsesDstReg then m'.getReg d
+        else m'.getReg ⟨imm.toNat % 16, Nat.mod_lt _ (by decide)⟩
+      let region := (vaddr >>> 32).toNat
+      let target := ((vaddr &&& 0xffffffff) - UInt64.ofNat p.textOff).toNat / 8
+      if region ≠ 1 ∨ target ≥ p.text.size then .fault .callOutsideTextSegment m
+      else .next (m'.setPc target)
+  | .exit =>
+    match m.frames with
+    | [] => .exit m
+    | f :: rest =>
+      let m := (((((m.setReg 6 f.r6).setReg 7 f.r7).setReg 8 f.r8).setReg 9 f.r9).setReg 10 f.r10)
+      .next ((m.setFrames rest).setPc (f.pc + 1))
+
+theorem execFast_eq (p : Program) (m : Machine) (i : Instr) :
+    execFast p m i = (exec p m i).keep m := by
+  cases i <;> simp only [execFast, exec] <;> (repeat' split) <;> rfl
 
 def stepFast (p : Program) (s : VmState) : StepResult :=
   match s.cu with
   | 0 => .fault .exceededMaxInstructions s
   | cu + 1 =>
-    match p.text[s.pc]? with
+    match p.decoded.get[s.pc]? with
     | none => .fault .executionOverrun { s with cu }
-    | some w =>
-      match decode p.version (RawInstr.ofWord w) with
+    | some di =>
+      match di with
       | none => .fault .unsupportedInstruction { s with cu }
       | some (.store sz d off src) =>
         let vaddr := s.getReg d + sx16 off
@@ -327,7 +458,7 @@ def stepFast (p : Program) (s : VmState) : StepResult :=
           -- Give up the state's reference to the memory before writing.
           let s : VmState := { s with mem := Memory.empty, cu }
           .next { s with mem := mem.store l sz.bytes v, pc }
-      | some i => (exec p s.toMachine i).withCu s.toMachine cu
+      | some i => (execFast p s.toMachine i).withCu cu
 
 @[csimp] theorem step_eq_stepFast : @step = @stepFast := by
   funext p s
@@ -335,15 +466,15 @@ def stepFast (p : Program) (s : VmState) : StepResult :=
   cases s.cu with
   | zero => rfl
   | succ cu =>
-    simp only
+    simp only [Program.decoded_getElem?]
     cases p.text[s.pc]? with
     | none => rfl
     | some w =>
-      simp only
+      simp only [Option.map_some]
       cases decode p.version (RawInstr.ofWord w) with
       | none => rfl
       | some i =>
-        cases i <;> first | rfl | skip
+        cases i <;> first | (simp only [execFast_eq, withCu_keep]; done) | skip
         simp only [exec]
         split <;> simp_all [ExecResult.withCu, Machine.setMem, Machine.advance, Machine.setPc]
 
@@ -377,6 +508,32 @@ def runFuel {σ : Type} (p : Program) (h : SyscallHandler σ) : Nat → VmState 
       -- Firedancer: `cu = fd_ulong_min( cu_req, cu )`.
       | .ok s'' env' => runFuel p h fuel { s'' with cu := min s''.cu s'.cu } env'
       | .error f s'' env' => .fault f { s'' with cu := min s''.cu s'.cu } env'
+
+/-- `runFuel` as compiled (`runFuel_eq_runFuelFast`).  `runFuel` reads
+`s'.cu` after the syscall handler returns, so the state before the syscall
+stays alive during the handler and every buffer the handler writes is
+copied; here the units are read first and the state is handed over (the
+handler's writes then go in place, see `Sys.writeBytesFast`). -/
+def runFuelFast {σ : Type} (p : Program) (h : SyscallHandler σ) : Nat → VmState → σ → Outcome σ
+  | 0, s, env => .fault .exceededMaxInstructions { s with cu := 0 } env
+  | fuel + 1, s, env =>
+    match step p s with
+    | .next s' => runFuelFast p h fuel s' env
+    | .exit s' => .exit s' env
+    | .fault f s' => .fault f s' env
+    | .syscall key s' =>
+      let cu := s'.cu
+      match h key s' env with
+      | .ok s'' env' => runFuelFast p h fuel { s'' with cu := min s''.cu cu } env'
+      | .error f s'' env' => .fault f { s'' with cu := min s''.cu cu } env'
+
+@[csimp] theorem runFuel_eq_runFuelFast : @runFuel = @runFuelFast := by
+  funext σ p h fuel
+  induction fuel with
+  | zero => rfl
+  | succ fuel ih =>
+    funext s env
+    simp only [runFuel, runFuelFast, ih]
 
 /-- Run to completion.  Every step consumes a compute unit, so `cu + 1`
 steps suffice. -/

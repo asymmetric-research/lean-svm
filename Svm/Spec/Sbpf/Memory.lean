@@ -168,6 +168,32 @@ def setBytes (m : Memory) (r : RegionId) (b : ByteArray) : Memory :=
   | .heap => { m with heap := b }
   | .input i => { m with input := m.input.modify i fun x => { x with data := b } }
 
+/-- Copy `b` into region `r` at `off`, written out per region so that the
+buffer is updated in place when `m` is not shared (`copyInto_eq`). -/
+def copyInto (m : Memory) (r : RegionId) (off : Nat) (b : ByteArray) : Memory :=
+  match r with
+  | .unmapped | .rodata => m
+  | .stack => { m with stack := b.copySlice 0 m.stack off b.size }
+  | .heap => { m with heap := b.copySlice 0 m.heap off b.size }
+  | .input i => { m with input := m.input.modify i fun x => { x with data := b.copySlice 0 x.data off b.size } }
+
+theorem copyInto_eq (m : Memory) (r : RegionId) (off : Nat) (b : ByteArray) :
+    m.copyInto r off b = m.setBytes r (b.copySlice 0 (m.bytes r) off b.size) := by
+  cases r with
+  | input i =>
+    simp only [copyInto, setBytes, bytes]
+    congr 1
+    apply Array.ext (by simp)
+    intro j hj _
+    simp only [Array.getElem_modify]
+    split
+    · next h =>
+      subst h
+      have hi : i < m.input.size := by simpa using hj
+      simp [Array.getElem?_eq_getElem hi]
+    · rfl
+  | _ => rfl
+
 /-- Firedancer: `fd_vm_get_input_mem_region_idx`.  The first sub-region
 whose reserved address range ends after `offset`, else the last one. -/
 def inputIdx (m : Memory) (offset : Nat) : Nat :=

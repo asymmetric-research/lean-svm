@@ -723,6 +723,23 @@ def load (cfg : Config) (b : ByteArray) : Except ElfError Loaded := do
 def Loaded.textWords (l : Loaded) : Array UInt64 :=
   (Array.range l.textCnt).map fun i => rd64 l.image (l.textAt + 8 * i) 8
 
+/-- `rd64 b off 8` unrolled (`rd64_eight`), without the eight recursive
+calls per word. -/
+def rd64Word (b : ByteArray) (off : Nat) : UInt64 :=
+  let g (k : Nat) : UInt64 := (byteAt b (off + k)).toUInt64
+  g 0 + 256 * (g 1 + 256 * (g 2 + 256 * (g 3 + 256 * (g 4 + 256 * (g 5 + 256 * (g 6 + 256 * (g 7 + 256 * 0)))))))
+
+theorem rd64_eight (b : ByteArray) (off : Nat) : rd64 b off 8 = rd64Word b off := by
+  simp only [rd64, rd64Word, Nat.add_assoc, Nat.add_zero]
+
+/-- `Loaded.textWords` as compiled (`textWords_eq_textWordsFast`). -/
+def Loaded.textWordsFast (l : Loaded) : Array UInt64 :=
+  (Array.range l.textCnt).map fun i => rd64Word l.image (l.textAt + 8 * i)
+
+@[csimp] theorem textWords_eq_textWordsFast : @Loaded.textWords = @Loaded.textWordsFast := by
+  funext l
+  simp only [Loaded.textWords, Loaded.textWordsFast, rd64_eight]
+
 end Svm.Elf
 
 namespace Svm.Elf
