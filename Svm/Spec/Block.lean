@@ -332,10 +332,10 @@ def slotHistoryBit (data : ByteArray) (words slot : Nat) (value : Bool) : ByteAr
   let byte := data.get! i
   data.set! i (if value then byte ||| mask else byte &&& ~~~mask)
 
-/-- Firedancer `fd_sysvar_slot_history_update`: mark the slot as processed
-and the slots skipped since the last one as not.  `none` if the sysvar is
-malformed. -/
-def updateSlotHistory (b : SlotBank) : Option SlotBank := do
+/-- The slot history account after this slot: the slot is marked as
+processed and the slots skipped since the last one as not.  `none` if the
+sysvar is malformed. -/
+def slotHistoryAccount (b : SlotBank) : Option Account := do
   let fresh : Account :=
     -- `SlotHistory::default()`: slot 0 is set, the next slot is 1.
     let d := zeros slotHistorySize
@@ -362,7 +362,7 @@ def updateSlotHistory (b : SlotBank) : Option SlotBank := do
       let d := storeLE d (9 + 8 * slotHistoryWords) slotHistoryMaxEntries 8
       pure (storeLE d (17 + 8 * slotHistoryWords) 0 8)
   let words := loadLE d 1 8
-  if words = 0 then return b.putTracked Pubkey.sysvarSlotHistory (b.toppedUp { acc with data := d })
+  if words = 0 then return { acc with data := d }
   if words * 8 + 25 > d.size then none
   let footer := 9 + 8 * words
   let next := loadLE d (footer + 8) 8
@@ -372,7 +372,11 @@ def updateSlotHistory (b : SlotBank) : Option SlotBank := do
     else (List.range (b.slot - next)).foldl (init := d) fun d i => slotHistoryBit d words (next + i) false
   let d := slotHistoryBit d words b.slot true
   let d := storeLE d (footer + 8) ((b.slot + 1) % 2 ^ 64) 8
-  return b.putTracked Pubkey.sysvarSlotHistory (b.toppedUp { acc with data := d })
+  return { acc with data := d }
+
+/-- Firedancer `fd_sysvar_slot_history_update`. -/
+def updateSlotHistory (b : SlotBank) : Option SlotBank :=
+  b.slotHistoryAccount.map fun a => b.putTracked Pubkey.sysvarSlotHistory (b.toppedUp a)
 
 /-- The leader of the slot, from the leader schedule of its epoch. -/
 def leader (b : SlotBank) : Option VoteStake :=
