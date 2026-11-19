@@ -23,13 +23,12 @@ For a positive transfer between distinct accounts, the arithmetic bound
 comes from the mint's complete initial holder inventory. The history theorem
 carries that accounting forward as new holders receive tokens.
 
-**Still open.** Successful checked transfers, delegate and multisig paths,
-authority aliases, segmented or directly mapped inputs, mint and burn
-instructions, wrapped SOL and closure all need execution proofs. The supply
-invariant also needs a proof from initialization. Successful transactions that include other instruction classes or CPI,
-and slot boundaries, extend beyond the history theorem.
-Deployment identity and validator equivalence are separate verification steps.
-[Detailed obligations](#outstanding-proof-work)
+**Still open.** For the six transfer, mint and burn instructions, the next
+step is to prove which bank accounts receive the values in the executor's
+writeback buffer for every admitted account layout. The whole-program theorem
+also needs to establish supply and wrapped SOL backing at initialization and
+preserve them through the remaining instructions, memory modes, successful CPI
+and slot transitions. [Remaining proof steps](#outstanding-proof-work)
 
 Run `scripts/check_p_token.sh` from the repository root to check the Lean
 proofs, audit their axioms, and run the binary regressions. The stricter
@@ -495,23 +494,80 @@ The diagnostic harness can print the instructions for a concrete transfer.
 
 ## Outstanding proof work
 
-The two rejection prefixes reach handlers that call logging code. Extending
-the trace through those calls, error translation, and the instruction outcome
-would give an end-to-end rejection theorem. Self-transfers with a separate
-signing owner reach bank commit. Execution paths where the authority also
-aliases a token account remain open.
+### From the six instruction proofs to bank balances
 
-Checked transfers, delegation, multisig and alternative authority checks
-still need a record-to-bank refinement on their general execution paths.
-Segmented and directly mapped inputs require further execution proofs. For
-segmented layouts, each argument's descriptor must be tied to its transaction
-slot. Translation uses current data length, while a growing write also uses
-reserved capacity. The account frame must then pass through `pullAccounts`
-for the affected descriptors.
+`FundsInstruction.executed` identifies the buffer consumed by successful
+deserialization. The next theorem must relate values in that buffer to named
+accounts in the returned transaction context and the committed bank. [Combined executor theorem](../examples/p-token/Carlo/RuntimeFunds.lean)
 
-A whole-program result additionally requires minting, burning, wrapped SOL
-and account closure, initialization of supply and backing invariants, and
-preservation across histories with other successful instruction classes or
-CPI, and across slot boundaries. The machine-readable list
-is in `examples/p-token/manifest.json`. Production-validator equivalence and
-deployed-artifact identity remain separate obligations.
+1. **Resolve every instruction position to a transaction slot.** Generalize
+   `AlignedInput.serialize_three` by following the serializer's first-seen
+   table over an arbitrary admitted account list. Show that each parsed record
+   describes the account and key at `indexInTxn`. The 256-key bound justifies
+   the serializer's `indexInTxn % 256` lookup. Duplicates must resolve to the
+   first full record for their slot, and distinct full records must occupy
+   disjoint byte ranges. The same proof must cover an authority sharing either
+   endpoint, all three roles sharing one slot, and extra multisig signers. [Account references](../Svm/Proof/AccountRefs.lean) · [Aligned input](../Svm/Proof/AlignedInput.lean)
+2. **Prove what writeback changes in each slot.** Derive the permitted byte
+   changes from each handler's VM writes. Generalize the flat deserializer
+   lemmas to show that it applies each changed record once and skips every
+   duplicate. Identify the resulting data, length, owner and lamports.
+   Prove that every byte and metadata field outside the instruction's effects
+   survives, including on other loaded accounts. [Aligned output](../Svm/Proof/AlignedOutput.lean) · [Byte frames](../Svm/Proof/ByteFrame.lean)
+3. **Apply the handler proofs to the VM on main.** Port them to main's executor
+   or prove that the two VMs agree on the instructions, metering, syscalls
+   and memory effects used by these runs. Give a kernel-checked proof that
+   loading and relocating the pinned ELF under the stated features yields the
+   required code and read-only data in the `ReadyProgram` selected at dispatch.
+   The current executable check on main verifies the owner-transfer and
+   self-transfer code predicates. [Program loader](../Svm/Spec/Runtime/ProgramLoad.lean) · [Loaded-image check](../scripts/p_token/CheckLoaded.lean)
+4. **Prove the bank effect for each of the six instructions.** Tie the mint,
+   owner, delegate allowance and multisig threshold to the resolved accounts
+   and their effective signer and writable privileges. Include allowance
+   updates and the burn handler's system-owner and incinerator exceptions.
+   Use `SupplyAccounted.pair_bound` for distinct holders of the same non-native
+   mint and `SupplyAccounted.balance_le_issued` for mint and
+   burn. Count a self-transfer's holder once. Carry the exact changes for the
+   submitted amount through `executeTopLevel`, `executeTxn` and `SlotBank.commit`,
+   preserving all token accounts outside those effects. [Transfer bound](../Svm/Examples/PToken/LedgerTransfer.lean) · [Mint and burn bound](../Svm/Examples/PToken/BankLedger.lean)
+
+### From bank balances to the whole-program theorem
+
+* **Segmented and directly mapped inputs.** Prove the same slot and writeback
+  results for segmented copied data and for direct mapping. Tie each account
+  descriptor to its physical slot. Reads must fit the current data length.
+  A growing store must satisfy writability, reserved-capacity and allocation
+  bounds. Follow the resulting bytes and lengths through `pullAccounts` and
+  deserialization. [Memory translation](../Svm/Proof/Memory.lean) · [Account regions](../Svm/Spec/Runtime/AccountRegions.lean)
+* **Supply from initialization and all instruction tags.** Use the account
+  lifecycle to prove that a new non-native mint starts with zero supply and
+  no positive holders. Maintain a complete inventory as accounts open, close
+  or are reused, counting frozen and unloaded holders once per bank key.
+  Update issued supply on mint and burn. For approve, revoke, set-authority
+  and freeze/thaw, prove authorization, the exact permission change and
+  preservation of holdings. Cover the remaining dispatch cases, including multisig
+  initialization, conversions, p-token's own batch instruction, truncated
+  inputs and unknown tags. Prove the effect or rejection of each. [Instruction coverage](#comparison-with-carlos-branch) · [Bank accounting](../Svm/Examples/PToken/BankLedger.lean)
+* **Wrapped SOL and closure.** Show that a live native account's lamports
+  cover its recorded reserve plus its token amount. A direct lamport deposit
+  can leave a surplus until `SyncNative` restores equality. Prove the bank
+  effects of native transfers, excess-lamport withdrawals and unwrap under
+  the supported rent parameters. For close, derive the bound for the exact
+  lamport credit to the recipient, account for deletion at zero lamports, and
+  prove that non-native closure requires a zero token balance. [Backing and closure arithmetic](../Svm/Examples/PToken/Accounting.lean)
+* **Mixed transactions and slot boundaries.** Compose the effects through
+  other programs' instructions and successful cross-program invocations,
+  including inherited signer privileges and validated program-derived signers.
+  Reuse `failed_txn_accounts` for every transaction error. Extend
+  `executeBlockTxns_preserves` beyond
+  its `CoveredTxn` premise and through slot preparation and finalization.
+  Starting from an accounted bank, every committed token debit or credit must
+  have an authorized cause, and each non-native mint's holdings must sum to its
+  current issued supply. [History theorem](../Svm/Examples/PToken/History.lean)
+
+**Rejection and deployment claims.** To establish the exact insufficient-funds
+and missing-signature errors, follow `rejection_guards` through logging and
+runtime error translation. Rollback already covers every returned transaction
+error. A claim about mainnet also requires deployed-image identity and
+equivalence to the production validator for the execution modes in scope.
+[Rejection prefixes](../Svm/Examples/PToken/OwnerTransfer.lean) · [Coverage manifest](../examples/p-token/manifest.json)
