@@ -19,3 +19,9 @@ import Svm.Proof.InstructionHistory
 import Svm.Proof.BankHistory
 import Svm.Proof.Conservation
 import Svm.Proof.Replay
+import Svm.Proof.Access
+import Svm.Proof.Foreign
+import Svm.Proof.ReplayFooter
+import Svm.Proof.Inv
+import Svm.Proof.Keeps.Txn
+import Svm.Proof.NonceSuccess
