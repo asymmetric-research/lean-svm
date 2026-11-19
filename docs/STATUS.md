@@ -194,29 +194,31 @@ its programs do; and a failed transaction changes nothing but those two
 account of a builtin program or a sysvar, unless that key is its fee payer
 or nonce account (`commit_reserved`).
 
-Properties of execution (`Svm/Proof/Inv.lean`, `Svm/Proof/Keeps/`): a
-property of the accounts and keys that survives every store the account
-rules allow survives executing an instruction (`executeInstr_keeps`), for
-every program: the builtins, sBPF code with all 40 syscalls, and nested
-invocations (by induction on the free depth of the instruction stack).  A
-store is allowed (`Just`) if it leaves the account's data and owner alone
-and takes no lamports from it, or the account's owner is the running
+Properties of execution (`Svm/Proof/Exec/`): a property of the accounts
+and keys that survives every store the account rules allow
+(`AccountInv`, `Svm/Proof/Exec/Rules.lean`) survives executing an
+instruction (`executeInstr_keeps`), for every program: the builtins, sBPF
+code with all 40 syscalls, and nested invocations (by induction on the
+free depth of the instruction stack).  A store is allowed (`AllowedStore`)
+if it leaves the account's data and owner alone and takes no lamports
+from it, or the account's owner is the running
 program (the program of the instruction on top of the instruction stack)
 and the owner is changed only on zeroed data, or it is the instructions
 sysvar.  The executable flag is not covered.
 
 The proofs follow the code.  `derive_inv f` states and proves the lemma
 for one function from the lemmas of the functions it calls
-(`tools/keeps/` lists them for a file).  Written by hand are the places
-that write the account table: the four account operations, whose checks
-give the justification, and seven writes that bypass them (the nonce
-state, the vote state and its zeroing, program bytes, the loader state,
-the executable flag, the index in the instructions sysvar), each shown to
-follow an ownership check on the same state; the system program's stores
-also carry what they write.  The account operations are
-given an instruction; that it is the one on top of the stack is carried as
-a hypothesis through each program and discharged where the executor pushes
-it.  Three uses:
+(`tools/derive/derive.py` writes them for a file).  Written by hand are
+the places that write the account table: the four account operations,
+whose checks give the justification, and seven writes that bypass them
+(the nonce state, the vote state and its zeroing, program bytes, the
+loader state, the executable flag, the index in the instructions sysvar),
+each shown to follow an ownership check on the same state.  The system
+program's code is part of the runtime, so its data changes are also
+described exactly (`SystemWrite`), which the nonce proof uses.  The
+account operations are given an instruction; that it is the one on top of
+the stack (`Running`) is carried as a hypothesis through each program and
+discharged where the executor pushes it.  Three uses:
 
 * **Only the owning program changes an account**
   (`runInstructions_steps`): the execution of a transaction is a sequence
@@ -237,7 +239,7 @@ active (it is not on mainnet).  With it, account data is written through
 VM memory (`pullAccounts`) and the statements need that the VM does not
 write read-only regions, which is not proved; without it serialization
 creates no account regions (`Serialize.run_regions`) and no syscall
-changes the region table (`Svm/Proof/Keeps/Regions.lean`).
+changes the region table (`Svm/Proof/Exec/Regions.lean`).
 For the bank after commit (`SlotBank.commit_changed`): if a funded account
 of a transaction comes out with other data or another owner or with fewer
 lamports, then at some point of the execution its owner was the running
@@ -255,7 +257,7 @@ nonce account in that state:
 * a successful one, because its first instruction advanced the nonce and
   nothing its later instructions do brings the old value back
   (`nonce_txn_spent`).  The argument
-  (`Svm/Proof/Keeps/Nonce.lean`): only the owner writes an account, so as
+  (`Svm/Proof/Exec/Nonce.lean`): only the owner writes an account, so as
   long as the account is system-owned only the system program does, and
   everything the system program writes into an account is known (the same
   data, zeros into an empty account, or a nonce state: uninitialized, with
@@ -274,10 +276,12 @@ the system program's account is owned by it (so the system program's key
 runs the builtin, not sBPF code); the blockhash queue is not empty;
 execution met no modelling gap.  Both cases assume the 32-byte length of a
 SHA-256 digest.  Not proved: that the nonce stays spent as later
-transactions and blocks run (the rule `nonceRule` that carries the
+transactions and blocks run (the rule `nonceKept_inv` that carries the
 successful case through a transaction's instructions does not depend on
 which transaction runs, so it is the natural start), which also needs that
-no later blockhash's durable nonce equals a spent one.  No
+no later blockhash's durable nonce equals a spent one.  The gap and the
+steps to close it are written up at the top of
+`Svm/Proof/NonceSuccess.lean`.  No
 fixture exercises the status cache (Firedancer's harnesses run without
 one); `svm-test mainnet-dup` runs a real block with every transaction
 included twice and requires that no copy is executed (1552 copies in two
@@ -285,17 +289,28 @@ blocks: 1394 rejected as already processed, 158 by their used nonce).
 Signatures are not verified: the first keys of a message are taken to have
 signed.
 
-Proof library (`Svm/Proof/Inv.lean`, `Svm/Proof/Lib/`): the proofs above
-are built from a few reusable pieces.  For programs in
-`ExceptT ε (StateM σ)`: `Inv P m` (every run keeps `P`), `InvAt P s m`
-(the same from one state, for a write that follows a check on that
-state), `OkAt Q s m` (what a successful run establishes), each with rules
-that follow `do` blocks, the tactic `inv_auto` and the commands
-`derive_inv` / `derive_inv_for`.  For `Except`: `Post Q m`
-(`Lib/Post.lean`), with a loop invariant rule.  Byte-level facts:
-`Lib/Bytes.lean` (all-zero data, copies), `Lib/NonceState.lean` (where the
-fields of a nonce state are, for what `encode` writes and what `decode`
-accepts; the byte reader), `Lib/Array.lean`.
+Proof library: the proofs above are built from a few reusable layers.
+
+* `Svm/Proof/Lib/StateLogic.lean`: a program logic for
+  `ExceptT ε (StateM σ)`, with no Solana in it.  `Wp m s Φ` (the result
+  and final state of a run satisfy `Φ`) is the core; `Inv P m` (every run
+  keeps `P`), `InvAt P s m` (the same from one state, for a write that
+  follows a check on that state) and `OkAt Q s m` (what a successful run
+  establishes) are its instances, with rules that follow `do` blocks.
+  Steps that only read are described by what they return (`Reads`,
+  `ReadOnly`).
+* `Svm/Proof/Lib/StateTactic.lean`: `inv_auto`, which applies those rules
+  and the lemmas labelled `inv`; `derive_inv_for` and `derive_ro`, which
+  state and prove such lemmas for a program; `inv_close`, an extension
+  point for the goals `inv_auto` leaves.
+* `Svm/Proof/Exec/Rules.lean` and `Derive.lean`: the account rules as
+  properties of execution (`AllowedStore`, `CtxInv`, `AccountInv`,
+  `Running`, `SystemStore`) and `derive_inv`.
+* `Lib/Post.lean`: `Post Q m` for `Except`, with a loop invariant rule.
+  `Lib/Bytes.lean` (all-zero data, copies), `Lib/NonceState.lean` (where
+  the fields of a nonce state are, for what `encode` writes and what
+  `decode` accepts; the byte reader), `Lib/Array.lean` (indexing, arrays
+  without duplicates).
 
 ## How much the oracles see
 

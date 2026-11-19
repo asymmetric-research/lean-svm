@@ -1,4 +1,4 @@
-import Svm.Proof.Keeps.Context
+import Svm.Proof.Exec.Context
 import Svm.Spec.Program.Vote
 
 /-!
@@ -18,9 +18,9 @@ derive_inv gap
 derive_inv liftE
 derive_inv charge
 
-variable {nx : ByteArray} {P : TxnCtx → Prop}
+variable {W : StoreRule} {P : TxnCtx → Prop}
 
-@[inv] theorem upd_setLamports_inv (hP : AcctInv nx P) (instr : InstrInfo) (htop : OnTop P instr) (i l : Nat) :
+@[inv] theorem upd_setLamports_inv (hP : CtxInv W P) (instr : InstrInfo) (htop : Running P instr) (i l : Nat) :
     Keeps P (upd fun t => t.setLamports instr i l) := by
   unfold upd
   apply Inv.bind_get
@@ -29,16 +29,16 @@ variable {nx : ByteArray} {P : TxnCtx → Prop}
   · rename_i t he
     apply Inv.modify
     intro _ _
-    exact TxnCtx.setLamports_keep hP htop.top hs he
+    exact TxnCtx.setLamports_keep hP htop.onTop hs he
   · exact Inv.throw _
 
 /-- Storing the result of a resize the account operations allowed. -/
-@[inv] theorem modify_setDataLength_inv (hP : AcctInv nx P) {s : St} {instr : InstrInfo}
-    (htop : OnTop P instr) {i n : Nat} {t : TxnCtx} (he : s.txn.setDataLength instr i n = .ok t) (hs : P s.txn) :
+@[inv] theorem modify_setDataLength_inv (hP : CtxInv W P) {s : St} {instr : InstrInfo}
+    (htop : Running P instr) {i n : Nat} {t : TxnCtx} (he : s.txn.setDataLength instr i n = .ok t) (hs : P s.txn) :
     Keeps P (modify fun st : St => { st with txn := t } : M PUnit) := by
   apply Inv.modify
   intro _ _
-  exact TxnCtx.setDataLength_keep hP htop.top htop.notSys hs he
+  exact TxnCtx.setDataLength_keep hP htop.onTop htop.notSystem hs he
 
 /-- The writes of the vote program that are not account operations (the
 vote state and its zeroing) follow a `canDataBeChanged` check on the same

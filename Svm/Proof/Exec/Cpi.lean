@@ -1,15 +1,15 @@
-import Svm.Proof.Keeps.Syscall
+import Svm.Proof.Exec.Syscall
 
 /-!
 # Invocations keep account-table properties
 
 The helpers of the invoke syscalls.  The syscalls themselves are in
-`Svm/Proof/Keeps/Regions.lean`: they use the caller's instruction and the
+`Svm/Proof/Exec/Regions.lean`: they use the caller's instruction and the
 region table, which are part of the syscall state.
 -/
 
 namespace Svm.Sys
-variable {nx : ByteArray} {P : TxnCtx → Prop}
+variable {W : StoreRule} {P : TxnCtx → Prop}
 
 /-- After reading the instruction context, the rest may use that the
 property holds of its transaction context. -/

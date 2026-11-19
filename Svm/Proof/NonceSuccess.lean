@@ -1,5 +1,5 @@
 import Svm.Proof.TxnExecution
-import Svm.Proof.Keeps.Nonce
+import Svm.Proof.Exec.Nonce
 import Svm.Proof.Foreign
 
 /-!
@@ -9,7 +9,39 @@ import Svm.Proof.Foreign
 durable nonce and succeeded is committed, its nonce account no longer
 holds the nonce, so the transaction is not admitted on it again
 (`nonce_not_reused_after_success`).  Together with
-`failed_nonce_txn_spent` this covers every included nonce transaction.
+`failed_nonce_txn_spent` this covers every included nonce transaction
+(`nonce_spent`, `nonce_txn_rejected_after`).
+
+## Not proved: the nonce stays spent
+
+These theorems stop at the transaction's own commit.  They do not say that
+the nonce account still does not hold the nonce after *other* transactions
+and blocks have run, so "a nonce transaction is never executed twice" is
+not a theorem over a chain.  What is missing, in order:
+
+1. Any other transaction keeps the account `NonceGone old` through execution and
+   commit, provided the durable nonce of the newest blockhash is not `old`.
+   `nonceKept_inv` already carries `NonceGone` through the instructions of any
+   transaction; new is the commit: untouched if the account is not in the
+   transaction or the transaction is rejected, what execution returned if
+   it succeeds, and on failure the rollback, which stores the fee payer
+   (lamports only) and the transaction's own nonce account (advanced), either
+   of which may be the account in question.
+2. The steps of a block keep it: slot preparation, fee settlement, the
+   incinerator, finalize and the footer store accounts, and each needs a
+   lemma that what it writes is no nonce state holding `old` (lamports only,
+   or not system-owned, or too short).
+3. Induction over the chain, as in `no_double_execution`, concluding that
+   the transaction is rejected at every later point.
+
+The final statement would assume that no later blockhash equals `old` or
+has `old` as its durable nonce (hash collisions otherwise), stay within an
+epoch, and carry the hypotheses of `nonce_txn_spent` for every later
+transaction.  One of those should be removed first: that the native loader
+is not among a transaction's accounts.  It is harmless for the transaction
+the theorem is about, but over a chain it would be an assumption about
+transactions anyone can send; removing it means showing that no code runs
+for the native loader's key.
 -/
 
 namespace Svm
@@ -58,8 +90,8 @@ theorem storedNonce_bytes {acct : Account} {auth : Pubkey} {v : ByteArray}
   simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt, ne_eq, Decidable.not_not] at h1 h2
   exact ⟨h1.2, h2.1.1, h2.1.2, h2.2, hv⟩
 
-/-- An account that is `NG old` does not hold `old` as its stored nonce. -/
-theorem NG.not_stored {old : ByteArray} {acct : Account} (h : NG old acct) (auth : Pubkey) :
+/-- An account that is `NonceGone old` does not hold `old` as its stored nonce. -/
+theorem NonceGone.not_stored {old : ByteArray} {acct : Account} (h : NonceGone old acct) (auth : Pubkey) :
     storedNonce acct ≠ some (auth, old) := by
   intro hs
   obtain ⟨ho, h80, hv, hk, hval⟩ := storedNonce_bytes hs
@@ -70,7 +102,7 @@ theorem sysvarInstructions_reserved : Pubkey.sysvarInstructions ∈ reservedKeys
 namespace SlotBank
 
 /-- Execution of a transaction admitted on a durable nonce that ran without
-error or modelling gap leaves the nonce account `NG`: not holding the
+error or modelling gap leaves the nonce account `NonceGone`: not holding the
 nonce. -/
 theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (fee : Nat)
     (ha : admitTxn b.toBank tx = .ok a) (hn : a.nonce = some n)
@@ -82,7 +114,7 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     (hok : (a.execution b.toBank tx fee).2.2.1 = none)
     (hmod : (a.execution b.toBank tx fee).2.2.2 = none) :
     ∀ acct, (a.execution b.toBank tx fee).1.accounts[n.index]? = some acct →
-      NG tx.recentBlockhash acct := by
+      NonceGone tx.recentBlockhash acct := by
   obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup, _⟩ := admitTxn_ok ha
   rw [hn] at hage
   have huse := checkAge_nonce hage
@@ -98,7 +130,7 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
   have hpk : a.keys[ix.programIdx]? = some Pubkey.systemProgram := by
     have hl : ix.programIdx < tx.staticKeys.size := (Array.getElem?_eq_some_iff.mp hprogKey).choose
     rw [hkeys, Array.getElem?_append_left hl]; exact hprogKey
-  have hsn : SysNat (a.instructionContext tx fee) := by
+  have hsn : SystemNative (a.instructionContext tx fee) := by
     intro i prog hk hp
     rw [Admitted.instructionContext_slot ha fee (i := i) (key := Pubkey.systemProgram) hk] at hp
     simp only [system_ne_sysvarInstructions, ite_false, Option.some.injEq] at hp
@@ -158,33 +190,30 @@ theorem nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
   have hk : a.keys[n.index]? = some key := by
     rw [hkeys, Array.getElem?_append_left hlt]; exact hkey
   have hidxlt : n.index < a.keys.size := (Array.getElem?_eq_some_iff.mp hk).choose
-  have hki : o.keys[n.index]! = key := by rw [suc.keys]; exact getBang_of_getElem? hk
-  have hsz : o.after.size = o.keys.size := by
-    rw [suc.after, suc.keys]
+  have hsz : o.after.size = a.keys.size := by
+    rw [suc.after]
     unfold Admitted.execution
     simp only []
     rw [runInstructions_size]
     simp [Admitted.instructionContext, hbefore]
-  have hs : o.stage ≠ .rejected := by rw [suc.executed]; exact fun h => by cases h
-  -- What commit stored for it.
-  have hget := foldl_put_get o (suc.keys ▸ hdup) hsz (List.range o.keys.size) b List.nodup_range
-    (fun j hj => List.mem_range.mp hj) n.index (suc.keys ▸ hidxlt)
-  have hacc : (b.commit tx o).get key = ((List.range o.keys.size).foldl (commitStep o) b).get key := by
-    unfold get
-    rw [commit_account_eq b tx o hs, commitAccounts_success_account b _ o suc.executed herr]
-  have hmem : n.index ∈ List.range o.keys.size ∧ o.writable.getD n.index false = true :=
-    ⟨List.mem_range.mpr (suc.keys ▸ hidxlt), by rw [suc.writable]; exact hw⟩
-  rw [hki] at hget
-  simp only [hmem, and_self, ite_true] at hget
-  show NonceSpent tx ((b.commit tx o).get key)
-  rw [hacc, hget]
+  -- What commit stored for it: what execution returned, since it is writable.
+  have hat := commit_success_at b tx o suc.executed herr (suc.keys ▸ admitted_keys_nodup ha)
+    (show o.keys[n.index]? = some key by rw [suc.keys]; exact hk)
+  have haft : o.after[n.index]? = some o.after[n.index]! := by
+    have : n.index < o.after.size := by rw [hsz]; exact hidxlt
+    simp [this]
+  have hwr : o.writable[n.index]? = some true := by
+    rw [suc.writable]
+    cases hx : a.writable[n.index]? with
+    | none => simp [Array.getD_eq_getD_getElem?, hx] at hw
+    | some w => simpa [Array.getD_eq_getD_getElem?, hx] using hw
+  rw [hat]
+  simp only [TxnOutcome.storedAt, haft, hwr, Account.stored?]
   intro auth
   split
   · simp [storedNonce, emptyAccount]
   · have hafter : (a.execution b.toBank tx o.feePayerLamports).1.accounts[n.index]? = some o.after[n.index]! := by
-      rw [← suc.after]
-      have : n.index < o.after.size := by rw [hsz, suc.keys]; exact hidxlt
-      simp [this]
+      rw [← suc.after]; exact haft
     exact (hng _ hafter).not_stored auth
 
 /-- A transaction that was admitted on a durable nonce and succeeded is

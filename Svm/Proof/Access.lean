@@ -116,7 +116,7 @@ theorem commit_unwritten (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : Pubkey)
       i ≠ 0 ∧ o.writable[i]? ≠ some true ∧ ∀ n, o.nonce = some n → n.index ≠ i) :
     (b.commit tx o).account k = b.account k := by
   by_cases hs : o.stage = .rejected
-  · unfold commit; simp [hs]
+  · rw [commit_rejected b tx hs]
   rw [commit_account_eq b tx o hs, commitAccounts_account_cases]
   split
   · rfl
@@ -134,7 +134,7 @@ theorem commit_failed_untouched (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : 
     (hnonce : ∀ n, o.nonce = some n → o.keys[n.index]? ≠ some k) :
     (b.commit tx o).account k = b.account k := by
   by_cases hs : o.stage = .rejected
-  · unfold commit; simp [hs]
+  · rw [commit_rejected b tx hs]
   rw [commit_account_eq b tx o hs, commitAccounts_account_cases]
   split
   · rfl
@@ -189,17 +189,9 @@ theorem commit_reserved (b : SlotBank) (tx : Txn) (a : Admitted) (k : Pubkey)
     (hnonce : ∀ n, a.nonce = some n → a.keys[n.index]? ≠ some k) :
     (b.commit tx (executeTxn b.toBank tx)).account k = b.account k := by
   by_cases hs : (executeTxn b.toBank tx).stage = .rejected
-  · unfold commit; simp [hs]
+  · rw [commit_rejected b tx hs]
   obtain ⟨_, _, _, _, hbase⟩ := admitTxn_ok ha
-  have hshape : executeTxn b.toBank tx = { executeAdmitted b.toBank tx a with
-      keys := a.keys, before := a.before
-      nonce := if (executeAdmitted b.toBank tx a).stage = .rejected then none else a.nonce } := by
-    generalize ho : executeTxn b.toBank tx = o at hs
-    unfold executeTxn at ho
-    simp only [ha] at ho
-    split at ho
-    · subst ho; simp at hs
-    · exact ho.symm
+  have hshape := executeTxn_shape ha hs
   apply commit_unwritten
   intro i hi
   rw [hshape] at hi ⊢
@@ -207,10 +199,7 @@ theorem commit_reserved (b : SlotBank) (tx : Txn) (a : Admitted) (k : Pubkey)
   refine ⟨fun h0 => hpayer (h0 ▸ hi), ?_, ?_⟩
   · rw [executeAdmitted_writable b.toBank tx a hbase, admitTxn_writable ha]
     intro hw
-    have hlt : i < a.keys.size := by
-      rcases Nat.lt_or_ge i a.keys.size with h | h
-      · exact h
-      · simp [Array.getElem?_eq_none h] at hi
+    have hlt : i < a.keys.size := (Array.getElem?_eq_some_iff.mp hi).choose
     simp [hlt, isWritable_reserved tx a.keys i k hi hk] at hw
   · intro n hn hidx
     split at hn

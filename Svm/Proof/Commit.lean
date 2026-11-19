@@ -14,6 +14,11 @@ theorem put_account_ne (b : SlotBank) (key k : Pubkey) (a : Account) (h : k ≠ 
     (b.put key a).account k = b.account k := by
   simp [put, h]
 
+/-- A rejected transaction is not committed. -/
+theorem commit_rejected (b : SlotBank) (tx : Txn) {o : TxnOutcome} (h : o.stage = .rejected) :
+    b.commit tx o = b := by
+  unfold commit; simp [h]
+
 /-- Committing the writable accounts one by one leaves other keys alone. -/
 theorem foldl_put_account (o : TxnOutcome) (k : Pubkey) (hk : k ∉ o.keys) :
     ∀ (l : List Nat) (b : SlotBank),

@@ -365,6 +365,21 @@ theorem commit_account_eq (b : SlotBank) (tx : Txn) (o : TxnOutcome) (h : o.stag
   · split <;> rfl
   · rfl
 
+/-- The outcome of a transaction that is not rejected: that of executing
+the admitted transaction, with the admitted keys and accounts, and the
+nonce found at admission. -/
+theorem executeTxn_shape {bank : Bank} {tx : Txn} {a : Admitted} (ha : admitTxn bank tx = .ok a)
+    (hs : (executeTxn bank tx).stage ≠ .rejected) :
+    executeTxn bank tx = { executeAdmitted bank tx a with
+      keys := a.keys, before := a.before
+      nonce := if (executeAdmitted bank tx a).stage = .rejected then none else a.nonce } := by
+  generalize ho : executeTxn bank tx = o at hs
+  unfold executeTxn at ho
+  simp only [ha] at ho
+  split at ho
+  · subst ho; simp at hs
+  · exact ho.symm
+
 /-- The outcome of a transaction admitted on a durable nonce is about the
 admitted accounts and carries the nonce unless it is rejected. -/
 theorem executeTxn_nonce_shape {bank : Bank} {tx : Txn} {a : Admitted} {n : NonceInfo}

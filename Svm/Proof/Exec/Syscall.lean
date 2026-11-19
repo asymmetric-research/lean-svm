@@ -1,4 +1,4 @@
-import Svm.Proof.Keeps.Context
+import Svm.Proof.Exec.Context
 import Svm.Spec.Syscall.Table
 
 /-!
@@ -24,13 +24,13 @@ derive_inv getCtx
 
 /-- A change to the instruction context that leaves the account table
 alone. -/
-@[inv] theorem modifyCtx_inv {P : TxnCtx → Prop} (hP : AcctInv nx P) (f : InvokeCtx → InvokeCtx)
+@[inv] theorem modifyCtx_inv {P : TxnCtx → Prop} (hP : CtxInv W P) (f : InvokeCtx → InvokeCtx)
     (h : ∀ c, (f c).txn.accounts = c.txn.accounts) (hk : ∀ c, (f c).txn.keys = c.txn.keys)
     (hst : ∀ c, (f c).txn.stack = c.txn.stack) : Keeps P (modifyCtx f) := by
   unfold modifyCtx
   apply Inv.modify
   intro s hs
-  exact hP.other s.ctx.txn (f s.ctx).txn (h s.ctx) (hk s.ctx) (hst s.ctx) hs
+  exact hP.frame s.ctx.txn (f s.ctx).txn (h s.ctx) (hk s.ctx) (hst s.ctx) hs
 
 derive_inv getMem
 derive_inv setMem

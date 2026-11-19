@@ -40,7 +40,7 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.executeAdmitted_after_size
 #print axioms Svm.SlotBank.commit_reserved
 #print axioms Svm.runInstructions_foreign
-#print axioms Svm.foreignRule
+#print axioms Svm.foreignKept_inv
 #print axioms Svm.Serialize.run_regions
 #print axioms Svm.Sys.table_inv
 #print axioms Svm.LoaderV3.process_inv
@@ -53,6 +53,6 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.SlotBank.nonce_txn_spent
 #print axioms Svm.SlotBank.nonce_not_reused_after_success
 #print axioms Svm.runInstructions_nonce
-#print axioms Svm.nonceRule
+#print axioms Svm.nonceKept_inv
 #print axioms Svm.SlotBank.nonce_spent
 #print axioms Svm.SlotBank.nonce_txn_rejected_after

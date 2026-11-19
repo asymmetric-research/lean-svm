@@ -1,5 +1,5 @@
 import Svm.Proof.Nonce
-import Svm.Proof.Keeps.Txn
+import Svm.Proof.Exec.Txn
 
 /-!
 # Transactions conserve lamports
@@ -368,11 +368,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
   have hshape : o = { executeAdmitted b.toBank tx a with
       keys := a.keys, before := a.before
       nonce := if (executeAdmitted b.toBank tx a).stage = .rejected then none else a.nonce } := by
-    unfold executeTxn at ho
-    simp only [ha] at ho
-    split at ho
-    · subst ho; simp at hs
-    · exact ho.symm
+    subst ho; exact executeTxn_shape ha hs
   have hstage : o.stage = (executeAdmitted b.toBank tx a).stage := by rw [hshape]
   have herror : o.error = (executeAdmitted b.toBank tx a).error := by rw [hshape]
   have hsf : o.signatureFee = (executeAdmitted b.toBank tx a).signatureFee := by rw [hshape]

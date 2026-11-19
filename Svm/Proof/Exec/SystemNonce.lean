@@ -1,4 +1,4 @@
-import Svm.Proof.Keeps.System
+import Svm.Proof.Exec.System
 
 /-!
 # What a successful `AdvanceNonceAccount` leaves
@@ -15,53 +15,6 @@ namespace System
 section
 variable {Q : TxnCtx × InstrInfo → Prop} {β : Type} {s : TxnCtx × InstrInfo}
 
-/-! Steps that read the state, for success postconditions. -/
-
-theorem txn_bind_ok {f : TxnCtx → M β} (h : OkAt Q s (f s.1)) : OkAt Q s (txn >>= f) := by
-  unfold txn
-  simp only [bind_assoc, pure_bind]
-  exact OkAt.bind_get h
-
-@[inv] theorem instr_bind_ok {f : InstrInfo → M β} (h : OkAt Q s (f s.2)) : OkAt Q s (instr >>= f) := by
-  unfold instr
-  simp only [bind_assoc, pure_bind]
-  exact OkAt.bind_get h
-
-@[inv] theorem acctAt_bind_ok (i : Nat) {f : Account → M β}
-    (h : ∀ idx a, s.1.instrAcct? s.2 i = some (idx, a) → OkAt Q s (f a)) :
-    OkAt Q s (acctAt i >>= f) := by
-  unfold acctAt
-  simp only [bind_assoc]
-  apply txn_bind_ok
-  apply instr_bind_ok
-  split
-  · rename_i idx a ha
-    exact OkAt.pure_bind (h idx a ha)
-  · exact OkAt.throw_bind
-
-@[inv] theorem anySigned_bind_ok (k : Pubkey) {f : Bool → M β} (h : ∀ b, OkAt Q s (f b)) :
-    OkAt Q s (anySigned k >>= f) :=
-  OkAt.bind_ro (fun s0 => anySigned_ro s0 k) h
-
-@[inv] theorem requireAccts_bind_ok (n : Nat) {f : Unit → M β} (h : ∀ u, OkAt Q s (f u)) :
-    OkAt Q s (requireAccts n >>= f) :=
-  OkAt.bind_ro (fun s0 => requireAccts_ro s0 n) h
-
-@[inv] theorem requireRecentBlockhashes_bind_ok (i : Nat) (env : Env) {f : Unit → M β}
-    (h : ∀ u, OkAt Q s (f u)) : OkAt Q s (requireRecentBlockhashes i env >>= f) :=
-  OkAt.bind_ro (fun s0 => requireRecentBlockhashes_ro s0 i env) h
-
-@[inv] theorem decodeNonce_bind_ok (i : Nat) {f : NonceState → M β} (h : ∀ st, OkAt Q s (f st)) :
-    OkAt Q s (decodeNonce i >>= f) :=
-  OkAt.bind_ro (fun s0 => decodeNonce_ro s0 i) h
-
-@[inv] theorem custom_bind_ok (c : U32) {α : Type} {f : α → M β} : OkAt Q s (custom c >>= f) := by
-  unfold custom
-  exact OkAt.throw_bind
-
-theorem setTxn_same_bind_ok {f : Unit → M β} (h : OkAt Q s (f ())) : OkAt Q s (setTxn s.1 >>= f) :=
-  ⟨h.ok⟩
-
 /-- A successful nonce state write: the account, with the state over the
 start of its data. -/
 @[inv] theorem setNonceState_ok (i : Nat) (ns : NonceState)
@@ -76,7 +29,7 @@ start of its data. -/
   | error e => simp only [Except.map]; exact OkAt.throw_bind
   | ok u =>
     simp only [Except.map]
-    apply setTxn_same_bind_ok
+    apply setTxn_same_ok
     apply acctAt_bind_ok
     intro idx0 a ha0
     split
