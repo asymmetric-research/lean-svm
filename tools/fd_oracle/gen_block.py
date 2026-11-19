@@ -199,7 +199,7 @@ def build(rng, fix, feats):
             d = bytearray(es); struct.pack_into("<Q", d, 8, rng.choice([0, 1, struct.unpack_from("<Q", d, 0)[0] * 2, 2**63]))
             by[EPOCH_SCHEDULE]["data"] = bytes(d)
     if any(f == 16 for f, w, v in bank):
-        bank = [(f, w, feats(v) if f == 16 else v) for f, w, v in bank]
+        bank = [(f, w, feats(v, accts) if f == 16 else v) for f, w, v in bank]
     return encode([(1, 2, t) for t in txns] + [(2, 2, enc_acct(a)) for a in accts] + [(6, 2, encode(bank))])
 
 def main():

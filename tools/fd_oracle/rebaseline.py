@@ -51,6 +51,21 @@ def edit(msg, path, fn):
     if not done: out.append((path[0], 2, edit(b"", path[1:], fn)))
     return encode(out)
 
+FEATURE_OWNER = b58decode("Feature111111111111111111111111111111111111")
+
+def pending_features(accts):
+    """Ids (first 8 bytes) of feature accounts that are not yet activated:
+    owned by the feature program, data an Option<u64> holding None."""
+    out = set()
+    for a in accts:
+        if isinstance(a, (bytes, bytearray)):
+            fs = {f: v for f, w, v in fields(a) if f in (1, 6, 9)}
+            key, owner, data = fs.get(1, b""), fs.get(6, b""), fs.get(9, b"")
+        else: key, owner, data = a["key"], a["owner"], a["data"]
+        if owner == FEATURE_OWNER and len(key) == 32 and data[:1] == b"\0":
+            out.add(struct.unpack("<Q", key[:8])[0])
+    return out
+
 def feature_edit(fd, names, rng=None):
     """An editor for a fixture's FeatureSet message, from feature arguments:
 
@@ -74,7 +89,12 @@ def feature_edit(fd, names, rng=None):
                     (isinstance(v, int) or (v == "pending" and n.endswith("+")))}
         elif n.startswith("~"): optional.append(fid(fmap[n[1:]]))
         else: fixed.append(fid(fmap[n]))
-    def fn(msg):
+    def fn(msg, accts=()):
+        """`accts`: the fixture's accounts (encoded, or dicts with key, owner and
+        data). A gate whose feature account is pending there is left inactive:
+        listing it active as well is a state no cluster reaches, and Firedancer
+        and Agave resolve it differently (one keeps the stored rent, the other
+        derives it from the gate)."""
         have = set(); out = []
         for f, w, v in fields(msg):
             if f == 1 and w == 2: have |= {struct.unpack_from("<Q", v, k)[0] for k in range(0, len(v), 8)}
@@ -82,6 +102,7 @@ def feature_edit(fd, names, rng=None):
             else: out.append((f, w, v))
         if base is not None: have = set(base)
         have |= set(fixed) | {x for x in optional if rng.random() < 0.5}
+        have -= pending_features(accts)
         packed = b"".join(struct.pack("<Q", x) for x in sorted(have))
         return encode([(1, 2, packed)] + out)
     return fn

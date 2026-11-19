@@ -409,8 +409,16 @@ def depositToCollector (b : SlotBank) (leader : VoteStake) (fee : Nat) : Option 
           (b.features.active .relax_post_exec_min_balance_check && a.lamports ≠ 0)))
     if ok then some (b.putTracked key { a with lamports := post }) else none
 
-/-- Offset of `pending_delegator_rewards` in a V4 vote account. -/
-def pendingDelegatorRewardsOffset : Nat := 136
+/-- Offset of `pending_delegator_rewards` in a vote account, by state
+version: V4 (discriminant 3, 3762 bytes) and V5 (discriminant 4, 951
+bytes); `none` for any other state or size (Firedancer
+`pending_delegator_rewards_off`). -/
+def pendingDelegatorRewardsOffset (d : ByteArray) : Option Nat :=
+  if d.size < 4 then none
+  else match loadLE d 0 4 with
+    | 3 => if d.size = 3762 then some 136 else none
+    | 4 => if d.size = Vote.stateV5Size then some 144 else none
+    | _ => none
 
 /-- Firedancer `fd_runtime_deposit_delegator_fees` (SIMD-0123): the
 delegators' share goes to the leader's vote account and is recorded
@@ -418,12 +426,12 @@ there. -/
 def depositToDelegators (b : SlotBank) (vote : Pubkey) (fee : Nat) : Option SlotBank := do
   let a ← b.account vote
   if a.owner ≠ Pubkey.voteProgram || a.lamports + fee ≥ 2 ^ 64 then none
-  if a.data.size ≠ 3762 || loadLE a.data 0 4 ≠ 3 then none
-  let pending := loadLE a.data pendingDelegatorRewardsOffset 8 + fee
+  let off ← pendingDelegatorRewardsOffset a.data
+  let pending := loadLE a.data off 8 + fee
   if pending ≥ 2 ^ 64 then none
   return b.putTracked vote
     { a with lamports := a.lamports + fee
-             data := storeLE a.data pendingDelegatorRewardsOffset pending 8 }
+             data := storeLE a.data off pending 8 }
 
 /-- Firedancer `fd_runtime_settle_fees`: half of the signature fees is
 burnt; the rest and the priority fees go to the leader.  What cannot be

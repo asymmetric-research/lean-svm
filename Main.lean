@@ -58,6 +58,15 @@ def main (args : List String) : IO UInt32 := do
     let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 30
     let t ← runDir "block" dir BlockTest.check (showMax := shown)
     return if t.failed == 0 && t.total > 0 then 0 else 1
+  | ["block-outcomes", path] => do
+    -- What each transaction of a block fixture did in the model.
+    match BlockTest.run (← IO.FS.readBinFile path) with
+    | .error e => IO.eprintln s!"error: {e}"; return 1
+    | .ok r =>
+      for (o, i) in r.o.results.zipIdx do
+        IO.println s!"txn {i}: {reprStr o.stage} {reprStr o.error}"
+      IO.println s!"valid {r.o.valid}"
+      return 0
   | ["mainnet", dir] => do
     -- Blocks dumped from a ledger replay: `block-<slot>.blockctx` with its
     -- `block-<slot>.footer`.
