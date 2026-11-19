@@ -1,4 +1,5 @@
 import Svm.Proof.Nonce
+import Svm.Proof.Keeps.Txn
 
 /-!
 # Transactions conserve lamports
@@ -353,14 +354,14 @@ Hypotheses, each about a corner the runtime leaves open:
 * `hfee`: the fee fits in 64 bits;
 * `hpayer`: if the transaction succeeds, its fee payer is writable after
   the demotion of reserved keys and program ids (otherwise the fee is
-  collected but the fee payer's new balance is not stored);
-* `hafter`: if the transaction succeeds, execution returns as many accounts
-  as it was given. -/
+  collected but the fee payer's new balance is not stored).
+
+That execution returns as many accounts as it was given is proved, for
+every program (`executeAdmitted_after_size`). -/
 theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcome)
     (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = o) (hs : o.stage ≠ .rejected)
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
-    (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true)
-    (hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size) :
+    (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
     (b.commit tx o).lamportsAt a.keys + (o.signatureFee + o.priorityFee) = b.lamportsAt a.keys := by
   obtain ⟨_, hbefore, hage, hdup, hbase⟩ := admitTxn_ok ha
   -- The outcome is the admitted transaction's, with the admitted accounts.
@@ -379,6 +380,10 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
   have hfpl : o.feePayerLamports = (executeAdmitted b.toBank tx a).feePayerLamports := by rw [hshape]
   have haft : o.after = (executeAdmitted b.toBank tx a).after := by rw [hshape]
   have hkeys : o.keys = a.keys := by rw [hshape]
+  have hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size := by
+    intro hst _
+    rw [haft, executeAdmitted_after_size b.toBank tx a (by rw [hbase]) (hstage ▸ hst), hbefore]
+    simp
   have hbef : o.before = a.before := by rw [hshape]
   have hwr : o.writable = a.writable := by
     rw [hshape]; exact executeAdmitted_writable b.toBank tx a hbase

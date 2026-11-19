@@ -97,9 +97,8 @@ structure Setup where
   features : FeatureSet
 
 /-- Execute a block context.  `ownParent`: the harness makes the bank its
-own parent, so lookup tables and program data are read as the previous
-transaction left them; a real block reads them as of the end of the parent
-slot.  `footer`: the block footer, if the block has one. -/
+own parent, so lookup tables are read as the previous transaction left
+them; a real block reads them as of the end of the parent slot.  `footer`: the block footer, if the block has one. -/
 def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup := do
   let some bankm := input.sub 6 | throw "bad bank"
   let some fmsg := bankm.sub 16 | throw "bad features"
@@ -170,9 +169,9 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
     Except String Run := do
   let { txns, sigs, poh, keys, leaderStakes, epochSchedule, .. } := setup
-  -- The harness makes the bank its own parent, so lookup tables and program
-  -- data are read as the previous transaction left them, not as of the end
-  -- of the parent slot.  The block is therefore run step by step here
+  -- The harness makes the bank its own parent, so lookup tables are read as
+  -- the previous transaction left them, not as of the end of the parent
+  -- slot.  The block is therefore run step by step here
   -- (`executeBlock` composes the same steps with a fixed parent state).
   let some prepared := bank.prepare
     | throw "unmodelled: block not executable (malformed sysvars)"
@@ -183,7 +182,24 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
     let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
     let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
+    let bPrev := b
     let (over, b) := rebase base over (b.commit tx r) r.keys
+    -- Lamports are conserved by every included transaction
+    -- (`Svm/Proof/Conservation.lean`); the three conditions the theorem
+    -- assumes are checked too.
+    let tr := if r.stage = .rejected then tr else Id.run do
+      let mut tr := tr
+      let held (x : SlotBank) : Nat := r.keys.foldl (fun s k => s + (x.get k).lamports) 0
+      if held b + r.signatureFee + r.priorityFee ≠ held bPrev then
+        tr := tr.push s!"txn {i}: lamports not conserved ({held bPrev} before, {held b} after, fee {r.signatureFee + r.priorityFee})"
+      if r.signatureFee + r.priorityFee > 2 ^ 64 - 1 then
+        tr := tr.push s!"txn {i}: fee does not fit in 64 bits"
+      if r.stage = .executed && r.error.isNone then
+        if !r.writable.getD 0 false then
+          tr := tr.push s!"txn {i}: succeeded with a fee payer that is not writable"
+        if r.after.size ≠ r.keys.size then
+          tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {r.keys.size} keys"
+      return tr
     -- A durable nonce is spent by the transaction that uses it
     -- (`Svm/Proof/Nonce.lean` proves this for failed transactions only).
     let tr := match r.nonce.bind fun n => r.keys[n.index]? with
