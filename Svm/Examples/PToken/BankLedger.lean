@@ -41,6 +41,18 @@ theorem SupplyAccounted.circulating_of_issued {lookup : AccountLookup} {program 
   obtain rfl := Option.some.inj (issued.symm.trans quantity)
   exact total
 
+/-- The precondition for exact minting and burning at one holder. A complete
+inventory covers zero-balance holders even if their address is absent. -/
+theorem SupplyAccounted.balance_le_issued {lookup : AccountLookup} {program mint key : Pubkey}
+    {inventory : Array Pubkey} {supply : U64} (h : SupplyAccounted lookup program mint inventory)
+    (issued : issued? lookup program mint = some supply) :
+    balanceAt lookup program mint key ≤ supply.toNat := by
+  rw [← h.circulating_of_issued issued]
+  by_cases listed : key ∈ inventory
+  · exact AccountTable.member_le_total _ listed
+  · rw [h.complete key listed]
+    exact Nat.zero_le _
+
 /-- Chosen mints have the recorded quantities and a complete holder inventory
 in this lookup. The lookup can describe the bank or an in-flight transaction. -/
 def AccountedMints (lookup : AccountLookup) (quantities : Pubkey → Option U64) : Prop :=

@@ -52,13 +52,20 @@
   "proved_transfer_batch_scope": "For any admitted transaction containing a batch of covered funded owner transfers and self-transfers, successful commit applies the ordered debits and credits to the real bank. Each address keeps its metadata and all bytes outside the balance word. Accounts outside the changing endpoints are identical. The net equation holds for every mint and address. Later instructions may spend newly received balances. Compute and trace space are bounded once, and positive credits draw their overflow bound from the tracked mint inventory. Any failed transaction preserves the whole token account view.",
   "transfer_batch_checker": "checkTransferBatch constructs the coverage witness from the actual bank, compiled transaction, chosen mint quantities and ordered transfer requests. Acceptance plus bank liveness and initial supply accounting imply the committed effects on success and full token-account rollback on error. It does not establish the initial bank invariant or deployed-binary identity.",
   "proved_transaction_history_scope": "Any finite within-slot executeBlockTxns sequence of covered transfer batches, individual covered transfers and arbitrary failing transactions preserves the initially recorded supply and complete circulating holdings of each tracked mint. The bank must start live. Positive distinct-account transfers must name tracked mints. Successful transactions containing other instruction classes, slot preparation and finalization remain open.",
+  "combined_executor_proof": {
+    "carlo_commit": "2f89efb2954c59f536e42fec6779cb08518cdf85",
+    "theorem": "Svm.Examples.PToken.Any.FundsInstruction.executed",
+    "tags": [3, 7, 8, 12, 14, 15],
+    "scope": "Successful flat aligned execution with the default heap in Carlo's VM. The wire opcode and amount determine authorization and exact natural-number changes to participating records in the actual deserialization buffer, under the stated per-mint balance bounds. A self-transfer counts its physical record once.",
+    "check": "scripts/p_token/check_carlo.sh <ptoken-checkout>"
+  },
   "open_obligations": [
     "establish mint supply at initialization and preserve it across the remaining successful instruction classes",
     "full execution of rejection handlers, including log syscalls and runtime errors",
-    "execution paths where the signing authority aliases a token account, including all three positions sharing a slot",
+    "bank writeback and framing when the signing authority aliases a token account, including all three positions sharing a slot",
     "segmented copied inputs, direct mapping, and other instruction layouts",
-    "checked transfers, delegated and multisig authorization, and system/incinerator exceptions",
-    "minting, burning, wrapped SOL lifecycle, rent backing, and closing at the instruction level",
+    "refine checked, delegated, multisig and system/incinerator authorization from parsed records to transaction privileges and bank keys",
+    "transport general mint and burn effects from deserialization to the bank, and establish wrapped SOL lifecycle, rent backing, and closure there",
     "initialization, authority management, successful transactions with other instruction classes or CPI, and slot boundaries",
     "kernel-checked connection between complete ELF loading/relocation and proved code predicates",
     "production-validator equivalence and deployed-artifact identity"

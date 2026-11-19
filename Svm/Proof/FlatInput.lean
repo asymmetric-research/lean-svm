@@ -1,5 +1,5 @@
 import Svm.Proof.Memory
-import Svm.Spec.Runtime.Deserialize
+import Svm.Proof.FlatWriteback
 
 /-! Address translation, field writes, and copy-back for the contiguous
 input ABI. All offsets are relative to the start of the input buffer. -/
@@ -57,11 +57,6 @@ theorem reads_slice {mem : Memory} {b data : ByteArray} {start : Nat}
   simpa only [UInt64.ofNat_add, UInt64.add_assoc] using
     read_slice layout cfg slice off n (by omega) room
 
-/-- Descriptor for a single copied region covering the serialization buffer. -/
-def descriptor (n : Nat) : RegionDesc :=
-  { bufOff := 0, regionSz := n, addressSpaceReserved := n, writable := true,
-    vaddrOffset := 0, account := none, direct := false }
-
 /-- A serialization with the flat descriptor supplies exactly this VM layout. -/
 theorem inputRegions {sr : Serialized} (layout : sr.regions = #[descriptor sr.buffer.size])
     (t : TxnCtx) (instr : InstrInfo) : sr.inputRegions t instr = regions sr.buffer := by
@@ -71,10 +66,8 @@ theorem inputRegions {sr : Serialized} (layout : sr.regions = #[descriptor sr.bu
 theorem bufferAfter {sr : Serialized} (layout : sr.regions = #[descriptor sr.buffer.size])
     {out : ByteArray} (size : out.size = sr.buffer.size) :
     sr.bufferAfter (regions out) = out := by
-  simp [Serialized.bufferAfter, layout, descriptor, regions, region]
-  rw [ByteArray.copySlice_eq_append]
-  simp only [ByteArray.size_data, Nat.zero_add, Nat.sub_zero, Nat.min_self,
-    ByteArray.extract_zero_size, ← size]
-  simp
+  let mem := {Memory.empty with input := regions out}
+  have bytes : mem.bytes (.input 0) = out := bytes_eq rfl
+  exact (bufferAfter_of_size (mem := mem) layout (bytes ▸ size)).trans bytes
 
 end Svm.FlatInput

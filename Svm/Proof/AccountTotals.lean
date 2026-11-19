@@ -30,6 +30,16 @@ theorem total_set (value : α → Nat) {table : Array α} {i : Nat} {old : α} (
   simpa only [total, ← Array.sum_toList, Array.toList_map, Array.toList_setIfInBounds] using
     list_set value old new table.toList i (by simpa using slot)
 
+/-- The balance of any listed account is bounded by the inventory total. -/
+theorem member_le_total (value : α → Nat) {table : Array α} {key : α} (listed : key ∈ table) :
+    value key ≤ total value table := by
+  obtain ⟨i, slot⟩ := Array.mem_iff_getElem?.mp listed
+  have entry : (table.map value)[i]? = some (value key) := by simp [Array.getElem?_map, slot]
+  have remove := total_set id 0 entry
+  simp only [total, Array.map_id, id_eq, Nat.add_zero] at remove
+  change value key ≤ (table.map value).sum
+  omega
+
 /-- The sum of two distinct slots is bounded by the total, regardless of
 the order of the accounts or the number of other slots. -/
 theorem pair_le_total (value : α → Nat) {table : Array α} {i j : Nat} {a b : α}
