@@ -1,5 +1,5 @@
 import Svm.Proof.Lib.Bytes
-import Svm.Proof.Lib.Array
+import Svm.Proof.Outcome
 import Svm.Proof.StatusCache
 import Svm.Proof.Memory
 
@@ -122,42 +122,12 @@ theorem checkAge_nonce {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable 
       rw [hm, h]
     · simp at h
 
-/-- The shape of an admitted transaction: its keys are the static ones and
-the looked-up ones, without duplicates; its accounts are the bank's; its
-nonce is what the age check found. -/
-theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
-    (∃ lookedUp, a.keys = tx.staticKeys ++ lookedUp) ∧
-    a.before = a.keys.map (fun k => (bank.account k).getD emptyAccount) ∧
-    checkAge bank tx a.keys a.writable a.before = .ok a.nonce ∧
-    a.keys.toList.Nodup ∧
-    a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
-               budget := a.budget, computeUnitsLeft := a.budget.unitLimit } := by
-  unfold admitTxn at h
-  simp only [] at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i lookedUp _
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i hdup
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i nonce hage
-  simp only [Except.ok.injEq] at h
-  subst h
-  exact ⟨⟨lookedUp, rfl⟩, rfl, hage, nodup_of_no_later_dup hdup, rfl⟩
-
-/-! ## The advanced nonce account -/
+/-- A transaction admitted on a durable nonce: the nonce is what
+`nonceUse` found. -/
+theorem Admitted.Facts.nonceUse_eq {bank : Bank} {tx : Txn} {a : Admitted} {n : NonceInfo}
+    (f : a.Facts bank tx) (hn : a.nonce = some n) :
+    nonceUse bank tx a.keys a.writable a.before = some n :=
+  checkAge_nonce (hn ▸ f.age)
 
 /-- The nonce value an account holds is bytes 40 to 72 of its data. -/
 theorem storedNonce_value {acct : Account} {a : Pubkey} {d : ByteArray}
@@ -244,12 +214,9 @@ theorem admitTxn_nonce {bank : Bank} {tx : Txn} {a : Admitted} {n : NonceInfo}
       tx.staticKeys[n.index]? = some key ∧
       (tx.instrs[0]?.bind (·.accounts[0]?)) = some n.index ∧
       storedNonce ((bank.account key).getD emptyAccount) = some (authority, tx.recentBlockhash) := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, _, _⟩ := admitTxn_ok h
-  rw [hn] at hage
-  obtain ⟨acct, authority, hacct, hst, hlt, hidx, _⟩ := nonceUse_some (checkAge_nonce hage)
-  have hkey : a.keys[n.index]? = tx.staticKeys[n.index]? := by
-    rw [hkeys, Array.getElem?_append_left hlt]
-  rw [hbefore, Array.getElem?_map, hkey] at hacct
+  have fa := admitTxn_facts h
+  obtain ⟨acct, authority, hacct, hst, hlt, hidx, _⟩ := nonceUse_some (fa.nonceUse_eq hn)
+  rw [fa.before, Array.getElem?_map, fa.key_static hlt] at hacct
   cases hk : tx.staticKeys[n.index]? with
   | none => simp [hk] at hacct
   | some key =>
@@ -344,35 +311,6 @@ theorem commit_account_eq (b : SlotBank) (tx : Txn) (o : TxnOutcome) (h : o.stag
   · split <;> rfl
   · rfl
 
-/-- The outcome of a transaction that is not rejected: that of executing
-the admitted transaction, with the admitted keys and accounts, and the
-nonce found at admission. -/
-theorem executeTxn_shape {bank : Bank} {tx : Txn} {a : Admitted} (ha : admitTxn bank tx = .ok a)
-    (hs : (executeTxn bank tx).stage ≠ .rejected) :
-    executeTxn bank tx = { executeAdmitted bank tx a with
-      keys := a.keys, before := a.before
-      nonce := if (executeAdmitted bank tx a).stage = .rejected then none else a.nonce } := by
-  generalize ho : executeTxn bank tx = o at hs
-  unfold executeTxn at ho
-  simp only [ha] at ho
-  split at ho
-  · subst ho; simp at hs
-  · exact ho.symm
-
-/-- The outcome of a transaction admitted on a durable nonce is about the
-admitted accounts and carries the nonce unless it is rejected. -/
-theorem executeTxn_nonce_shape {bank : Bank} {tx : Txn} {a : Admitted} {n : NonceInfo}
-    (ha : admitTxn bank tx = .ok a) (hn : a.nonce = some n) :
-    (executeTxn bank tx).keys = a.keys ∧ (executeTxn bank tx).before = a.before ∧
-    ((executeTxn bank tx).stage ≠ .rejected → (executeTxn bank tx).nonce = some n) := by
-  unfold executeTxn
-  simp only [ha, hn, Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false]
-  refine ⟨trivial, trivial, ?_⟩
-  intro hs
-  split
-  · rename_i h; exact absurd h hs
-  · rfl
-
 /-- A transaction that was admitted on a durable nonce and then failed
 (its fee is paid, with or without running) leaves the nonce account spent:
 committing it stores the advanced nonce.  `o` is the outcome of the
@@ -385,23 +323,22 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false) :
     NonceSpent tx (((b.commit tx o).account key).getD emptyAccount) := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
-  rw [hn] at hage
-  have huse := checkAge_nonce hage
+  have fa := admitTxn_facts ha
+  have huse := fa.nonceUse_eq hn
   obtain ⟨acct, authority, hacct, _, hlt, _, _⟩ := nonceUse_some huse
   have hadv := nonceUse_advanced huse hsize
-  obtain ⟨hok, hob, hon⟩ := executeTxn_nonce_shape ha hn
-  rw [ho] at hok hob hon
   have hnr : o.stage ≠ .rejected := by
     rcases hstage with h | h <;> simp [h]
+  have inc := executeTxn_included ha ho hnr
   have hk : o.keys[n.index]? = some key := by
-    rw [hok, hkeys, Array.getElem?_append_left hlt]; exact hkey
-  have hb : o.before[n.index]? = some acct := by rw [hob]; exact hacct
+    rw [inc.keys, fa.key_static hlt]; exact hkey
+  have hb : o.before[n.index]? = some acct := by rw [inc.before]; exact hacct
   have h0 : n.index ≠ 0 → o.keys[0]? ≠ some key := by
     intro hz h0
-    exact hz (getElem?_inj_of_nodup (by rw [hok]; exact hnodup) hk h0)
+    exact hz (getElem?_inj_of_nodup (by rw [inc.keys]; exact fa.nodup) hk h0)
   rw [commit_account_eq b tx o hnr]
-  rcases commitAccounts_failed_nonce b tx.numSignatures o n key acct hstage herr (hon hnr) hk hb h0 with h | h
+  rcases commitAccounts_failed_nonce b tx.numSignatures o n key acct hstage herr (inc.nonce.trans hn) hk hb h0
+    with h | h
   · rw [h]; exact empty_spent tx
   · exact advanced_spent (by rw [h]; exact hadv)
 

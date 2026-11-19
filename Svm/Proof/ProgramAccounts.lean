@@ -80,8 +80,8 @@ theorem Successful.initial_owned (success : a.Successful b.toBank tx o) (admitte
     SlotBank.programAccounts_eq, show b.toBank.account = b.account from rfl]
   by_cases payer : i = 0
   · subst i
-    have old : a.before[0]? = some ((b.account key).getD emptyAccount) := by
-      rw [(admitTxn_ok admitted).2.1, Array.getElem?_map, slot, Option.map_some]; rfl
+    have old : a.before[0]? = some ((b.account key).getD emptyAccount) :=
+      (admitTxn_facts admitted).account slot
     have owner := validateFeePayer_owner success.paid
     rw [old] at owner
     cases found : b.account key <;> simp_all [Account.owned?, Ne.symm nonSystem]
@@ -125,8 +125,8 @@ theorem Successful.commit_unchanged (success : a.Successful b.toBank tx o) (admi
     · simp only [payer, ite_true, Option.bind_some] at start ⊢
       have owner := validateFeePayer_owner success.paid
       subst i
-      have old : a.before[0]? = some ((b.account key).getD emptyAccount) := by
-        rw [(admitTxn_ok admitted).2.1, Array.getElem?_map, slot, Option.map_some]; rfl
+      have old : a.before[0]? = some ((b.account key).getD emptyAccount) :=
+        (admitTxn_facts admitted).account slot
       rw [old] at owner
       change ((b.account key).getD emptyAccount).owner = Pubkey.systemProgram at owner
       by_cases depleted : o.feePayerLamports = 0 <;>

@@ -115,9 +115,8 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     (hmod : (a.execution b.toBank tx fee).2.2.2 = none) :
     ∀ acct, (a.execution b.toBank tx fee).1.accounts[n.index]? = some acct →
       NonceGone tx.recentBlockhash acct := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
-  rw [hn] at hage
-  have huse := checkAge_nonce hage
+  have fa := admitTxn_facts ha
+  have huse := fa.nonceUse_eq hn
   obtain ⟨ix, hix, hacc, hprogKey, hdsz, htag, hw⟩ := nonceUse_shape huse
   obtain ⟨_, _, _, _, hlt, _, hnext⟩ := nonceUse_some huse
   -- The newest blockhash, with either default.
@@ -128,8 +127,7 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     show b.blockhashQueue.back?.getD _ = _; rw [hlast]; rfl
   -- The system program's key and account in the transaction.
   have hpk : a.keys[ix.programIdx]? = some Pubkey.systemProgram := by
-    have hl : ix.programIdx < tx.staticKeys.size := (Array.getElem?_eq_some_iff.mp hprogKey).choose
-    rw [hkeys, Array.getElem?_append_left hl]; exact hprogKey
+    rw [fa.key_static (Array.getElem?_eq_some_iff.mp hprogKey).choose]; exact hprogKey
   have hsn : SystemNative (a.instructionContext tx fee) := by
     intro i prog hk hp
     rw [Admitted.instructionContext_slot ha fee (i := i) (key := Pubkey.systemProgram) hk] at hp
@@ -179,23 +177,22 @@ theorem nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
   obtain ⟨a', ha', suc⟩ := executeTxn_success ho herr
   rw [ha] at ha'
   cases ha'
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
-  rw [hn] at hage
-  have huse := checkAge_nonce hage
+  have fa := admitTxn_facts ha
+  have huse := fa.nonceUse_eq hn
   obtain ⟨_, _, _, _, _, _, hw⟩ := nonceUse_shape huse
   obtain ⟨_, _, _, _, hlt, _, _⟩ := nonceUse_some huse
   have hng := execution_nonce b tx a n o.feePayerLamports ha hn hv hnat hsys hq hsize
     (executeTxn_no_instr_error ha ho herr) (suc.modeled ▸ hgap)
   -- The nonce account among the transaction's keys.
   have hk : a.keys[n.index]? = some key := by
-    rw [hkeys, Array.getElem?_append_left hlt]; exact hkey
+    rw [fa.key_static hlt]; exact hkey
   have hidxlt : n.index < a.keys.size := (Array.getElem?_eq_some_iff.mp hk).choose
   have hsz : o.after.size = a.keys.size := by
     rw [suc.after]
     unfold Admitted.execution
     simp only []
     rw [runInstructions_size]
-    simp [Admitted.instructionContext, hbefore]
+    simp [Admitted.instructionContext, fa.before]
   -- What commit stored for it: what execution returned, since it is writable.
   have hat := commit_success_at b tx o suc.executed herr (suc.keys ▸ admitted_keys_nodup ha)
     (show o.keys[n.index]? = some key by rw [suc.keys]; exact hk)
@@ -264,17 +261,6 @@ theorem executeAdmitted_noop_nonce {bank : Bank} {tx : Txn} {a : Admitted}
        simp only [Bool.and_eq_true] at hc
        exact Option.isNone_iff_eq_none.mp hc.2)
 
-/-- The stage of a transaction that is not rejected is that of its
-execution. -/
-theorem executeTxn_stage {bank : Bank} {tx : Txn} {a : Admitted} (ha : admitTxn bank tx = .ok a)
-    (hs : (executeTxn bank tx).stage ≠ .rejected) :
-    (executeTxn bank tx).stage = (executeAdmitted bank tx a).stage := by
-  unfold executeTxn at hs ⊢
-  simp only [ha] at hs ⊢
-  split
-  · rename_i hc; simp [hc] at hs
-  · rfl
-
 namespace SlotBank
 
 /-- **An included transaction spends its durable nonce.**  Whether it
@@ -294,13 +280,12 @@ theorem nonce_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (ke
     NonceSpent tx (((b.commit tx (executeTxn b.toBank tx)).account key).getD emptyAccount) := by
   by_cases herr : (executeTxn b.toBank tx).error = none
   · exact nonce_txn_spent b tx a n key _ rfl ha hn hkey herr hgap hv hnat hsys hq hsize
-  · have hbase := (admitTxn_ok ha).2.2.2.2
-    have hstage := executeTxn_stage ha hs
+  · have inc := executeTxn_included ha rfl hs
     apply failed_nonce_txn_spent b tx a n key _ rfl ha hn hkey hsize
     · cases hst : (executeTxn b.toBank tx).stage with
       | rejected => exact absurd hst hs
       | noop =>
-        have := executeAdmitted_noop_nonce (by rw [hbase]) (hstage ▸ hst)
+        have := executeAdmitted_noop_nonce (by rw [inc.facts.base]) (inc.stage ▸ hst)
         rw [hn] at this; cases this
       | feesOnly => exact Or.inl rfl
       | executed => exact Or.inr rfl
@@ -325,15 +310,15 @@ theorem nonce_txn_rejected_after (b : SlotBank) (tx : Txn) (a : Admitted) (n : N
     (executeTxn (b.commit tx (executeTxn b.toBank tx)).toBank tx).stage = .rejected := by
   apply Classical.byContradiction
   intro hs'
-  obtain ⟨a', ha', _⟩ := executeTxn_admitted rfl hs'
+  obtain ⟨a', ⟨ha', _, _⟩⟩ := executeTxn_admitted rfl hs'
   have hspent := nonce_spent b tx a n key ha hn hkey hs hgap hv hnat hsys hq hsize
   have hnone : a'.nonce = none :=
     nonce_single_use (bank' := (b.commit tx (executeTxn b.toBank tx)).toBank) ha hn hkey hspent ha'
   -- Without a nonce the blockhash would have to be recent, and it is not.
-  have hage' := (admitTxn_ok ha').2.2.1
+  have hage' := (admitTxn_facts ha').age
   rw [hnone] at hage'
   have hrec := checkAge_none.mp hage'
-  have hage := (admitTxn_ok ha).2.2.1
+  have hage := (admitTxn_facts ha).age
   rw [hn] at hage
   have hnot := checkAge_some_not_recent hage
   have hqeq : (b.commit tx (executeTxn b.toBank tx)).toBank.blockhashQueue = b.toBank.blockhashQueue :=

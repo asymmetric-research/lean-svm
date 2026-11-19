@@ -306,6 +306,14 @@ Proof library: the proofs above are built from a few reusable layers.
 * `Svm/Proof/Exec/Rules.lean` and `Derive.lean`: the account rules as
   properties of execution (`AllowedStore`, `CtxInv`, `AccountInv`,
   `Running`, `SystemStore`) and `derive_inv`.
+* `Svm/Proof/Admission.lean` and `Outcome.lean`: the entry points for a
+  proof about one transaction.  `admitTxn_facts` gives what admission
+  established (`Admitted.Facts`: keys without duplicates, the bank's
+  accounts, writability, the nonce); `executeTxn_included` /
+  `executeTxn_admitted` give what `executeTxn` returned for it
+  (`Admitted.Included`, with its fields by name); `Included.ending` says
+  how it ended (`Admitted.Ending`: no-op, or fee paid and then failed or
+  succeeded).
 * `Lib/Post.lean`: `Post Q m` for `Except`, with a loop invariant rule.
   `Lib/Bytes.lean` (all-zero data, copies), `Lib/NonceState.lean` (where
   the fields of a nonce state are, for what `encode` writes and what

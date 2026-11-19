@@ -26,7 +26,7 @@ theorem validateFeePayer_owner {bank : Bank} {rent : ByteArray} {fee left : Nat}
 
 private theorem admitTxn_base_stage {bank : Bank} {tx : Txn} {a : Admitted}
     (ok : admitTxn bank tx = .ok a) : a.base.stage = .rejected := by
-  rw [(admitTxn_ok ok).2.2.2.2]
+  rw [(admitTxn_facts ok).base]
 
 /-- Reaching either charged stage implies a system-owned fee payer. -/
 theorem executeAdmitted_payer_owner {bank : Bank} {tx : Txn} {a : Admitted}
@@ -63,15 +63,14 @@ theorem executeTxn_charged_accounts {bank : Bank} {tx : Txn} {o : TxnOutcome} (r
       dsimp only at charged
       have included : (executeAdmitted bank tx a).stage ≠ .rejected := by
         rcases charged with h | h <;> simp [h]
-      obtain ⟨_, initial, age, _⟩ := admitTxn_ok admitted
-      refine ⟨initial, ?_, ?_⟩
+      have fa := admitTxn_facts admitted
+      refine ⟨fa.before, ?_, ?_⟩
       · intro payer slot
         have owner := executeAdmitted_payer_owner admitted charged
         simpa [slot] using owner
       · intro n account nonce slot
         simp only [included, ite_false] at nonce
-        rw [nonce] at age
-        obtain ⟨old, _, found, stored, _⟩ := nonceUse_some (checkAge_nonce age)
+        obtain ⟨old, _, found, stored, _⟩ := nonceUse_some (fa.nonceUse_eq nonce)
         have same := Option.some.inj (slot.symm.trans found)
         exact same ▸ storedNonce_owner stored
 

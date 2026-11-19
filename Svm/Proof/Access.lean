@@ -145,32 +145,6 @@ end Svm.SlotBank
 
 namespace Svm
 
-/-- The writability an admitted transaction runs with is the message's,
-after the demotion of reserved keys and program ids. -/
-theorem admitTxn_writable {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
-    a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) := by
-  unfold admitTxn at h
-  simp only [] at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  simp only [Except.ok.injEq] at h
-  subst h
-  rfl
-
 /-- A reserved key (a builtin program or a sysvar) is never writable. -/
 theorem isWritable_reserved (tx : Txn) (keys : Array Pubkey) (i : Nat) (k : Pubkey)
     (hi : keys[i]? = some k) (hk : k ∈ reservedKeys) : tx.isWritable keys i = false := by
@@ -190,21 +164,17 @@ theorem commit_reserved (b : SlotBank) (tx : Txn) (a : Admitted) (k : Pubkey)
     (b.commit tx (executeTxn b.toBank tx)).account k = b.account k := by
   by_cases hs : (executeTxn b.toBank tx).stage = .rejected
   · rw [commit_rejected b tx hs]
-  obtain ⟨_, _, _, _, hbase⟩ := admitTxn_ok ha
-  have hshape := executeTxn_shape ha hs
+  have inc := executeTxn_included ha rfl hs
   apply commit_unwritten
   intro i hi
-  rw [hshape] at hi ⊢
-  simp only [] at hi ⊢
+  rw [inc.keys] at hi
   refine ⟨fun h0 => hpayer (h0 ▸ hi), ?_, ?_⟩
-  · rw [executeAdmitted_writable b.toBank tx a hbase, admitTxn_writable ha]
+  · rw [inc.writable, inc.facts.writable]
     intro hw
     have hlt : i < a.keys.size := (Array.getElem?_eq_some_iff.mp hi).choose
     simp [hlt, isWritable_reserved tx a.keys i k hi hk] at hw
   · intro n hn hidx
-    split at hn
-    · simp at hn
-    · exact hnonce n hn (hidx ▸ hi)
+    exact hnonce n (inc.nonce ▸ hn) (hidx ▸ hi)
 
 end SlotBank
 end Svm

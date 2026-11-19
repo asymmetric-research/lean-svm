@@ -6,7 +6,7 @@ namespace Svm
 
 theorem admitted_keys_nodup {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
     a.keys.toList.Nodup :=
-  (admitTxn_ok admitted).2.2.2.1
+  (admitTxn_facts admitted).nodup
 
 /-- Account value committed by the bank. A zero-lamport write deletes its key. -/
 def Account.stored? (a : Account) : Option Account := if a.lamports = 0 then none else some a

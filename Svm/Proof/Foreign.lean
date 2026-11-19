@@ -67,33 +67,19 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
             split <;> rfl
   · -- Did not succeed: only the fee payer and the nonce account are stored.
     left
-    obtain ⟨_, _, _, hnodup, hbase⟩ := admitTxn_ok ha
-    have hlt : i < a.keys.size := (Array.getElem?_eq_some_iff.mp hk).choose
-    have hki : a.keys[i]! = k := getBang_of_getElem? hk
-    have hshape := executeTxn_shape ha hs
-    generalize executeTxn b.toBank tx = o at hs hshape herr ⊢
-    have hstage : o.stage = (executeAdmitted b.toBank tx a).stage := by rw [hshape]
-    have herror : o.error = (executeAdmitted b.toBank tx a).error := by rw [hshape]
-    have hkeys : o.keys = a.keys := by rw [hshape]
-    have hnon : ∀ n, o.nonce = some n → n.index ≠ i := by
-      intro n hn
-      rw [hshape] at hn
-      simp only [] at hn
-      split at hn
-      · simp at hn
-      · exact hnonce n hn
-    rcases executeAdmitted_cases b.toBank tx a hbase with hrej | ⟨hnoop, _, _⟩ | ⟨l, _, _, _, _, hrest⟩
-    · exact absurd (hstage ▸ hrej) hs
-    · rw [commit_account_eq b tx o hs, commitAccounts_noop_account b _ o (hstage ▸ hnoop)]
-    · rcases hrest with ⟨_, herr'⟩ | ⟨_, herr', _⟩
-      · -- The account is at position `i` only: not the fee payer's, not the nonce's.
-        apply commit_failed_untouched b tx o k (herror ▸ herr')
-        · rw [hkeys]
-          exact fun h0 => hi (getElem?_inj_of_nodup hnodup hk h0)
-        · intro n hn
-          rw [hkeys]
-          exact fun hnk => hnon n hn (getElem?_inj_of_nodup hnodup hnk hk)
-      · exact absurd (herror ▸ herr') herr
+    have fa := admitTxn_facts ha
+    have inc := executeTxn_included ha rfl hs
+    generalize executeTxn b.toBank tx = o at hs inc herr ⊢
+    rcases inc.ending with ⟨hnoop, _, _⟩ | ⟨l, _, ⟨_, herr'⟩ | ⟨_, herr', _⟩⟩
+    · rw [commit_account_eq b tx o hs, commitAccounts_noop_account b _ o hnoop]
+    · -- The account is at position `i` only: not the fee payer's, not the nonce's.
+      apply commit_failed_untouched b tx o k herr'
+      · rw [inc.keys]
+        exact fun h0 => hi (getElem?_inj_of_nodup fa.nodup hk h0)
+      · intro n hn
+        rw [inc.keys]
+        exact fun hnk => hnonce n (inc.nonce ▸ hn) (getElem?_inj_of_nodup fa.nodup hnk hk)
+    · exact absurd herr' herr
 
 /-- **A transaction cannot touch the accounts of a program it does not
 name.**  Execute and commit any transaction, whatever its programs do: an

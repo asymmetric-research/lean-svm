@@ -31,23 +31,6 @@ theorem checkAge_none {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable :
   · intro h
     simp [h]
 
-/-- A transaction that is not rejected was admitted, and its outcome
-carries the nonce found at admission. -/
-theorem executeTxn_admitted {bank : Bank} {tx : Txn} {o : TxnOutcome}
-    (ho : executeTxn bank tx = o) (hs : o.stage ≠ .rejected) :
-    ∃ a, admitTxn bank tx = .ok a ∧ o.nonce = a.nonce := by
-  unfold executeTxn at ho
-  cases ha : admitTxn bank tx with
-  | error e => simp only [ha] at ho; subst ho; simp at hs
-  | ok a =>
-    refine ⟨a, rfl, ?_⟩
-    simp only [ha] at ho
-    split at ho
-    · subst ho; simp at hs
-    · subst ho
-      simp only [] at hs ⊢
-      simp [hs]
-
 namespace SlotBank
 
 theorem foldl_put_queue (o : TxnOutcome) :
@@ -105,9 +88,9 @@ theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : L
     (hcost : (b.commit tx o).costExceeded = false) :
     (executeTxn (executeBlockTxns (b.commit tx o) later).1.toBank tx).stage = .rejected := by
   -- The transaction was admitted on a recent blockhash.
-  obtain ⟨a, ha, hna⟩ := executeTxn_admitted ho hs
-  obtain ⟨_, _, hage, _, _⟩ := admitTxn_ok ha
-  rw [← hna, hn] at hage
+  obtain ⟨a, inc⟩ := executeTxn_admitted ho hs
+  have hage := inc.facts.age
+  rw [← inc.nonce, hn] at hage
   have hrecent : recentIn b.blockhashQueue tx = true := checkAge_none.mp hage
   -- It is recorded, and stays so.
   have hrec : (b.commit tx o).isProcessed tx = true := by
@@ -120,7 +103,7 @@ theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : L
   apply Classical.byContradiction
   intro hne
   obtain ⟨a', ha', hn'⟩ := replay_rejected _ tx hkept hne
-  obtain ⟨_, _, hage', _, _⟩ := admitTxn_ok ha'
+  have hage' := (admitTxn_facts ha').age
   cases hnn : a'.nonce with
   | none => rw [hnn] at hn'; simp at hn'
   | some n' =>
@@ -265,8 +248,8 @@ theorem Guarded.rejects {b : SlotBank} {tx : Txn} (h : Guarded b tx)
     cases hnn : a.nonce with
     | none => rw [hnn] at hn; simp at hn
     | some n => exact ⟨a, n, ha, hnn⟩
-  · obtain ⟨a, ha, _⟩ := executeTxn_admitted rfl hs
-    obtain ⟨_, _, hage, _, _⟩ := admitTxn_ok ha
+  · obtain ⟨a, ⟨ha, _, _⟩⟩ := executeTxn_admitted rfl hs
+    have hage := (admitTxn_facts ha).age
     cases hnn : a.nonce with
     | some n => exact ⟨a, n, ha, hnn⟩
     | none =>
@@ -412,7 +395,7 @@ theorem Guarded.nonce {b : SlotBank} {tx : Txn} (h : Guarded b tx)
     (hs : (executeTxn b.toBank tx).stage ≠ .rejected) :
     (executeTxn b.toBank tx).nonce.isSome = true := by
   obtain ⟨a, n, ha, hn⟩ := h.rejects hs
-  rw [(executeTxn_nonce_shape ha hn).2.2 hs]; rfl
+  rw [(executeTxn_included ha rfl hs).nonce, hn]; rfl
 
 /-- On a bank that guards `tx`, every copy of `tx` among the transactions
 run is rejected or runs on a durable nonce. -/
