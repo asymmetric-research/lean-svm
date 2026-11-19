@@ -375,7 +375,11 @@ def traceBlock (ctx side : ByteArray) (pre : Std.HashMap ByteArray (Array AcctSt
       let got := b.get a.address
       let data := a.data.getD ByteArray.empty
       if got.lamports ≠ a.lamports || (a.lamports ≠ 0 && (got.data ≠ data || got.owner ≠ a.owner)) then
-        some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size}"
+        -- Where the data first differs, and how many bytes differ in all.
+        let n := min got.data.size data.size
+        let diffs := (List.range n).filter fun j => got.data.get! j ≠ data.get! j
+        let off := diffs.headD n
+        some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size} owner {BlockTest.hex (got.owner.bytes.extract 0 8)}/{BlockTest.hex (a.owner.bytes.extract 0 8)}; {diffs.length} bytes differ, first off {off}: {BlockTest.hex (got.data.extract off (off + 32))} / {BlockTest.hex (data.extract off (off + 32))}; {(diffs.take 24).map fun j => (j, got.data.get! j, data.get! j)}"
       else none
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
   let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)

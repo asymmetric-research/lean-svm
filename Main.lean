@@ -136,7 +136,9 @@ def main (args : List String) : IO UInt32 := do
     match MainnetBlock.traceBlock (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) pre with
     | .error e => IO.eprintln s!"error: {e}"; return 1
     | .ok lines =>
-      for l in lines.toList.take 60 do IO.println l
+      -- Differences first; the fixtures may cover only some transactions.
+      for l in (lines.toList.filter (!·.endsWith "no fixture")).take 60 do IO.println l
+      if (← IO.getEnv "SVM_TRACE_ALL").isSome then for l in lines do IO.println l
       IO.println s!"{lines.size} lines"
       return 0
   | ["bench", ctxPath, sidePath] => do
