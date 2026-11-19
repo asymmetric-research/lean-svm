@@ -1,3 +1,4 @@
+import Svm.Proof.Lib.Bytes
 import Svm.Proof.StatusCache
 import Svm.Proof.Memory
 
@@ -61,6 +62,49 @@ theorem nonceUse_some {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable :
   · simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_or, Nat.not_le] at hw
     exact hw.2
   · simp [hix, hidx]
+
+/-- The first instruction of a transaction admitted on a nonce: a system
+program instruction with the tag of `AdvanceNonceAccount`, whose first
+account is the nonce account, which is writable. -/
+theorem nonceUse_shape {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable : Array Bool}
+    {accounts : Array Account} {n : NonceInfo}
+    (h : nonceUse bank tx keys writable accounts = some n) :
+    ∃ ix, tx.instrs[0]? = some ix ∧ ix.accounts[0]? = some n.index ∧
+      tx.staticKeys[ix.programIdx]? = some Pubkey.systemProgram ∧
+      4 ≤ ix.data.size ∧ loadLE ix.data 0 4 = 4 ∧ writable.getD n.index false = true := by
+  unfold nonceUse at h
+  simp only [] at h
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  rename_i _ ixv hix _ nonceIdx hidx
+  split at h
+  · contradiction
+  rename_i hprog
+  split at h
+  · contradiction
+  rename_i hdata
+  split at h
+  · contradiction
+  rename_i hw
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  simp only [Option.some.injEq] at h
+  subst h
+  simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt, ne_eq, Decidable.not_not,
+    Bool.not_eq_true', Nat.not_le] at hprog hdata hw
+  exact ⟨ixv, hix, hidx, hprog, hdata.1, hdata.2, by simpa using hw.1⟩
 
 /-- What the age check established when it accepts a nonce. -/
 theorem checkAge_nonce {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable : Array Bool}
@@ -126,19 +170,6 @@ theorem storedNonce_value {acct : Account} {a : Pubkey} {d : ByteArray}
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
   obtain ⟨_, _, _, rfl⟩ := h
   rfl
-
-theorem copySlice_prefix (src dest : ByteArray) :
-    src.copySlice 0 dest 0 src.size = src ++ dest.extract src.size dest.size := by
-  apply ByteArray.ext
-  rw [ByteArray.data_append, ByteArray.data_extract]
-  show dest.data.extract 0 0 ++ src.data.extract 0 (0 + src.size)
-      ++ dest.data.extract (0 + min src.size (src.data.size - 0)) dest.data.size
-    = src.data ++ dest.data.extract src.size dest.size
-  have e : src.data.size = src.size := rfl
-  have e' : dest.data.size = dest.size := rfl
-  simp only [Nat.zero_add, Nat.sub_zero, e, e', Nat.min_self]
-  rw [← e, Array.extract_size]
-  simp
 
 /-- An encoded initialised nonce state is 80 bytes with the nonce value at
 bytes 40 to 72. -/
