@@ -160,7 +160,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     rw [fa.before]
     simp [get, toBank, hi]
   rw [lamportsAt_congr a.keys (commit_account_eq b tx o hs)]
-  rcases inc.ending with ⟨hnoop, hz1, hz2⟩ | ⟨l, paid, hrest⟩
+  rcases inc.ending with ⟨hnoop, -, hz1, hz2⟩ | ⟨l, paid, hrest⟩
   · -- Included without effect.
     rw [lamportsAt_congr a.keys (commitAccounts_noop_account b _ o hnoop), hz1, hz2]
     simp
@@ -182,7 +182,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     -- paid balance for `j = 0`, its old balance otherwise.
     have key : (b.commitAccounts tx.numSignatures o).lamportsAt a.keys
         = sumTo a.keys.size fun j => if j = 0 then l else (b.get a.keys[j]!).lamports := by
-      rcases hrest with ⟨hst, herr⟩ | ⟨hst, herr, hchk⟩
+      rcases hrest with ⟨hst, herr⟩ | ⟨hst, herr, hchk, -⟩
       · -- Failed: rollback.
         unfold lamportsAt
         apply sumTo_congr

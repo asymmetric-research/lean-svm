@@ -78,21 +78,4 @@ theorem admitted_keys_nodup {bank : Bank} {tx : Txn} {a : Admitted} (admitted : 
     a.keys.toList.Nodup :=
   (admitTxn_facts admitted).nodup
 
-/-- `admitTxn_facts` as a tuple.  Kept for `TxnExecution.lean`; other proofs
-use `admitTxn_facts`. -/
-theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
-    (∃ lookedUp, a.keys = tx.staticKeys ++ lookedUp) ∧
-    a.before = a.keys.map (fun k => (bank.account k).getD emptyAccount) ∧
-    checkAge bank tx a.keys a.writable a.before = .ok a.nonce ∧
-    a.keys.toList.Nodup ∧
-    a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
-               budget := a.budget, computeUnitsLeft := a.budget.unitLimit } :=
-  let f := admitTxn_facts h
-  ⟨f.keys, f.before, f.age, f.nodup, f.base⟩
-
-/-- `(admitTxn_facts h).writable`, kept for `TxnExecution.lean`. -/
-theorem admitTxn_writable {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
-    a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) :=
-  (admitTxn_facts h).writable
-
 end Svm

@@ -1,5 +1,4 @@
 import Svm.Proof.Access
-import Svm.Proof.BankWrite
 import Svm.Proof.Invocation
 
 /-! Relate the transaction's actual account loading, privileges and instruction
@@ -19,16 +18,12 @@ theorem Txn.instrInfo_signer (tx : Txn) (writable : Array Bool) (ix : CompiledIn
   obtain ⟨_, _, rfl⟩ := Array.mem_map.mp member
   rfl
 
-theorem admitted_writable {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
-    a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys) :=
-  admitTxn_writable admitted
-
 /-- A reserved key can never be written back by an admitted transaction. -/
 theorem admitted_reserved {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a)
     {i : Nat} {key : Pubkey} (slot : a.keys[i]? = some key) (reserved : key ∈ reservedKeys) :
     a.writable[i]? = some false := by
   have room := (Array.getElem?_eq_some_iff.mp slot).choose
-  rw [admitted_writable admitted]
+  rw [(admitTxn_facts admitted).writable]
   have atKey := (Array.getElem?_eq_some_iff.mp slot).choose_spec
   simp [room, Txn.isWritable, atKey, reserved]
 
@@ -40,8 +35,7 @@ theorem Admitted.instructionContext_slot {a : Admitted} {bank : Bank} {tx : Txn}
       (if key = Pubkey.sysvarInstructions then tx.instructionsSysvar a.keys a.writable
        else if i = 0 then {(bank.account key).getD emptyAccount with lamports := fee}
        else (bank.account key).getD emptyAccount) := by
-  have old : a.before[i]? = some ((bank.account key).getD emptyAccount) := by
-    rw [(admitTxn_ok admitted).2.1, Array.getElem?_map, slot, Option.map_some]
+  have old : a.before[i]? = some ((bank.account key).getD emptyAccount) := (admitTxn_facts admitted).account slot
   let payer := {a.before[0]?.getD emptyAccount with lamports := fee}
   have paid : (a.before.set! 0 payer)[i]? = some (if i = 0 then {(bank.account key).getD emptyAccount with lamports := fee}
       else (bank.account key).getD emptyAccount) := by
@@ -54,75 +48,6 @@ theorem Admitted.instructionContext_slot {a : Admitted} {bank : Bank} {tx : Txn}
   simp only [instructionContext, Array.getElem?_mapIdx]
   change ((a.before.set! 0 payer)[i]?).map _ = _
   rw [paid, Option.map_some, getElem!_pos a.keys i room, keyAt]
-
-/-- The actual instruction loop, parameterized by the fee payer's balance
-after admission. All other starting accounts come directly from the bank. -/
-def Admitted.execution (a : Admitted) (bank : Bank) (tx : Txn) (feePayerLamports : Nat) :=
-  let start := a.instructionContext tx feePayerLamports
-  runInstructions (a.executionEnv bank start.accounts) tx a.writable start a.budget.unitLimit 0 tx.instrs.size
-
-/-- Fee-payer balance used to prepare the instruction table if the
-transaction succeeds. Computing it does not execute any instructions. -/
-abbrev Admitted.feeBalance (a : Admitted) (bank : Bank) (tx : Txn) : Except TxnError Nat :=
-  validateFeePayer bank a.rent (a.before[0]?.getD emptyAccount)
-    (min (tx.signatureFee + a.budget.priorityFee) (2^64-1))
-
-/-- Facts about a successful transaction that the runtime supplies to a
-program proof. Observations of modeling gaps are kept explicit. -/
-structure Admitted.Successful (a : Admitted) (bank : Bank) (tx : Txn) (o : TxnOutcome) : Prop where
-  executed : o.stage = .executed
-  keys : o.keys = a.keys
-  writable : o.writable = a.writable
-  paid : a.feeBalance bank tx = .ok o.feePayerLamports
-  after : o.after = (a.execution bank tx o.feePayerLamports).1.accounts
-  units : o.computeUnitsLeft = (a.execution bank tx o.feePayerLamports).2.1
-  modeled : o.unmodelled = (a.execution bank tx o.feePayerLamports).2.2.2
-  noInstructionError : (a.execution bank tx o.feePayerLamports).2.2.1 = none
-
-private theorem admitTxn_error {bank : Bank} {tx : Txn} {o : TxnOutcome} (rejected : admitTxn bank tx = .error o) :
-    o.error.isSome = true := by
-  unfold admitTxn at rejected
-  simp only [] at rejected
-  repeat' (split at rejected <;> first | contradiction | skip)
-  all_goals cases rejected; rfl
-
-private theorem executeAdmitted_success {bank : Bank} {tx : Txn} {a : Admitted} {o : TxnOutcome}
-    (admitted : admitTxn bank tx = .ok a) (run : executeAdmitted bank tx a = o) (ok : o.error = none) :
-    a.Successful bank tx o := by
-  have base := (admitTxn_ok admitted).2.2.2.2
-  unfold executeAdmitted at run
-  simp only [] at run
-  split at run
-  · split at run <;> subst o <;> contradiction
-  · rename_i fee paid
-    have valid : validateFeePayer bank a.rent (a.before[0]?.getD emptyAccount)
-        (min (tx.signatureFee + a.budget.priorityFee) (2^64-1)) = .ok fee := by
-      split at paid <;> first | exact paid | contradiction
-    split at run
-    · subst o; contradiction
-    · split at run
-      · subst o; contradiction
-      · split at run
-        · subst o; contradiction
-        · subst o
-          exact ⟨rfl, by simp [base], by simp [base], valid, rfl, rfl, rfl, by assumption⟩
-
-theorem executeTxn_success {bank : Bank} {tx : Txn} {o : TxnOutcome}
-    (run : executeTxn bank tx = o) (ok : o.error = none) :
-    ∃ a, admitTxn bank tx = .ok a ∧ a.Successful bank tx o := by
-  unfold executeTxn at run
-  split at run
-  · rename_i rejected error
-    subst o
-    have err := admitTxn_error error
-    change rejected.error = none at ok
-    simp [ok] at err
-  · rename_i a admitted
-    split at run
-    · subst o; contradiction
-    · subst o
-      have h := executeAdmitted_success admitted rfl ok
-      exact ⟨a, admitted, h.executed, rfl, h.writable, h.paid, h.after, h.units, h.modeled, h.noInstructionError⟩
 
 /-- A single compiled instruction supplies the returned account table even
 when a later rent check turns the transaction into a failure. -/

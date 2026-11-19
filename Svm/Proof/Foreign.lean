@@ -70,7 +70,7 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
     have fa := admitTxn_facts ha
     have inc := executeTxn_included ha rfl hs
     generalize executeTxn b.toBank tx = o at hs inc herr ⊢
-    rcases inc.ending with ⟨hnoop, _, _⟩ | ⟨l, _, ⟨_, herr'⟩ | ⟨_, herr', _⟩⟩
+    rcases inc.ending with ⟨hnoop, _, _, _⟩ | ⟨l, _, ⟨_, herr'⟩ | ⟨_, herr', _, _⟩⟩
     · rw [commit_account_eq b tx o hs, commitAccounts_noop_account b _ o hnoop]
     · -- The account is at position `i` only: not the fee payer's, not the nonce's.
       apply commit_failed_untouched b tx o k herr'

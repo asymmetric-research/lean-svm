@@ -313,7 +313,8 @@ Proof library: the proofs above are built from a few reusable layers.
   `executeTxn_admitted` give what `executeTxn` returned for it
   (`Admitted.Included`, with its fields by name); `Included.ending` says
   how it ended (`Admitted.Ending`: no-op, or fee paid and then failed or
-  succeeded).
+  succeeded, with what the instruction loop returned).  `executeTxn_success`
+  packages the succeeded case as `Admitted.Successful` for program proofs.
 * `Svm/Proof/Commit.lean`: what committing a transaction stores, by
   outcome: the success fold over `commitStep` (`foldl_commitStep_at`),
   `rollback` for a failed one, `commitAccounts` and `commit` per stage, and
