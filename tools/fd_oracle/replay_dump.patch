@@ -25,17 +25,22 @@ index 50e9f5e438..68f14b4a04 100644
  
        bank->refcnt++;
 diff --git a/src/flamenco/alpenglow/fd_alpenglow.c b/src/flamenco/alpenglow/fd_alpenglow.c
-index 07a3723ecc..b7027cfd81 100644
+index 07a3723ecc..34e87efb11 100644
 --- a/src/flamenco/alpenglow/fd_alpenglow.c
 +++ b/src/flamenco/alpenglow/fd_alpenglow.c
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,11 @@
  #include "fd_alpenglow.h"
 +#include "../../ballet/bls/fd_bls12_381.h"
 +#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <dirent.h>
++#include <unistd.h>
++#include <limits.h>
  #include "fd_vote_queue.h"
  #include "../rewards/fd_epoch_inflation_account.h"
  
-@@ -888,3 +890,117 @@ fd_alpenglow_rewards_apply( fd_bank_t *               bank,
+@@ -888,3 +895,153 @@ fd_alpenglow_rewards_apply( fd_bank_t *               bank,
  
    return 0;
  }
@@ -54,13 +59,50 @@ index 07a3723ecc..b7027cfd81 100644
 +  fd_accdb_unread_one( accdb, &acc );
 +}
 +
++static void
++dump_footer_do( fd_bank_t * bank, fd_accdb_t * accdb, fd_block_footer_t const * footer, FILE * f );
++
 +void
 +fd_alpenglow_dump_footer( fd_bank_t *               bank,
 +                          fd_accdb_t *              accdb,
 +                          fd_block_footer_t const * footer,
 +                          char const *              path ) {
-+  FILE * f = fopen( path, "wb" );
++  /* svm-replay: atomic.  The sidecar appears under its name only when
++     complete, and the dump waits while a consumer is behind. */
++  char tmp_path[ PATH_MAX ];
++  snprintf( tmp_path, PATH_MAX, "%s.tmp", path );
++  FILE * f = fopen( tmp_path, "wb" );
 +  if( !f ) return;
++  dump_footer_do( bank, accdb, footer, f );
++  fclose( f );
++  rename( tmp_path, path );
++  char const * limit = getenv( "FD_DUMP_MAX_PENDING" );
++  if( limit ) {
++    char dir[ PATH_MAX ];
++    snprintf( dir, PATH_MAX, "%s", path );
++    char * slash = strrchr( dir, '/' );
++    if( slash ) {
++      *slash = 0;
++      ulong max = strtoul( limit, NULL, 10 );
++      for(;;) {
++        ulong cnt = 0UL;
++        DIR * d = opendir( dir );
++        if( !d ) break;
++        struct dirent * e;
++        while( (e = readdir( d )) ) cnt++;
++        closedir( d );
++        if( cnt<=max ) break;
++        sleep( 1U );
++      }
++    }
++  }
++}
++
++static void
++dump_footer_do( fd_bank_t *               bank,
++                fd_accdb_t *              accdb,
++                fd_block_footer_t const * footer,
++                FILE *                    f ) {
 +# define W(x) fwrite( &(x), sizeof(x), 1UL, f )
 +  fwrite( "FDFOOT01", 8UL, 1UL, f );
 +  ulong slot = bank->f.slot; W( slot );
@@ -69,14 +111,14 @@ index 07a3723ecc..b7027cfd81 100644
 +  fd_bank_lthash_end_locking_query( bank );
 +  ulong cap = bank->f.capitalization; W( cap );
 +  uchar has_footer = !!footer; W( has_footer );
-+  if( !footer ) { fclose( f ); return; }
++  if( !footer ) { return; }
 +  ulong t = footer->block_producer_time_nanos; W( t );
 +  fwrite( footer->bank_hash.uc, 32UL, 1UL, f );
 +
 +  fd_alpenglow_rewards_plan_t plan[1];
 +  int err = fd_alpenglow_rewards_plan( bank, accdb, footer, plan );
 +  uchar plan_ok = !err; W( plan_ok );
-+  if( err ) { fclose( f ); return; }
++  if( err ) { return; }
 +  uchar has_reward = (uchar)plan->has_reward; W( has_reward );
 +  W( plan->reward_slot ); W( plan->reward_ts_ns ); W( plan->total_stake ); W( plan->max_reward );
 +  W( plan->slots_per_epoch ); W( plan->migration_epoch ); W( plan->current_epoch );
@@ -151,7 +193,6 @@ index 07a3723ecc..b7027cfd81 100644
 +    fseek( f, pos, SEEK_SET ); W( scnt ); fseek( f, end, SEEK_SET );
 +  }
 +# undef W
-+  fclose( f );
 +}
 diff --git a/src/flamenco/alpenglow/fd_alpenglow.h b/src/flamenco/alpenglow/fd_alpenglow.h
 index 932dbb58d0..fdb4322a11 100644
