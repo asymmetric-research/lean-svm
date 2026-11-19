@@ -101,130 +101,6 @@ theorem checkAfter_ok {bank : Bank} {rent : ByteArray} {keys : Array Pubkey} {wr
 
 namespace SlotBank
 
-theorem put_get_self (b : SlotBank) (k : Pubkey) (a : Account) :
-    ((b.put k a).get k).lamports = a.lamports := by
-  by_cases h : a.lamports = 0 <;> simp [put, get, h, emptyAccount]
-
-theorem put_get_ne (b : SlotBank) (k k' : Pubkey) (a : Account) (h : k' ≠ k) :
-    (b.put k a).get k' = b.get k' := by
-  simp [put, get, h]
-
-/-- One step of committing a successful transaction: store account `i` if
-it is writable. -/
-def commitStep (o : TxnOutcome) (b : SlotBank) (i : Nat) : SlotBank :=
-  match o.keys[i]?, o.after[i]?, o.writable[i]? with
-  | some k, some a, some true => b.put k a
-  | _, _, _ => b
-
-/-- Committing a successful transaction: every writable account holds what
-execution left, every other account what it held. -/
-theorem foldl_put_lamports (o : TxnOutcome)
-    (hnodup : o.keys.toList.Nodup)
-    (hafter : o.after.size = o.keys.size) :
-    ∀ (l : List Nat) (b : SlotBank), l.Nodup → (∀ i ∈ l, i < o.keys.size) →
-      ∀ j, j < o.keys.size →
-        (((l.foldl (commitStep o) b).get o.keys[j]!).lamports
-          = if j ∈ l ∧ o.writable.getD j false = true then (o.after[j]!).lamports
-            else (b.get o.keys[j]!).lamports) := by
-  intro l
-  induction l with
-  | nil => intro b _ _ j _; simp
-  | cons a t ih =>
-    intro b hnd hl j hj
-    have hnd' := List.nodup_cons.mp hnd
-    have ha : a < o.keys.size := hl a (List.mem_cons_self ..)
-    have hka : o.keys[a]? = some o.keys[a]! := by simp [ha]
-    have haa : o.after[a]? = some o.after[a]! := by simp [hafter, ha]
-    rw [List.foldl_cons, ih _ hnd'.2 (fun i hi => hl i (List.mem_cons_of_mem _ hi)) j hj]
-    by_cases hja : j = a
-    · subst hja
-      have hnot : ¬ j ∈ t := hnd'.1
-      simp only [hnot, false_and, ite_false, List.mem_cons, true_or, true_and]
-      unfold commitStep
-      rw [hka, haa]
-      cases hw : o.writable[j]? with
-      | none => simp [hw, Array.getD_eq_getD_getElem?]
-      | some w =>
-        cases w with
-        | true => simp [hw, Array.getD_eq_getD_getElem?, put_get_self]
-        | false => simp [hw, Array.getD_eq_getD_getElem?]
-    · have hne : o.keys[j]! ≠ o.keys[a]! := getBang_ne_of_nodup hnodup hja hj ha
-      have hstep : ((commitStep o b a).get o.keys[j]!) = b.get o.keys[j]! := by
-        unfold commitStep
-        rw [hka, haa]
-        split
-        · rename_i k x hk _ _
-          simp only [Option.some.injEq] at hk
-          subst hk
-          exact put_get_ne _ _ _ _ hne
-        · rfl
-      simp only [List.mem_cons, hja, false_or, hstep]
-
-/-- Committing a failed transaction: the fee payer holds its balance less
-the fee, every other account what it held (the nonce account's data
-changes, not its balance). -/
-theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
-    (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false)
-    (hnodup : o.keys.toList.Nodup)
-    (hsize : o.before.size = o.keys.size) (hpos : 0 < o.keys.size)
-    (hbefore : ∀ i, i < o.keys.size → (o.before[i]!).lamports = (b.get o.keys[i]!).lamports)
-    (hnonce : ∀ n, o.nonce = some n → n.index < o.keys.size) :
-    ∀ j, j < o.keys.size →
-      ((b.commitAccounts sigs o).get o.keys[j]!).lamports
-        = if j = 0 then o.feePayerLamports else (b.get o.keys[j]!).lamports := by
-  intro j hj
-  simp only [get] at hbefore ⊢
-  -- Name the fee payer and its state before.
-  obtain ⟨k0, hk0, hk0'⟩ : ∃ k, o.keys[0]? = some k ∧ o.keys[0]! = k := ⟨o.keys[0]!, by simp [hpos], rfl⟩
-  obtain ⟨a0, hb0, -⟩ : ∃ a, o.before[0]? = some a ∧ o.before[0]! = a :=
-    ⟨o.before[0]!, by simp [hsize, hpos], rfl⟩
-  have self : ∀ (b' : SlotBank) (k : Pubkey) (a : Account),
-      (((b'.put k a).account k).getD emptyAccount).lamports = a.lamports := by
-    intro b' k a
-    by_cases h : a.lamports = 0 <;> simp [put, h, emptyAccount]
-  -- The fee payer step, on any bank.
-  have payer : ∀ b' : SlotBank,
-      (((b'.put k0 { a0 with lamports := o.feePayerLamports }).account o.keys[j]!).getD emptyAccount).lamports
-        = if j = 0 then o.feePayerLamports else ((b'.account o.keys[j]!).getD emptyAccount).lamports := by
-    intro b'
-    by_cases hj0 : j = 0
-    · subst hj0; rw [hk0']; simp [self]
-    · simp only [hj0, ite_false]
-      rw [put_account_ne _ _ _ _ (hk0' ▸ getBang_ne_of_nodup hnodup hj0 hj hpos)]
-  unfold commitAccounts
-  rcases hstage with hs | hs <;> simp only [hs, herr, Bool.false_eq_true, ite_false]
-  all_goals
-    cases hn : o.nonce with
-    | none =>
-      simp only [Option.map_none, reduceCtorEq, ite_false, hk0, hb0]
-      exact payer b
-    | some n =>
-      have hlt := hnonce n hn
-      obtain ⟨kn, hkn, hkn'⟩ : ∃ k, o.keys[n.index]? = some k ∧ o.keys[n.index]! = k :=
-        ⟨o.keys[n.index]!, by simp [hlt], rfl⟩
-      obtain ⟨an, hbn, hbn'⟩ : ∃ a, o.before[n.index]? = some a ∧ o.before[n.index]! = a :=
-        ⟨o.before[n.index]!, by simp [hsize, hlt], rfl⟩
-      simp only [hkn, hbn, Option.map_some, Option.some.injEq]
-      by_cases hz : n.index = 0
-      · simp only [hz, ite_true]
-        have hkk : kn = k0 := by rw [← hkn', ← hk0', hz]
-        subst hkk
-        by_cases hj0 : j = 0
-        · subst hj0; rw [hk0']; simp [self]
-        · simp only [hj0, ite_false]
-          rw [put_account_ne _ _ _ _ (hk0' ▸ getBang_ne_of_nodup hnodup hj0 hj hpos)]
-      · simp only [hz, ite_false, hk0, hb0]
-        rw [payer]
-        by_cases hj0 : j = 0
-        · simp [hj0]
-        · simp only [hj0, ite_false]
-          by_cases hjn : j = n.index
-          · subst hjn
-            rw [hkn', self, ← hbn']
-            show o.before[n.index]!.lamports = _
-            rw [← hkn']; exact hbefore _ hj
-          · rw [put_account_ne _ _ _ _ (hkn' ▸ getBang_ne_of_nodup hnodup hjn hj hlt)]
-
 /-- The lamports in the accounts `keys` name. -/
 def lamportsAt (b : SlotBank) (keys : Array Pubkey) : Nat :=
   sumTo keys.size fun i => (b.get keys[i]!).lamports
@@ -246,20 +122,6 @@ namespace SlotBank
 theorem lamportsAt_congr {b b' : SlotBank} (keys : Array Pubkey) (h : b'.account = b.account) :
     b'.lamportsAt keys = b.lamportsAt keys := by
   unfold lamportsAt get; rw [h]
-
-/-- The accounts after committing a successful transaction. -/
-theorem commitAccounts_success_account (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
-    (hstage : o.stage = .executed) (herr : o.error = none) :
-    (b.commitAccounts sigs o).account
-      = ((List.range o.keys.size).foldl (commitStep o) b).account := by
-  unfold commitAccounts
-  simp only [hstage, herr, Option.isNone_none, ite_true]
-  rfl
-
-theorem commitAccounts_noop_account (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
-    (hstage : o.stage = .noop) : (b.commitAccounts sigs o).account = b.account := by
-  unfold commitAccounts
-  simp [hstage]
 
 end SlotBank
 
@@ -347,10 +209,8 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
               = if a.writable.getD j false = true then (o.after[j]!).lamports
                 else (b.get a.keys[j]!).lamports) := by
           intro j hj
-          have := foldl_put_lamports o (inc.keys ▸ fa.nodup) (by rw [inc.keys]; exact hsz)
-            (List.range o.keys.size) b List.nodup_range (fun i hi => List.mem_range.mp hi) j (inc.keys ▸ hj)
+          have := commitSteps_lamports o (inc.keys ▸ fa.nodup) (by rw [inc.keys]; exact hsz) b (inc.keys ▸ hj)
           rw [inc.keys, inc.writable] at this
-          simp only [List.mem_range, hj, true_and] at this
           exact this
         rw [inc.keys]
         unfold lamportsAt

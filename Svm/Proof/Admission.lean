@@ -74,6 +74,10 @@ theorem account (f : a.Facts bank tx) {i : Nat} {k : Pubkey} (hk : a.keys[i]? = 
 
 end Admitted.Facts
 
+theorem admitted_keys_nodup {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
+    a.keys.toList.Nodup :=
+  (admitTxn_facts admitted).nodup
+
 /-- `admitTxn_facts` as a tuple.  Kept for `TxnExecution.lean`; other proofs
 use `admitTxn_facts`. -/
 theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :

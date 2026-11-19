@@ -314,6 +314,11 @@ Proof library: the proofs above are built from a few reusable layers.
   (`Admitted.Included`, with its fields by name); `Included.ending` says
   how it ended (`Admitted.Ending`: no-op, or fee paid and then failed or
   succeeded).
+* `Svm/Proof/Commit.lean`: what committing a transaction stores, by
+  outcome: the success fold over `commitStep` (`foldl_commitStep_at`),
+  `rollback` for a failed one, `commitAccounts` and `commit` per stage, and
+  the frame lemmas (`commit_account`, `commit_unwritten`,
+  `commit_failed_untouched`).
 * `Lib/Post.lean`: `Post Q m` for `Except`, with a loop invariant rule.
   `Lib/Bytes.lean` (all-zero data, copies), `Lib/NonceState.lean` (where
   the fields of a nonce state are, for what `encode` writes and what

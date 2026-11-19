@@ -58,24 +58,6 @@ theorem executeTxn_alreadyProcessed (bank : Bank) (tx : Txn)
 
 namespace SlotBank
 
-theorem foldl_put_processed (o : TxnOutcome) :
-    ∀ (l : List Nat) (b : SlotBank),
-      (l.foldl (fun b i =>
-        match o.keys[i]?, o.after[i]?, o.writable[i]? with
-        | some k, some a, some true => b.put k a
-        | _, _, _ => b) b).processed = b.processed := by
-  intro l
-  induction l with
-  | nil => intro b; rfl
-  | cons i rest ih => intro b; rw [List.foldl_cons, ih]; split <;> rfl
-
-/-- Storing a transaction's accounts leaves the status cache alone. -/
-theorem commitAccounts_processed (b : SlotBank) (n : Nat) (o : TxnOutcome) :
-    (b.commitAccounts n o).processed = b.processed := by
-  unfold commitAccounts
-  repeat' split
-  all_goals first | rfl | exact foldl_put_processed o _ b | simp [put]
-
 /-- A processed transaction stays processed when another is committed. -/
 theorem commit_isProcessed_of (b : SlotBank) (tx tx' : Txn) (o : TxnOutcome)
     (h : b.isProcessed tx = true) : (b.commit tx' o).isProcessed tx = true := by

@@ -247,6 +247,31 @@ def toBank (b : SlotBank) : Bank :=
     parentAccount := b.parentAccount, programLoader := b.programLoader
     alreadyProcessed := b.isProcessed }
 
+/-- One step of storing a successful transaction's accounts: account `i`,
+if it is writable (Firedancer `fd_runtime_commit_txn`, success branch). -/
+def commitStep (o : TxnOutcome) (b : SlotBank) (i : Nat) : SlotBank :=
+  match o.keys[i]?, o.after[i]?, o.writable[i]? with
+  | some k, some a, some true => b.put k a
+  | _, _, _ => b
+
+/-- What a failed transaction stores: its nonce account, advanced, then its
+fee payer, charged; the nonce account first, so that a fee payer that is
+also the nonce account gets both (Firedancer `fd_runtime_commit_txn`,
+failure branch). -/
+def rollback (b : SlotBank) (o : TxnOutcome) : SlotBank :=
+  let b := match o.nonce with
+    | some n =>
+      match o.keys[n.index]?, o.before[n.index]? with
+      | some k, some a =>
+        b.put k { a with data := n.advancedData
+                         lamports := if n.index = 0 then o.feePayerLamports else a.lamports }
+      | _, _ => b
+    | none => b
+  if (o.nonce.map (·.index)) = some 0 then b
+  else match o.keys[0]?, o.before[0]? with
+    | some k, some a => b.put k { a with lamports := o.feePayerLamports }
+    | _, _ => b
+
 /-- Firedancer `fd_runtime_commit_txn`.  A successful transaction stores the
 accounts it may write.  A failed one still pays its fee, and advances its
 nonce if it has one.  Fees are held back until the end of the slot. -/
@@ -255,26 +280,7 @@ def commitAccounts (b : SlotBank) (numSignatures : Nat) (o : TxnOutcome) : SlotB
   | .rejected => b
   | .noop => { b with signatureCount := b.signatureCount + numSignatures }
   | .feesOnly | .executed =>
-    let b :=
-      if o.error.isNone then
-        (List.range o.keys.size).foldl (init := b) fun b i =>
-          match o.keys[i]?, o.after[i]?, o.writable[i]? with
-          | some k, some a, some true => b.put k a
-          | _, _, _ => b
-      else
-        -- Roll back: the nonce account first, then the fee payer.
-        let b := match o.nonce with
-          | some n =>
-            match o.keys[n.index]?, o.before[n.index]? with
-            | some k, some a =>
-              b.put k { a with data := n.advancedData
-                               lamports := if n.index = 0 then o.feePayerLamports else a.lamports }
-            | _, _ => b
-          | none => b
-        if (o.nonce.map (·.index)) = some 0 then b
-        else match o.keys[0]?, o.before[0]? with
-          | some k, some a => b.put k { a with lamports := o.feePayerLamports }
-          | _, _ => b
+    let b := if o.error.isNone then (List.range o.keys.size).foldl (commitStep o) b else b.rollback o
     { b with signatureCount := b.signatureCount + numSignatures
              executionFees := b.executionFees + o.signatureFee
              priorityFees := b.priorityFees + o.priorityFee }

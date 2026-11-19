@@ -33,36 +33,6 @@ theorem checkAge_none {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable :
 
 namespace SlotBank
 
-theorem foldl_put_queue (o : TxnOutcome) :
-    ∀ (l : List Nat) (b : SlotBank),
-      (l.foldl (fun b i =>
-        match o.keys[i]?, o.after[i]?, o.writable[i]? with
-        | some k, some a, some true => b.put k a
-        | _, _, _ => b) b).blockhashQueue = b.blockhashQueue := by
-  intro l
-  induction l with
-  | nil => intro b; rfl
-  | cons i rest ih => intro b; rw [List.foldl_cons, ih]; split <;> rfl
-
-theorem commitAccounts_blockhashQueue (b : SlotBank) (n : Nat) (o : TxnOutcome) :
-    (b.commitAccounts n o).blockhashQueue = b.blockhashQueue := by
-  unfold commitAccounts
-  repeat' split
-  all_goals first | rfl | exact foldl_put_queue o _ b | simp [put]
-
-/-- Committing a transaction does not change the blockhash queue. -/
-theorem commit_blockhashQueue (b : SlotBank) (tx : Txn) (o : TxnOutcome) :
-    (b.commit tx o).blockhashQueue = b.blockhashQueue := by
-  unfold commit
-  split
-  · rfl
-  · simp only []
-    split
-    · split
-      · exact commitAccounts_blockhashQueue b _ o
-      · exact commitAccounts_blockhashQueue b _ o
-    · exact commitAccounts_blockhashQueue b _ o
-
 /-- Running more transactions keeps a recorded transaction recorded and the
 blockhash queue as it is. -/
 theorem executeBlockTxns_keeps (tx : Txn) :
@@ -520,8 +490,6 @@ theorem no_double_execution {tx : Txn} :
             · exact hg1
             · exact ih o1.bank o1.bankHash os hg1
                 (fun q hq => hne q (List.mem_cons_of_mem _ hq)) hos o hmem
-
-
 
 /-- **No transaction is executed twice** (the statement about outcomes).
 Over a chain of blocks none of whose hashes is the blockhash `tx` names,

@@ -257,60 +257,6 @@ theorem empty_spent (tx : Txn) : NonceSpent tx emptyAccount := by
 
 namespace SlotBank
 
-theorem put_account_self (b : SlotBank) (key : Pubkey) (a : Account) :
-    ((b.put key a).account key).getD emptyAccount = emptyAccount ∨
-    ((b.put key a).account key).getD emptyAccount = a := by
-  by_cases h : a.lamports = 0 <;> simp [put, h]
-
-/-- Committing a failed transaction that used a durable nonce leaves the
-nonce account either gone or holding the advanced data. -/
-theorem commitAccounts_failed_nonce (b : SlotBank) (sigs : Nat) (o : TxnOutcome) (n : NonceInfo)
-    (key : Pubkey) (acct : Account)
-    (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false)
-    (hn : o.nonce = some n) (hk : o.keys[n.index]? = some key) (hb : o.before[n.index]? = some acct)
-    (h0 : n.index ≠ 0 → o.keys[0]? ≠ some key) :
-    ((b.commitAccounts sigs o).account key).getD emptyAccount = emptyAccount ∨
-    (((b.commitAccounts sigs o).account key).getD emptyAccount).data = n.advancedData := by
-  have main : ∀ b' : SlotBank,
-      ((b'.put key { acct with data := n.advancedData
-                               lamports := if n.index = 0 then o.feePayerLamports else acct.lamports }).account key).getD
-          emptyAccount = emptyAccount ∨
-      (((b'.put key { acct with data := n.advancedData
-                                lamports := if n.index = 0 then o.feePayerLamports else acct.lamports }).account key).getD
-          emptyAccount).data = n.advancedData := by
-    intro b'
-    rcases put_account_self b' key { acct with data := n.advancedData
-                                               lamports := if n.index = 0 then o.feePayerLamports else acct.lamports } with h | h
-    · exact Or.inl h
-    · exact Or.inr (by rw [h])
-  unfold commitAccounts
-  rcases hstage with hs | hs <;> simp only [hs, herr, hn, hk, hb, Bool.false_eq_true, ite_false, Option.map_some,
-    Option.some.injEq]
-  all_goals
-    by_cases hz : n.index = 0
-    · simp only [hz, ite_true]
-      simpa [hz] using main b
-    · simp only [hz, ite_false]
-      split
-      · rename_i k0 a0 hk0 _
-        have hne : key ≠ k0 := fun e => h0 hz (e ▸ hk0)
-        rw [put_account_ne _ _ _ _ hne]
-        simpa [hz] using main b
-      · simpa [hz] using main b
-
-end SlotBank
-
-namespace SlotBank
-
-/-- Cost accounting and the status cache do not touch accounts. -/
-theorem commit_account_eq (b : SlotBank) (tx : Txn) (o : TxnOutcome) (h : o.stage ≠ .rejected) :
-    (b.commit tx o).account = (b.commitAccounts tx.numSignatures o).account := by
-  unfold commit
-  simp only [h, ite_false]
-  split
-  · split <;> rfl
-  · rfl
-
 /-- A transaction that was admitted on a durable nonce and then failed
 (its fee is paid, with or without running) leaves the nonce account spent:
 committing it stores the advanced nonce.  `o` is the outcome of the

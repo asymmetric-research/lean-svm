@@ -51,6 +51,8 @@ theorem failed_commit_preserves_account (b : SlotBank) (n : Nat) (o : TxnOutcome
   · rfl
   all_goals
     simp only [herr, Bool.false_eq_true, ↓reduceIte]
+    unfold SlotBank.rollback
+    simp only []
     split
     · exact hnonce' b
     · split
