@@ -115,7 +115,7 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     (hmod : (a.execution b.toBank tx fee).2.2.2 = none) :
     ∀ acct, (a.execution b.toBank tx fee).1.accounts[n.index]? = some acct →
       NonceGone tx.recentBlockhash acct := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup, _⟩ := admitTxn_ok ha
+  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
   rw [hn] at hage
   have huse := checkAge_nonce hage
   obtain ⟨ix, hix, hacc, hprogKey, hdsz, htag, hw⟩ := nonceUse_shape huse
@@ -179,7 +179,7 @@ theorem nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
   obtain ⟨a', ha', suc⟩ := executeTxn_success ho herr
   rw [ha] at ha'
   cases ha'
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup, _⟩ := admitTxn_ok ha
+  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
   rw [hn] at hage
   have huse := checkAge_nonce hage
   obtain ⟨_, _, _, _, _, _, hw⟩ := nonceUse_shape huse

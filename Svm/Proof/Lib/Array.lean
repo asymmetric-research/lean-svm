@@ -21,4 +21,32 @@ theorem getElem?_inj_of_nodup {α : Type} {xs : Array α} (h : xs.toList.Nodup) 
   have hlt : i < xs.toList.length := (Array.getElem?_eq_some_iff.mp hi).choose
   exact (h.getElem?_inj hlt).mp (by simpa using hi.trans hj.symm)
 
+/-- In an array without duplicates, distinct positions hold distinct
+entries. -/
+theorem getBang_ne_of_nodup {α : Type} [Inhabited α] {xs : Array α} (h : xs.toList.Nodup) {i j : Nat}
+    (hij : i ≠ j) (hi : i < xs.size) (hj : j < xs.size) : xs[i]! ≠ xs[j]! := by
+  intro e
+  apply hij
+  rw [getElem!_pos xs i hi, getElem!_pos xs j hj] at e
+  exact getElem?_inj_of_nodup h (a := xs[j]) (by simp [hi, e]) (by simp [hj])
+
+/-- The runtime's check for duplicate keys (`AccountLoadedTwice`): no entry
+occurs again later in the array.  What it establishes is `Nodup`. -/
+theorem nodup_of_no_later_dup {α : Type} [BEq α] [LawfulBEq α] [Inhabited α] {xs : Array α}
+    (h : ¬ ((List.range xs.size).any fun i => (xs.extract (i + 1) xs.size).contains xs[i]!) = true) :
+    xs.toList.Nodup := by
+  apply List.pairwise_iff_getElem.mpr
+  intro i j hi hj lt e
+  apply h
+  have hi' : i < xs.size := hi
+  have hj' : j < xs.size := hj
+  rw [List.any_eq_true]
+  refine ⟨i, by simp; omega, ?_⟩
+  apply Array.contains_eq_true_of_mem
+  rw [Array.mem_extract_iff_getElem]
+  refine ⟨j - (i + 1), by omega, ?_⟩
+  have e' : i + 1 + (j - (i + 1)) = j := by omega
+  simp only [e', getElem!_pos xs i hi']
+  simpa using e.symm
+
 end Svm

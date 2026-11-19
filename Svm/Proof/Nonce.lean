@@ -1,4 +1,5 @@
 import Svm.Proof.Lib.Bytes
+import Svm.Proof.Lib.Array
 import Svm.Proof.StatusCache
 import Svm.Proof.Memory
 
@@ -121,14 +122,14 @@ theorem checkAge_nonce {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable 
       rw [hm, h]
     · simp at h
 
-/-- The shape of an admitted transaction: its accounts are the bank's, and
-its nonce is what the age check found. -/
+/-- The shape of an admitted transaction: its keys are the static ones and
+the looked-up ones, without duplicates; its accounts are the bank's; its
+nonce is what the age check found. -/
 theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
     (∃ lookedUp, a.keys = tx.staticKeys ++ lookedUp) ∧
     a.before = a.keys.map (fun k => (bank.account k).getD emptyAccount) ∧
     checkAge bank tx a.keys a.writable a.before = .ok a.nonce ∧
-    ¬ ((List.range a.keys.size).any fun i =>
-        (a.keys.extract (i + 1) a.keys.size).contains a.keys[i]!) = true ∧
+    a.keys.toList.Nodup ∧
     a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
                budget := a.budget, computeUnitsLeft := a.budget.unitLimit } := by
   unfold admitTxn at h
@@ -154,7 +155,7 @@ theorem admitTxn_ok {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank t
   rename_i nonce hage
   simp only [Except.ok.injEq] at h
   subst h
-  exact ⟨⟨lookedUp, rfl⟩, rfl, hage, hdup, rfl⟩
+  exact ⟨⟨lookedUp, rfl⟩, rfl, hage, nodup_of_no_later_dup hdup, rfl⟩
 
 /-! ## The advanced nonce account -/
 
@@ -332,28 +333,6 @@ theorem commitAccounts_failed_nonce (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
 
 end SlotBank
 
-/-- The accounts of a transaction are distinct: the first differs from
-every later one. -/
-theorem keys_distinct0 (keys : Array Pubkey) (j : Nat) (key : Pubkey)
-    (hdup : ¬ ((List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]!) = true)
-    (hj : j ≠ 0) (hkj : keys[j]? = some key) : keys[0]? ≠ some key := by
-  intro hk0
-  apply hdup
-  have hjlt : j < keys.size := by
-    cases Nat.lt_or_ge j keys.size with
-    | inl h => exact h
-    | inr h => simp [Array.getElem?_eq_none h] at hkj
-  rw [List.any_eq_true]
-  refine ⟨0, by simp; omega, ?_⟩
-  have h0 : keys[0]! = key := by simp [getElem!_def, hk0]
-  rw [h0]
-  apply Array.contains_eq_true_of_mem
-  rw [Array.mem_extract_iff_getElem]
-  refine ⟨j - 1, ?_, ?_⟩ <;> first | omega | skip
-  obtain ⟨_, hv⟩ := Array.getElem?_eq_some_iff.mp hkj
-  simp only [show 0 + 1 + (j - 1) = j by omega]
-  exact hv
-
 namespace SlotBank
 
 /-- Cost accounting and the status cache do not touch accounts. -/
@@ -406,7 +385,7 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false) :
     NonceSpent tx (((b.commit tx o).account key).getD emptyAccount) := by
-  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hdup, _⟩ := admitTxn_ok ha
+  obtain ⟨⟨lookedUp, hkeys⟩, hbefore, hage, hnodup, _⟩ := admitTxn_ok ha
   rw [hn] at hage
   have huse := checkAge_nonce hage
   obtain ⟨acct, authority, hacct, _, hlt, _, _⟩ := nonceUse_some huse
@@ -419,9 +398,8 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
     rw [hok, hkeys, Array.getElem?_append_left hlt]; exact hkey
   have hb : o.before[n.index]? = some acct := by rw [hob]; exact hacct
   have h0 : n.index ≠ 0 → o.keys[0]? ≠ some key := by
-    intro hz
-    rw [hok]
-    exact keys_distinct0 a.keys n.index key hdup hz (by rw [← hok]; exact hk)
+    intro hz h0
+    exact hz (getElem?_inj_of_nodup (by rw [hok]; exact hnodup) hk h0)
   rw [commit_account_eq b tx o hnr]
   rcases commitAccounts_failed_nonce b tx.numSignatures o n key acct hstage herr (hon hnr) hk hb h0 with h | h
   · rw [h]; exact empty_spent tx

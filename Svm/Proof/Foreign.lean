@@ -67,7 +67,7 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
             split <;> rfl
   · -- Did not succeed: only the fee payer and the nonce account are stored.
     left
-    obtain ⟨_, _, _, hdup, hbase⟩ := admitTxn_ok ha
+    obtain ⟨_, _, _, hnodup, hbase⟩ := admitTxn_ok ha
     have hlt : i < a.keys.size := (Array.getElem?_eq_some_iff.mp hk).choose
     have hki : a.keys[i]! = k := getBang_of_getElem? hk
     have hshape := executeTxn_shape ha hs
@@ -87,7 +87,6 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
     · rw [commit_account_eq b tx o hs, commitAccounts_noop_account b _ o (hstage ▸ hnoop)]
     · rcases hrest with ⟨_, herr'⟩ | ⟨_, herr', _⟩
       · -- The account is at position `i` only: not the fee payer's, not the nonce's.
-        have hnodup := admitted_keys_nodup ha
         apply commit_failed_untouched b tx o k (herror ▸ herr')
         · rw [hkeys]
           exact fun h0 => hi (getElem?_inj_of_nodup hnodup hk h0)

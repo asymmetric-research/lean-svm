@@ -5,13 +5,8 @@ gives distinct physical keys even when instruction arguments alias. -/
 namespace Svm
 
 theorem admitted_keys_nodup {bank : Bank} {tx : Txn} {a : Admitted} (admitted : admitTxn bank tx = .ok a) :
-    a.keys.toList.Nodup := by
-  apply List.pairwise_iff_getElem.mpr
-  intro i j hi hj lt
-  have bi : i < a.keys.size := hi
-  have bj : j < a.keys.size := hj
-  simpa only [getElem!_pos a.keys i bi, getElem!_pos a.keys j bj, Array.getElem_toList] using
-    keys_distinct a.keys (admitTxn_ok admitted).2.2.2.1 lt bj
+    a.keys.toList.Nodup :=
+  (admitTxn_ok admitted).2.2.2.1
 
 /-- Account value committed by the bank. A zero-lamport write deletes its key. -/
 def Account.stored? (a : Account) : Option Account := if a.lamports = 0 then none else some a

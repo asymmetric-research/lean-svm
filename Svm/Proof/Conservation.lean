@@ -139,31 +139,6 @@ theorem executeAdmitted_cases (bank : Bank) (tx : Txn) (a : Admitted)
         · rename_i hchk
           exact ⟨rfl, rfl, rfl, Or.inr ⟨rfl, by simp [hbase], hchk⟩⟩
 
-/-! ## Distinct accounts -/
-
-/-- The accounts of an admitted transaction are pairwise distinct. -/
-theorem keys_distinct (keys : Array Pubkey)
-    (hdup : ¬ ((List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]!) = true)
-    {i j : Nat} (hij : i < j) (hj : j < keys.size) : keys[i]! ≠ keys[j]! := by
-  intro heq
-  apply hdup
-  rw [List.any_eq_true]
-  refine ⟨i, by simp; omega, ?_⟩
-  apply Array.contains_eq_true_of_mem
-  rw [Array.mem_extract_iff_getElem]
-  refine ⟨j - (i + 1), by omega, ?_⟩
-  have e : i + 1 + (j - (i + 1)) = j := by omega
-  simp only [e]
-  rw [heq]
-  simp [hj]
-
-theorem keys_ne (keys : Array Pubkey)
-    (hdup : ¬ ((List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]!) = true)
-    {i j : Nat} (hij : i ≠ j) (hi : i < keys.size) (hj : j < keys.size) : keys[i]! ≠ keys[j]! := by
-  rcases Nat.lt_or_gt_of_ne hij with h | h
-  · exact keys_distinct keys hdup h hj
-  · exact fun e => keys_distinct keys hdup h hi e.symm
-
 /-! ## Storing accounts -/
 
 namespace SlotBank
@@ -186,8 +161,7 @@ def commitStep (o : TxnOutcome) (b : SlotBank) (i : Nat) : SlotBank :=
 /-- Committing a successful transaction: every writable account holds what
 execution left, every other account what it held. -/
 theorem foldl_put_lamports (o : TxnOutcome)
-    (hdup : ¬ ((List.range o.keys.size).any fun i =>
-      (o.keys.extract (i + 1) o.keys.size).contains o.keys[i]!) = true)
+    (hnodup : o.keys.toList.Nodup)
     (hafter : o.after.size = o.keys.size) :
     ∀ (l : List Nat) (b : SlotBank), l.Nodup → (∀ i ∈ l, i < o.keys.size) →
       ∀ j, j < o.keys.size →
@@ -216,7 +190,7 @@ theorem foldl_put_lamports (o : TxnOutcome)
         cases w with
         | true => simp [hw, Array.getD_eq_getD_getElem?, put_get_self]
         | false => simp [hw, Array.getD_eq_getD_getElem?]
-    · have hne : o.keys[j]! ≠ o.keys[a]! := keys_ne o.keys hdup hja hj ha
+    · have hne : o.keys[j]! ≠ o.keys[a]! := getBang_ne_of_nodup hnodup hja hj ha
       have hstep : ((commitStep o b a).get o.keys[j]!) = b.get o.keys[j]! := by
         unfold commitStep
         rw [hka, haa]
@@ -233,8 +207,7 @@ the fee, every other account what it held (the nonce account's data
 changes, not its balance). -/
 theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false)
-    (hdup : ¬ ((List.range o.keys.size).any fun i =>
-      (o.keys.extract (i + 1) o.keys.size).contains o.keys[i]!) = true)
+    (hnodup : o.keys.toList.Nodup)
     (hsize : o.before.size = o.keys.size) (hpos : 0 < o.keys.size)
     (hbefore : ∀ i, i < o.keys.size → (o.before[i]!).lamports = (b.get o.keys[i]!).lamports)
     (hnonce : ∀ n, o.nonce = some n → n.index < o.keys.size) :
@@ -259,7 +232,7 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
     by_cases hj0 : j = 0
     · subst hj0; rw [hk0']; simp [self]
     · simp only [hj0, ite_false]
-      rw [put_account_ne _ _ _ _ (hk0' ▸ keys_ne o.keys hdup hj0 hj hpos)]
+      rw [put_account_ne _ _ _ _ (hk0' ▸ getBang_ne_of_nodup hnodup hj0 hj hpos)]
   unfold commitAccounts
   rcases hstage with hs | hs <;> simp only [hs, herr, Bool.false_eq_true, ite_false]
   all_goals
@@ -281,7 +254,7 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
         by_cases hj0 : j = 0
         · subst hj0; rw [hk0']; simp [self]
         · simp only [hj0, ite_false]
-          rw [put_account_ne _ _ _ _ (hk0' ▸ keys_ne o.keys hdup hj0 hj hpos)]
+          rw [put_account_ne _ _ _ _ (hk0' ▸ getBang_ne_of_nodup hnodup hj0 hj hpos)]
       · simp only [hz, ite_false, hk0, hb0]
         rw [payer]
         by_cases hj0 : j = 0
@@ -292,7 +265,7 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
             rw [hkn', self, ← hbn']
             show o.before[n.index]!.lamports = _
             rw [← hkn']; exact hbefore _ hj
-          · rw [put_account_ne _ _ _ _ (hkn' ▸ keys_ne o.keys hdup hjn hj hlt)]
+          · rw [put_account_ne _ _ _ _ (hkn' ▸ getBang_ne_of_nodup hnodup hjn hj hlt)]
 
 /-- The lamports in the accounts `keys` name. -/
 def lamportsAt (b : SlotBank) (keys : Array Pubkey) : Nat :=
@@ -363,7 +336,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
     (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
     (b.commit tx o).lamportsAt a.keys + (o.signatureFee + o.priorityFee) = b.lamportsAt a.keys := by
-  obtain ⟨_, hbefore, hage, hdup, hbase⟩ := admitTxn_ok ha
+  obtain ⟨_, hbefore, hage, hnodup, hbase⟩ := admitTxn_ok ha
   -- The outcome is the admitted transaction's, with the admitted accounts.
   have hshape : o = { executeAdmitted b.toBank tx a with
       keys := a.keys, before := a.before
@@ -422,7 +395,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
         apply sumTo_congr
         intro j hj
         have := commitAccounts_failed_lamports b tx.numSignatures o (hstage ▸ hst) (herror ▸ herr)
-          (hkeys ▸ hdup) (by rw [hkeys, hbef]; exact hsize) (hkeys ▸ hpos)
+          (hkeys ▸ hnodup) (by rw [hkeys, hbef]; exact hsize) (hkeys ▸ hpos)
           (by intro i hi; rw [hkeys] at hi ⊢; rw [hbef]; exact hheld i hi)
           (by
             intro n hn
@@ -447,7 +420,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
               = if a.writable.getD j false = true then (o.after[j]!).lamports
                 else (b.get a.keys[j]!).lamports) := by
           intro j hj
-          have := foldl_put_lamports o (hkeys ▸ hdup) (by rw [hkeys]; exact hsz)
+          have := foldl_put_lamports o (hkeys ▸ hnodup) (by rw [hkeys]; exact hsz)
             (List.range o.keys.size) b List.nodup_range (fun i hi => List.mem_range.mp hi) j (hkeys ▸ hj)
           rw [hkeys, hwr] at this
           simp only [List.mem_range, hj, true_and] at this
