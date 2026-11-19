@@ -12,6 +12,13 @@ are on a curve but outside the prime-order subgroup, coordinates of `p` or
 more, every combination of the encoding's flag bits, encodings of the point
 at infinity with stray bits, scalars at and above the group order, inputs
 one byte too short or too long, both byte orders.
+
+With GEN_CURVE_KINDS=p256 it builds secp256r1 calls instead (curve id 7,
+bit 7 for big endian): points at infinity, off the curve or with a
+coordinate of p or more, doublings and inverses, compressed points with
+every tag and x without a square root, scalars at and above the group
+order, and multiscalar multiplications of up to 10 points.  Pass
+`~secp256r1_syscall_enabled` so that about half run without the gate.
 """
 import ctypes, os, random, struct, subprocess, sys
 
@@ -151,16 +158,117 @@ def scalar(rng, order, be):
     v = rng.choice([0, 1, 2, order - 1, order, order + 1, 2**255, 2**256 - 1, rng.randrange(order), rng.randrange(order)])
     return v.to_bytes(32, "big" if be else "little")
 
+# secp256r1: y^2 = x^3 - 3x + b
+P256_P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+P256_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+          0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+def p256_rhs(x): return (x * x * x - 3 * x + P256_B) % P256_P
+
+def p256_add(P, Q):
+    p = P256_P
+    if P is None: return Q
+    if Q is None: return P
+    if P[0] == Q[0] and (P[1] + Q[1]) % p == 0: return None
+    if P == Q: m = (3 * P[0] * P[0] - 3) * pow(2 * P[1], p - 2, p) % p
+    else: m = (Q[1] - P[1]) * pow(Q[0] - P[0], p - 2, p) % p
+    x = (m * m - P[0] - Q[0]) % p
+    return (x, (m * (P[0] - x) - P[1]) % p)
+
+def p256_mul(k, P):
+    R = None
+    while k:
+        if k & 1: R = p256_add(R, P)
+        P = p256_add(P, P); k >>= 1
+    return R
+
+def p256_small_x(rng):
+    """A curve point with x below 2^200, so that x + p still fits in 32
+    bytes: an encoding that is the point modulo p but not canonical."""
+    while True:
+        x = rng.randrange(2**200); rhs = p256_rhs(x)
+        y = pow(rhs, (P256_P + 1) // 4, P256_P)
+        if y * y % P256_P == rhs: return (x, y)
+
+def p256_enc(P, be):
+    if P is None: return bytes(64)
+    o = "big" if be else "little"
+    return P[0].to_bytes(32, o) + P[1].to_bytes(32, o)
+
+def p256_raw(x, y, be):
+    o = "big" if be else "little"
+    return x.to_bytes(32, o) + y.to_bytes(32, o)
+
+def p256_pick(rng, be):
+    """A point encoding, mostly valid, with the edges of the format."""
+    r = rng.random(); p = P256_P
+    if r < 0.55: return p256_enc(p256_mul(rng.randrange(1, P256_N), P256_G), be)
+    if r < 0.62: return bytes(64)                                    # infinity
+    if r < 0.66: return p256_enc(P256_G, be)
+    Q = p256_mul(rng.randrange(1, P256_N), P256_G)
+    if r < 0.74: return p256_raw(Q[0], (Q[1] + 1) % p, be)           # off the curve
+    if r < 0.77: S = p256_small_x(rng); return p256_raw(S[0] + p, S[1], be)    # x + p of a point
+    if r < 0.80: return p256_raw(p, Q[1], be)                        # x = p
+    if r < 0.84: return p256_raw(Q[0], Q[1] + p if Q[1] + p < 2**256 else p, be)   # y >= p
+    if r < 0.88: return p256_raw(0, rng.choice([1, Q[1]]), be)       # x = 0
+    if r < 0.92: return p256_raw(rng.choice([1, Q[0]]), 0, be)       # y = 0
+    return rng.randbytes(64)
+
+def p256_compressed(rng, be):
+    r = rng.random(); p = P256_P
+    Q = p256_mul(rng.randrange(1, P256_N), P256_G)
+    if r < 0.6: x = Q[0]
+    elif r < 0.75:
+        x = rng.randrange(p)
+        while pow(p256_rhs(x), (p - 1) // 2, p) == 1: x = rng.randrange(p)   # no square root
+    elif r < 0.80: x = p256_small_x(rng)[0] + p                      # x + p of a point
+    elif r < 0.85: x = rng.choice([p, p + 1, 2**256 - 1])
+    elif r < 0.9: x = 0
+    else: x = rng.randrange(2**256)
+    tag = rng.choice([2, 3, 2, 3, 2 + Q[1] % 2, 0, 1, 4, 0x82, 0xff])
+    return bytes([tag]) + x.to_bytes(32, "big" if be else "little")
+
+def build_p256(rng, alloc, be):
+    cid = 7 | (0x80 if be else 0)
+    kind = rng.choice(["val", "dec", "op", "op", "op", "msm"])
+    if kind == "val":
+        return b"sol_curve_validate_point", [cid, alloc(p256_pick(rng, be)), 0, 0, 0]
+    if kind == "dec":
+        return b"sol_curve_decompress", [cid, alloc(p256_compressed(rng, be)), alloc(bytes(64)), 0, 0]
+    if kind == "op":
+        op = rng.choice([0, 1, 2, 2, 3])
+        right = p256_pick(rng, be)
+        if op == 2: left = scalar(rng, P256_N, be)
+        else:
+            r = rng.random()
+            if r < 0.15: left = right                                # doubling, or P - P
+            elif r < 0.25 and right != bytes(64):                    # P + (-P)
+                o = "big" if be else "little"
+                x = int.from_bytes(right[:32], o); y = int.from_bytes(right[32:], o)
+                left = p256_raw(x, (P256_P - y) % P256_P if y < P256_P else y, be)
+            else: left = p256_pick(rng, be)
+        return b"sol_curve_group_op", [cid, op, alloc(left), alloc(right), alloc(bytes(64))]
+    cnt = rng.choice([0, 1, 2, 3, 10])
+    scalars = b"".join(scalar(rng, P256_N, be) for _ in range(cnt))
+    points = b"".join(p256_pick(rng, be) for _ in range(cnt))
+    n = cnt if rng.random() < 0.9 else rng.choice([513, 512])
+    return b"sol_curve_multiscalar_mul", [cid, alloc(scalars), alloc(points), n, alloc(bytes(64))]
+
 def build(rng, template, feats):
     tin = sub(template, 2)
     ictx = edit(sub(tin, 2), [10], feats)
     heap = bytearray(16)
     def alloc(data):
         addr = HEAP + len(heap); heap.extend(data); return addr
-    kind = rng.choice(["bn_g1", "bn_g1", "bn_g2", "bn_pair", "bn_comp", "bls_op", "bls_op", "bls_val", "bls_dec", "msm"])
+    kind = "p256" if os.environ.get("GEN_CURVE_KINDS") == "p256" else \
+        rng.choice(["bn_g1", "bn_g1", "bn_g2", "bn_pair", "bn_comp", "bls_op", "bls_op", "bls_val", "bls_dec", "msm"])
     be = rng.random() < 0.5
     regs = [0, 0, 0, 0, 0]
-    if kind.startswith("bn"):
+    if kind == "p256":
+        name, regs = build_p256(rng, alloc, be)
+    elif kind.startswith("bn"):
         le_flag = 0 if be else 0x80
         g1 = lambda: flag_bits(rng, enc_point(rng, pick_point(rng, BN1, 1, 32), BN1, 32, be, True), be, 32)
         g2 = lambda: flag_bits(rng, enc_point(rng, pick_point(rng, BN2, BN2_H, 32), BN2, 32, be, True), be, 64)

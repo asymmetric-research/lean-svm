@@ -82,8 +82,10 @@ end Svm.Sys
 
 -- Curve
 namespace Svm.Sys
-derive_inv curveGap
 derive_inv curveGroup
+derive_inv p256Enabled
+derive_inv p256Result
+derive_inv p256GroupOp
 derive_inv curveValidatePoint
 derive_inv blsGroupOp
 derive_inv curveGroupOp

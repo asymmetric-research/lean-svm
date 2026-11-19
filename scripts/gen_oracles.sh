@@ -82,6 +82,9 @@ $vote "$OUT/genvote-mainnet" 4000 3 =mainnet
 $vote "$OUT/genvote4" 3000 5 ~custom_commission_collector
 curve="python3 $here/tools/fd_oracle/gen_curve.py $FD $(first "$TV/syscall/fixtures/alt_bn128")"
 $curve "$OUT/gencurve" 3000 1
+GEN_CURVE_KINDS=p256 $curve "$OUT/gencurve-p256" 2000 1 ~secp256r1_syscall_enabled
+GEN_CURVE_KINDS=p256 $curve "$OUT/gencurve-p256-2" 4000 2 ~secp256r1_syscall_enabled
+GEN_CURVE_KINDS=p256 $curve "$OUT/gencurve-p256-3" 2000 3 ~secp256r1_syscall_enabled
 python3 "$here/tools/fd_oracle/gen_big_mod_exp.py" "$FD" \
   "$(first "$TV/syscall/fixtures/alt_bn128")" "$OUT/gen-big-mod-exp" 1000 1
 # A transaction fixture that carries the rent, clock, slot hashes and recent
@@ -98,6 +101,7 @@ t="$here/.lake/build/bin/svm-test"
 for d in genvote genvote2 genvote3 genvote4 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
 for d in gentxn gentxn2; do "$t" txn "$OUT/$d" 2>&1 | tail -1; done
 "$t" syscall "$OUT/gencurve" 2>&1 | tail -1
+for d in gencurve-p256 gencurve-p256-2 gencurve-p256-3; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
 "$t" syscall "$OUT/gen-big-mod-exp" 2>&1 | tail -1
 for d in genblock genblock2 genblock3 genblock4; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 # Second slots: the model's state after each public block becomes the input

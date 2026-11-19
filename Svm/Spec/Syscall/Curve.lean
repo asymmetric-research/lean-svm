@@ -1,6 +1,7 @@
 import Svm.Spec.Syscall.Ctx
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.Bls12381Enc
+import Svm.Spec.Crypto.Secp256r1
 
 /-!
 # Curve syscalls
@@ -18,8 +19,10 @@ The same operations on the BLS12-381 groups `G1` and `G2`, with point
 decompression and the pairing (`sol_curve_decompress`,
 `sol_curve_pairing_map`).
 
-Not modelled, reported as a gap: secp256r1, behind
-`secp256r1_syscall_enabled`.
+The same operations on secp256r1, with point decompression, once
+`secp256r1_syscall_enabled` is active (curve id 7; bit 7 selects big
+endian).  Points are 64 bytes, x ‖ y, and 64 zero bytes are the point at
+infinity (`Svm/Spec/Crypto/Secp256r1.lean`).
 -/
 
 namespace Svm.Sys
@@ -63,27 +66,59 @@ def ristretto : Group :=
   { decode := Ristretto.decode, encode := Ristretto.encode, costs := ristrettoCosts
     identity := zeros 32 }
 
-/-- A curve this model does not define. -/
-def curveGap (what : String) : SysM α := do
-  modifyCtx fun c => { c with unmodelled := some what }
-  throw .syscall
-
-/-- The Curve25519 group a curve id names.  Other known ids are gaps or,
-for secp256r1 before its activation, invalid like unknown ids. -/
+/-- The Curve25519 group a curve id names; any other id is invalid here. -/
 def curveGroup (curveId : Nat) : SysM Group := do
   if curveId = curveEdwards then return edwards
   if curveId = curveRistretto then return ristretto
-  let base := curveId % 128
-  if curveId < 256 && base = curveSecp256r1 then
-    if (← getCtx).features.active .secp256r1_syscall_enabled then curveGap "syscall curve secp256r1"
-    else throw .syscall
   throw .syscall
+
+/-! ## secp256r1
+
+Firedancer checks the feature gate before anything else; without it the
+secp256r1 ids are invalid like unknown ones. -/
+
+def isP256 (curveId : Nat) : Bool := curveId < 256 && curveId % 128 = curveSecp256r1
+
+def p256Enabled : SysM Unit := do
+  if !(← getCtx).features.active .secp256r1_syscall_enabled then throw .syscall
+
+/-- Store a 64-byte secp256r1 result and set r0 = 0, or set r0 = 1 if the
+inputs were invalid. -/
+def p256Result (resultAddr : Nat) : Option ByteArray → SysM Unit
+  | none => setR0 1
+  | some bytes => do
+    let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 64, isSlice := false }]
+      | throw .syscall
+    writeSlice out bytes
+    setR0 0
+
+/-- `sol_curve_group_op` on secp256r1: add or subtract two points, or
+multiply a point (right) by a scalar (left). -/
+def p256GroupOp (curveId op leftAddr rightAddr resultAddr : Nat) : SysM Unit := do
+  p256Enabled
+  if op > 2 then throw .syscall
+  charge (if op = 2 then 9000 else 520)
+  let leftSz := if op = 2 then 32 else 64
+  let left ← readBytes (← ld leftAddr 1 leftSz) leftSz
+  let right ← readBytes (← ld rightAddr 1 64) 64
+  let be := curveId ≥ 128
+  p256Result resultAddr <|
+    if op = 0 then Crypto.Secp256r1.add left right be
+    else if op = 1 then Crypto.Secp256r1.sub left right be
+    else Crypto.Secp256r1.mul left right be
+
 
 def isBlsGroup (curveId : Nat) : Bool :=
   curveId < 256 && (curveId % 128 = curveBlsG1 || curveId % 128 = curveBlsG2)
 
-/-- `sol_curve_validate_point`: r0 = 0 if the 32 bytes encode a point. -/
+/-- `sol_curve_validate_point`: r0 = 0 if the bytes encode a point. -/
 def curveValidatePoint : Syscall := fun curveId pointAddr _ _ _ => do
+  if isP256 curveId then
+    p256Enabled
+    charge 20
+    let bytes ← readBytes (← ld pointAddr 1 64) 64
+    setR0 (if Crypto.Secp256r1.validate bytes (curveId ≥ 128) then 0 else 1)
+    return
   if isBlsGroup curveId then
     let be := curveId ≥ 128
     if curveId % 128 = curveBlsG1 then
@@ -145,6 +180,9 @@ def blsGroupOp (curveId op leftAddr rightAddr resultAddr : Nat) : SysM Unit := d
 /-- `sol_curve_group_op`: add or subtract two points, or multiply a point
 (right) by a scalar (left). -/
 def curveGroupOp : Syscall := fun curveId op leftAddr rightAddr resultAddr => do
+  if isP256 curveId then
+    p256GroupOp curveId op leftAddr rightAddr resultAddr
+    return
   if isBlsGroup curveId then
     blsGroupOp curveId op leftAddr rightAddr resultAddr
     return
@@ -180,6 +218,18 @@ def msmMaxPoints : Nat := 512
 scalars. -/
 def curveMultiscalarMul : Syscall := fun curveId scalarsAddr pointsAddr len resultAddr => do
   if len > msmMaxPoints then throw .syscall
+  if isP256 curveId then
+    p256Enabled
+    charge (satAdd 9000 (satMul 3800 (len - 1)))
+    if len = 0 then
+      let out ← st resultAddr 1 64
+      writeBytes out (zeros 64)
+      setR0 0
+    else
+      let scalars ← readBytes (← ld scalarsAddr 1 (len * 32)) (len * 32)
+      let points ← readBytes (← ld pointsAddr 1 (len * 64)) (len * 64)
+      p256Result resultAddr (Crypto.Secp256r1.msm scalars points len (curveId ≥ 128))
+    return
   let g ← curveGroup curveId
   charge (satAdd g.costs.msmBase (satMul g.costs.msmIncr (len - 1)))
   if len = 0 then
@@ -204,8 +254,14 @@ def curveMultiscalarMul : Syscall := fun curveId scalarsAddr pointsAddr len resu
       setR0 0
 
 /-- `sol_curve_decompress`: a compressed BLS12-381 point of the subgroup,
-uncompressed. -/
+or a compressed secp256r1 point, uncompressed. -/
 def curveDecompress : Syscall := fun curveId pointAddr resultAddr _ _ => do
+  if isP256 curveId then
+    p256Enabled
+    charge 610
+    let bytes ← readBytes (← ld pointAddr 1 33) 33
+    p256Result resultAddr (Crypto.Secp256r1.decompress bytes (curveId ≥ 128))
+    return
   if !isBlsGroup curveId then
     let _ ← curveGroup curveId
     throw .syscall
