@@ -51,10 +51,11 @@ BLS12-381 pairing is `blst`'s, which is the cube of the textbook reduced
 pairing; hash-to-curve was checked against `blst` directly.
 
 The block model takes the stakes the leader schedule is drawn from as an
-input.  Address lookup tables and the program data of invoked programs are
-read from the state the parent slot left, so a deployment or a table
-extension takes effect in the next slot; the block fixtures do not
-exercise this (their harness makes the bank its own parent).
+input.  Address lookup tables are read from the state the parent slot
+left, so a table extension takes effect in the next slot; the block
+fixtures do not exercise this (their harness makes the bank its own
+parent).  Program data is read from the current state and refused if it
+was deployed in the current slot.
 `executeBlocks` chains blocks within an epoch.  It is checked in two ways
 with `gen_chain.py`: the model's state after a block is given to Firedancer
 as the pre-state of a following block, and `svm-test chain` runs both
@@ -111,6 +112,22 @@ blocks.  Still taken from the dump:
 Not checked: the certificates' signatures and the bounds on the producer
 time.  A block that failed them would not be on the chain.
 
+A longer run (slots 459691201 to 459711000, 19 718 blocks, each from
+Firedancer's dumped pre-state) reproduced the bank hash of 19 711; 6 were
+skipped (zk ElGamal proof program) and one differed, slot 459695102.  The
+cause was in the model: the code of a program was read from the parent
+slot's state.  In that block a program's data account was redeployed (its
+deploy slot goes from 454907814 to 459695102 between two transactions),
+and a later transaction that invokes the program wrote an account in the
+model, running the old code, where Firedancer left it untouched.  Program
+data is now read from the current state (and refused if deployed in this
+slot), which is what the transaction harness always did: the transaction's
+own fixture passed before the change.  With the change the block matches,
+as do the 562 blocks of the earlier range (also chained on the model's own
+state, 562 of 562) and all fixture suites; the
+other 19 711 blocks were checked with the earlier build only (their dumps
+are not kept).  The block is one of the local regression blocks.
+
 ### Speed
 
 `tools/bench/bench.py` replays three mainnet blocks on one thread, checks
@@ -140,23 +157,145 @@ dropped when their blockhash leaves the queue.  Proved
 (`Svm/Proof/StatusCache.lean`): a committed transaction without a nonce is
 recorded, it stays recorded as others are committed, and a recorded
 transaction gets past rejection only if it was admitted with a durable
-nonce.  Durable nonces (`Svm/Proof/Nonce.lean`): a transaction is admitted on a
-nonce only if the nonce account, one of its static keys, stores the value
-the transaction names; so it is not admitted on that nonce again once the
-account stores another value or is no nonce account (`nonce_single_use`).
-A failed transaction leaves its nonce account in that state, because
-committing it stores the advanced nonce (`nonce_not_reused_after_failure`;
-assumes the 32-byte length of a SHA-256 digest).  For a successful
-transaction the system program advances the nonce during execution, and
-that no later instruction restores the old value is not proved; replay
-checks it after every nonce transaction instead.  Not proved either: the
-statement over a whole chain, which also needs that no later blockhash
-equals a stored nonce.  No fixture exercises the status cache
-(Firedancer's harnesses run without one); `svm-test mainnet-dup` runs a
-real block with every transaction included twice and requires that no copy
-is executed (1552 copies in two blocks: 1394 rejected as already
-processed, 158 by their used nonce).  Signatures are not verified: the
-first keys of a message are taken to have signed.
+nonce.  Over blocks (`Svm/Proof/Replay.lean`): a bank *guards* a
+transaction if it has it recorded or the blockhash the transaction names
+is no longer in the queue.  Committing a transaction without a nonce
+guards it for the rest of its block and after (`Guarded.of_block`); the
+guard survives every step of block processing and every later block whose
+hash is not the one the transaction names (`no_double_execution`); and in
+a valid block built on a guarding bank every copy of the transaction ran
+on a durable nonce (`no_double_execution_outcomes`).  So a later copy of a
+committed transaction runs only if it is admitted on a durable nonce.
+The chain ends at the first slot of a new epoch, so nothing is claimed
+across an epoch boundary.  Hypotheses: the
+transaction's block fits its cost limits, and no block from its own on has
+the transaction's blockhash as its hash (a hash collision otherwise).
+`executeBlocks` applies no footer; a footer stores accounts only and keeps
+the guard (`Guarded.footer` in `Svm/Proof/ReplayFooter.lean`), so a chain
+with footers can be composed from the two.  Conservation (`Svm/Proof/Conservation.lean`, `SlotBank.commit_conserves`):
+for every transaction that is included, whatever programs it runs, the
+lamports in its accounts after it is committed plus the fee it paid equal
+the lamports before; accounts it does not name are untouched
+(`commit_account`).  The proof rests on the runtime's own balance check
+after execution, not on any property of programs.  Two hypotheses: the fee
+fits in 64 bits; and a successful transaction's fee payer is writable after
+the demotion of reserved keys and program ids (if it were not, the fee
+would be collected without the fee payer's new balance being stored; the
+commit loop of Firedancer has the same shape).  Replay asserts both, and
+conservation itself, on every transaction.  This is a statement per transaction: over a
+block the supply also moves when a sysvar is topped up to rent exemption
+and when the footer sets the timestamp account's balance.
+
+What a transaction can change (`Svm/Proof/Access.lean`): committing a
+transaction leaves untouched every account it does not list as writable,
+other than its fee payer and nonce account (`commit_unwritten`), whatever
+its programs do; and a failed transaction changes nothing but those two
+(`commit_failed_untouched`).  In particular no transaction changes the
+account of a builtin program or a sysvar, unless that key is its fee payer
+or nonce account (`commit_reserved`).
+
+Properties of execution (`Svm/Proof/Inv.lean`, `Svm/Proof/Keeps/`): a
+property of the accounts and keys that survives every store the account
+rules allow survives executing an instruction (`executeInstr_keeps`), for
+every program: the builtins, sBPF code with all 40 syscalls, and nested
+invocations (by induction on the free depth of the instruction stack).  A
+store is allowed (`Just`) if it leaves the account's data and owner alone
+and takes no lamports from it, or the account's owner is the running
+program (the program of the instruction on top of the instruction stack)
+and the owner is changed only on zeroed data, or it is the instructions
+sysvar.  The executable flag is not covered.
+
+The proofs follow the code.  `derive_inv f` states and proves the lemma
+for one function from the lemmas of the functions it calls
+(`tools/keeps/` lists them for a file).  Written by hand are the places
+that write the account table: the four account operations, whose checks
+give the justification, and seven writes that bypass them (the nonce
+state, the vote state and its zeroing, program bytes, the loader state,
+the executable flag, the index in the instructions sysvar), each shown to
+follow an ownership check on the same state; the system program's stores
+also carry what they write.  The account operations are
+given an instruction; that it is the one on top of the stack is carried as
+a hypothesis through each program and discharged where the executor pushes
+it.  Three uses:
+
+* **Only the owning program changes an account**
+  (`runInstructions_steps`): the execution of a transaction is a sequence
+  of allowed stores and of changes that leave accounts and keys alone.
+* A transaction cannot touch the accounts of a program it does not name
+  (`runInstructions_foreign`, and with commit `SlotBank.commit_foreign` in
+  `Svm/Proof/Foreign.lean`): executing and committing a transaction leaves
+  every funded account of it whose owner is none of its keys with the same
+  data and owner and no fewer lamports; the fee payer, the nonce account
+  and the instructions sysvar are excluded.  "Names" means the owner is in
+  the transaction's account list, invoked or not.
+* Execution returns as many accounts as it was given
+  (`runInstructions_size`), which removed a hypothesis from the
+  conservation theorem.
+
+The first two assume that `virtual_address_space_adjustments` is not
+active (it is not on mainnet).  With it, account data is written through
+VM memory (`pullAccounts`) and the statements need that the VM does not
+write read-only regions, which is not proved; without it serialization
+creates no account regions (`Serialize.run_regions`) and no syscall
+changes the region table (`Svm/Proof/Keeps/Regions.lean`).
+For the bank after commit (`SlotBank.commit_changed`): if a funded account
+of a transaction comes out with other data or another owner or with fewer
+lamports, then at some point of the execution its owner was the running
+program (fee payer, nonce account and instructions sysvar excluded).
+
+Durable nonces (`Svm/Proof/Nonce.lean`, `Svm/Proof/NonceSuccess.lean`): a
+transaction is admitted on a nonce only if the nonce account, one of its
+static keys, stores the value the transaction names; so it is not admitted
+on that nonce again once the account stores another value or is no nonce
+account (`nonce_single_use`).  Every included nonce transaction leaves its
+nonce account in that state:
+
+* a failed one, because committing it stores the advanced nonce
+  (`nonce_not_reused_after_failure`);
+* a successful one, because its first instruction advanced the nonce and
+  nothing its later instructions do brings the old value back
+  (`nonce_txn_spent`).  The argument
+  (`Svm/Proof/Keeps/Nonce.lean`): only the owner writes an account, so as
+  long as the account is system-owned only the system program does, and
+  everything the system program writes into an account is known (the same
+  data, zeros into an empty account, or a nonce state: uninitialized, with
+  the durable nonce of the newest blockhash, the stored one under another
+  authority, or the upgrade of a legacy one); to take the account away
+  from the system program its data must be zero.
+
+Together (`nonce_spent`): any included nonce transaction leaves its nonce
+spent, and the same transaction, submitted again right after, is rejected
+(`nonce_txn_rejected_after`: its blockhash is still not recent and its
+nonce is gone).
+
+Hypotheses of the successful case: `virtual_address_space_adjustments` is
+not active; the native loader is not one of the transaction's accounts and
+the system program's account is owned by it (so the system program's key
+runs the builtin, not sBPF code); the blockhash queue is not empty;
+execution met no modelling gap.  Both cases assume the 32-byte length of a
+SHA-256 digest.  Not proved: that the nonce stays spent as later
+transactions and blocks run (the rule `nonceRule` that carries the
+successful case through a transaction's instructions does not depend on
+which transaction runs, so it is the natural start), which also needs that
+no later blockhash's durable nonce equals a spent one.  No
+fixture exercises the status cache (Firedancer's harnesses run without
+one); `svm-test mainnet-dup` runs a real block with every transaction
+included twice and requires that no copy is executed (1552 copies in two
+blocks: 1394 rejected as already processed, 158 by their used nonce).
+Signatures are not verified: the first keys of a message are taken to have
+signed.
+
+Proof library (`Svm/Proof/Inv.lean`, `Svm/Proof/Lib/`): the proofs above
+are built from a few reusable pieces.  For programs in
+`ExceptT ε (StateM σ)`: `Inv P m` (every run keeps `P`), `InvAt P s m`
+(the same from one state, for a write that follows a check on that
+state), `OkAt Q s m` (what a successful run establishes), each with rules
+that follow `do` blocks, the tactic `inv_auto` and the commands
+`derive_inv` / `derive_inv_for`.  For `Except`: `Post Q m`
+(`Lib/Post.lean`), with a loop invariant rule.  Byte-level facts:
+`Lib/Bytes.lean` (all-zero data, copies), `Lib/NonceState.lean` (where the
+fields of a nonce state are, for what `encode` writes and what `decode`
+accepts; the byte reader), `Lib/Array.lean`.
 
 ## How much the oracles see
 

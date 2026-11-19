@@ -30,8 +30,8 @@ In the order `admitTxn` and `executeTxn` apply them
 | More than 64 accounts | TooManyAccountLocks (23) | yes | none: 64 keys only fit with a lookup table and no generator builds one; a mutant of this rule survives |
 | An account named twice | AccountLoadedTwice (2) | yes | pub (47), gen |
 | Blockhash not in the queue or too old; durable nonce absent, not writable, wrong owner, wrong state, already advanced, unauthorized | BlockhashNotFound (8) | yes | pub (504), gen (`gen_txn.py`: ages 149 to 152, every nonce condition), mut |
-| Already processed (status cache) | AlreadyProcessed (7) | yes | proof (`Svm/Proof/StatusCache.lean`), self (`svm-test mainnet-dup`); no external oracle, Firedancer's harnesses run without a status cache |
-| A durable nonce used twice | BlockhashNotFound (8) | yes (the advanced nonce no longer matches) | proof for a transaction that failed (`Svm/Proof/Nonce.lean`); for a successful one the proof is conditional on the nonce account being spent afterwards, which replay checks after every nonce transaction; self (`mainnet-dup`: 158 copies); gen for the single-transaction case |
+| Already processed (status cache) | AlreadyProcessed (7) | yes | proof (`Svm/Proof/StatusCache.lean`; over blocks `Svm/Proof/Replay.lean`), self (`svm-test mainnet-dup`); no external oracle, Firedancer's harnesses run without a status cache |
+| A durable nonce used twice | BlockhashNotFound (8) | yes (the advanced nonce no longer matches) | proof for a transaction that failed (`Svm/Proof/Nonce.lean`) and for one that succeeded (`Svm/Proof/NonceSuccess.lean`, under the hypotheses listed in STATUS.md); replay also checks it after every nonce transaction; self (`mainnet-dup`: 158 copies); gen for the single-transaction case |
 | Fee payer: missing, not a system account, a nonce account of the wrong size, cannot pay the fee, left rent paying | InvalidAccountForFee (6), InsufficientFundsForFee (5), InsufficientFundsForRent (32) | yes | pub (19 + 227), gen, mut |
 | Fee payer not writable | AccountNotFound (3) | yes | none in the public set |
 | Signature verification | SignatureFailure | **no**: the first keys of a message are taken to have signed | n/a |
@@ -74,6 +74,11 @@ mismatches, a dead parent, and a failed signature verification.
 | Certificate signatures, quorum stake, signer ranks within the validator set | **no** | n/a |
 | A certificate for an epoch other than the current one | reported as a modelling gap, not decided | n/a |
 | Genesis certificate out of order | **no** | n/a |
+
+Address lookup tables are read from the parent slot's state (a table
+created or extended in the current slot is then not found or too short).
+Whether that gives the clients' result in every case, including the error
+code, was not checked; no accepted block distinguishes it.
 
 ## What this means
 
