@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the combined theorems against Carlo's VM without mixing its Svm
-# oleans with main's. The two shared helper sources compile in both models.
+# oleans with main's. Shared proof sources compile in both models.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [[ $# != 1 ]]; then
@@ -21,17 +21,23 @@ for module in Executor TransferChecked MintTo MintToChecked Burn BurnChecked; do
 done
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir -p "$scratch/Carlo"
+mkdir -p "$scratch/Carlo/Lib"
 export LEAN_PATH="$(lake env printenv LEAN_PATH):$scratch"
+examples="$root/examples/p-token"
+lean -DwarningAsError=true -R "$examples" -o "$scratch/Carlo/AlignedStep.olean" "$examples/Carlo/AlignedStep.lean"
 
-for module in WordBalance FlatWriteback; do
-  # Lean resolves every module sharing a root namespace in one directory.
-  # Use Carlo.* module names here and keep Svm.* bound to the upstream VM.
-  cp -- "$root/Svm/Proof/$module.lean" "$scratch/Carlo/$module.lean"
+# Only proof-library imports change names. The Svm.Spec dependencies always
+# resolve to the runtime whose deserialization and execution are being proved.
+for module in WordBalance FlatWriteback Lib/Array Lib/StateLogic AccountRules AccountRefs AlignedRecord RecordWriteback AlignedSlots; do
+  {
+    if [[ "$module" == AlignedRecord ]]; then
+      echo 'import Carlo.AlignedStep'
+    fi
+    sed 's/^import Svm\.Proof\./import Carlo./' "$root/Svm/Proof/$module.lean"
+  } > "$scratch/Carlo/$module.lean"
   lean -DwarningAsError=true -R "$scratch" -o "$scratch/Carlo/$module.olean" "$scratch/Carlo/$module.lean"
 done
-examples="$root/examples/p-token"
-for module in InstructionData Executor Funding OutputSize Conservation RuntimeFunds; do
+for module in InstructionData Executor Funding OutputSize Conservation InstructionEffect FieldRules FieldFrame Endpoints NativeFlag RuntimeFunds; do
   lean -DwarningAsError=true -R "$examples" -o "$scratch/Carlo/$module.olean" "$examples/Carlo/$module.lean"
 done
 lean -DwarningAsError=true --run "$examples/Carlo/Check.lean" "$elf"

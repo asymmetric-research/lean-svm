@@ -43,7 +43,7 @@
   "proved_transfer_scope": "From the loaded entrypoint at PC 225 through bpfExecute in the flat aligned ABI for ordinary tag-3 single-owner transfers with three distinct transaction slots. Positive funded transfers conserve actual account balances under the supply invariant in 76 VM CUs. Signed zero transfers at the token program ID preserve the entire transaction in 94 VM CUs.",
   "proved_top_level_scope": "The real executeTopLevel dispatches the selected loader image, charges the same 76/94 VM units plus heap setup, and passes both instruction-stack checks. A signed funded positive transfer changes only the two amount fields after the instructions-sysvar marker; every mint's total is identical to its pre-push total. A signed canonical zero transfer preserves the entire post-mark account table.",
   "proved_ledger_scope": "For each mint, the total over actual initialized and frozen token account slots is unchanged by a positive ordinary transfer. A 64-bit bound on the transferred mint's loaded total supplies the pairwise arithmetic premise.",
-  "proved_loader_scope": "Aligned flat ABI serialization of the three resolved instruction arguments and the instruction trailer, and unchanged-buffer deserialization for all five slot alias patterns within representability bounds",
+  "proved_loader_scope": "Every successful flat aligned writeback resolves physical slots from the original record lengths. Arbitrary duplicate positions and payload resizing are covered. The six-instruction bank proof derives wire representability from admission and deserialization.",
   "proved_failed_commit_scope": "For any failed modeled transaction, executeTxn followed by SlotBank.commit preserves every token-program-owned account at every bank key, including account existence, data and lamports, as well as every pre-existing token supply invariant. Includes fees, durable nonces, CPI and late failures.",
   "proved_successful_commit_scope": "For an admitted transaction containing one covered signed, funded ordinary owner transfer under the pinned-image and flat-ABI conditions, executeTxn followed by SlotBank.commit either rolls back all p-token accounts or commits the exact requested debit and credit at the two original bank addresses. Other program-owned accounts and every mint supply are preserved. The input bank stores only live accounts. A complete inventory for the transferred mint gives the positive path its arithmetic bound. Empty-balance recipients can enter the inventory.",
   "proved_rejection_scope": "The insufficient-funds guard reaches PC 5078 after 36 instructions and the funded missing-signature guard reaches PC 6159 after 66, both with original memory and frames",
@@ -55,19 +55,48 @@
   "combined_executor_proof": {
     "carlo_commit": "2f89efb2954c59f536e42fec6779cb08518cdf85",
     "theorem": "Svm.Examples.PToken.Any.FundsInstruction.executed",
-    "tags": [3, 7, 8, 12, 14, 15],
+    "tags": [
+      3,
+      7,
+      8,
+      12,
+      14,
+      15
+    ],
     "scope": "Successful flat aligned execution with the default heap in Carlo's VM. The wire opcode and amount determine authorization and exact natural-number changes to participating records in the actual deserialization buffer, under the stated per-mint balance bounds. A self-transfer counts its physical record once.",
     "check": "scripts/p_token/check_carlo.sh <ptoken-checkout>"
   },
+  "main_six_instruction_proof": {
+    "theorem": "Svm.Examples.PToken.Pinned.committed_accounted",
+    "tags": [
+      3,
+      7,
+      8,
+      12,
+      14,
+      15
+    ],
+    "scope": "For each of the six instructions, a fully modeled, successful, admitted single-instruction transaction selects the pinned ReadyProgram with flat aligned input, default heap and bounded payloads. The binary proves authorization and the complete returned buffer. At writable, identified endpoints an opening mint inventory implies exact natural-number debits and credits at bank keys, with self-aliased transfers counted once. Other addresses except the fee payer retain their complete opening bank accounts under the stated liveness and lamport bounds. Ordinary transfers with a clear native flag, minting and burning preserve both endpoints’ lamports and return live bank accounts when the opening bank is live and its lamports fit in 64 bits.",
+    "loader": "Svm.Examples.PToken.Pinned.ready_verified",
+    "vm": "Svm.VMRefinement.run_exit",
+    "writeback": "Svm.BpfRun.committed_slots",
+    "check": "scripts/check_p_token.sh",
+    "certificates": "Closed ELF loading, opcode and syscall coverage, and Carlo's binary certificates use compiled evaluation. The symbolic VM, syscall, account, bank and arithmetic correspondences are kernel-audited.",
+    "account_model": "Svm.Examples.PToken.Pinned.committed",
+    "by_key": "Svm.Examples.PToken.Pinned.committed_balances",
+    "bystanders": "Svm.Examples.PToken.Pinned.committed_frame",
+    "host_accounts": "Svm.Program.run_exit_accounts",
+    "live_accounts": "Svm.Examples.PToken.Pinned.committed_live"
+  },
   "open_obligations": [
-    "establish mint supply at initialization and preserve it across the remaining successful instruction classes",
-    "full execution of rejection handlers, including log syscalls and runtime errors",
-    "bank writeback and framing when the signing authority aliases a token account, including all three positions sharing a slot",
-    "segmented copied inputs, direct mapping, and other instruction layouts",
-    "refine checked, delegated, multisig and system/incinerator authorization from parsed records to transaction privileges and bank keys",
-    "transport general mint and burn effects from deserialization to the bank, and establish wrapped SOL lifecycle, rent backing, and closure there",
-    "initialization, authority management, successful transactions with other instruction classes or CPI, and slot boundaries",
-    "kernel-checked connection between complete ELF loading/relocation and proved code predicates",
+    "establish mint supply and complete holder inventories at initialization, then preserve and update them across instruction classes",
+    "derive tracked mint and holder identities for arbitrary successful inputs and express authorized owner, delegate and multisig (including burn exceptions) directly over bank records",
+    "handle read-only endpoint no-ops in the general bank balance corollary",
+    "establish wrapped SOL lifecycle, rent backing, non-native closure, and zero-lamport account deletion in the inventory",
+    "cover segmented copied input and directly mapped account data in the p-token bank proof",
+    "cover remaining successful instruction classes, arbitrary mixed transactions, successful CPI and slot boundaries",
+    "prove exact insufficient-funds and missing-signature rejection results through logging and runtime error translation",
+    "replace concrete compiled ELF, listing, opcode and syscall-coverage certificates with pure kernel certificates if that trust model is required",
     "production-validator equivalence and deployed-artifact identity"
   ]
 }

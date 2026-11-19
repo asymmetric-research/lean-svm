@@ -89,6 +89,18 @@ private theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
   · rw [getElem!_pos xs i h, getElem!_pos (ByteArray.mk xs) i h]; rfl
   · rw [getElem!_neg xs i h, getElem!_neg (ByteArray.mk xs) i h]
 
+/-- Identical single-byte reads and length determine the entire payload. -/
+theorem bytes_eq_of_loadLE {a b : ByteArray} (size : a.size = b.size)
+    (reads : ∀ i, i < a.size → loadLE a i 1 = loadLE b i 1) : a = b := by
+  apply ByteArray.ext
+  apply Array.ext size
+  intro i ha hb
+  have left : i < a.size := ha
+  have right : i < b.size := hb
+  apply UInt8.toNat_inj.mp
+  simpa only [loadLE, Nat.mul_zero, Nat.add_zero, getByte_eq, getElem!_pos a i left,
+    getElem!_pos b i right, ByteArray.getElem_eq_getElem_data] using reads i left
+
 /-- Carry a slice across any update that preserves its bounds and bytes. -/
 theorem BytesAt.of_frame {b out field : ByteArray} {off : Nat} (h : BytesAt b off field)
     (room : off + field.size ≤ out.size)

@@ -1,34 +1,32 @@
 # P-token funds verification
 
-Lean proves how the pinned p-token program changes bank accounts for two
-successful transfer paths, including batches that reuse the same accounts.
-It also proves a rollback property for every failed modeled transaction. **Whole-program no-loss-of-funds remains open.**
-
-An additional theorem combines Carlo Collodel's any-input instruction proofs
-with the arithmetic and flat copy-back used by the bank proof. For transfer,
-mint, and burn, including their checked variants, it links the amount in the
-submitted instruction to the buffer the executor actually deserializes.
+**All six of Carlo’s transfer, mint and burn proofs now reach bank commit on main.**
+The proof starts with a successful single-instruction transaction, executes the
+pinned ELF on the current VM, and reads the exact change at the participating
+bank keys. It covers checked and unchecked instructions, duplicate arguments,
+delegate allowances, and additional multisig signers. The whole-program
+no-loss-of-funds theorem remains open. [Live bank balances](../examples/p-token/Refinement/LiveAccounts.lean) · [Inventory bounds](../examples/p-token/Refinement/Inventory.lean)
 
 | Case | Guarantee at the bank |
 | --- | --- |
-| Transfer between distinct accounts | The source loses exactly the requested amount and the destination gains it. Both keep every byte outside their amount fields and all metadata. All other token-program-owned accounts remain identical. [Owner transfer theorem](../Svm/Examples/PToken/OwnerBank.lean) |
+| Transfer, TransferChecked, MintTo, MintToChecked, Burn, BurnChecked | A single fully modeled success satisfies the binary’s authority predicate. Writable endpoints expose the submitted debit, credit or supply change at their original bank keys. An opening inventory of the named mint supplies the natural-number bounds. Every other address apart from the fee payer keeps its whole account under the live-bank and 64-bit lamport conditions. [Bank effects and bystander frame](../examples/p-token/Refinement/BankEffects.lean) |
+| Funded single-owner transfer between distinct accounts | The source loses exactly the requested amount and the destination gains it. Both keep every byte outside their amount fields and all metadata. All other token-program-owned accounts remain identical. [Owner transfer theorem](../Svm/Examples/PToken/OwnerBank.lean) |
 | Self-transfer | Both instruction arguments resolve to the same physical account. All five VM stores land on the stack. Every token account and mint record retains its full value. [Self-transfer theorem](../Svm/Examples/PToken/SelfBank.lean) |
 | Any transaction returning an error | Commit preserves the entire token-program-owned account map, including account existence and lamports. This includes failures after earlier instructions or CPI. [Rollback theorem](../Svm/Examples/PToken/BankLedger.lean) |
 | Several transfers in one transaction | At every address, closing balance plus debits equals opening balance plus credits for each mint. Records keep their metadata and all bytes outside the amount field. A failure rolls back earlier instructions. [Batch theorem](../Svm/Examples/PToken/BatchBank.lean) · [Balance and byte-frame theorems](../Svm/Examples/PToken/TransferOrders.lean) |
 | A finite sequence within a slot | Each tracked mint keeps its initial issued quantity, and its complete circulating balances sum to that quantity after the last commit. Each step is a covered transfer batch or an arbitrary failed transaction. [History theorem](../Svm/Examples/PToken/History.lean) |
 
-The successful bank theorems cover funded tag-3 instructions with a
+The batch and history theorems cover funded tag-3 instructions with a
 separate signing owner per instruction, sufficient compute, and the contiguous aligned ABI.
 For a positive transfer between distinct accounts, the arithmetic bound
 comes from the mint's complete initial holder inventory. The history theorem
 carries that accounting forward as new holders receive tokens.
 
-**Still open.** For the six transfer, mint and burn instructions, the next
-step is to prove which bank accounts receive the values in the executor's
-writeback buffer for every admitted account layout. The whole-program theorem
-also needs to establish supply and wrapped SOL backing at initialization and
-preserve them through the remaining instructions, memory modes, successful CPI
-and slot transitions. [Remaining proof steps](#outstanding-proof-work)
+The six-instruction result takes the tracked mint and opening holder identities
+as inputs to the inventory theorem. Establishing supply and backing at
+initialization, maintaining a complete inventory across all instructions,
+and composing successful mixed transactions and CPI are still open.
+[Remaining proof steps](#outstanding-proof-work)
 
 Run `scripts/check_p_token.sh` from the repository root to check the Lean
 proofs, audit their axioms, and run the binary regressions. The stricter
@@ -65,11 +63,13 @@ The whole-program target covers these properties.
 
 Carlo's `ptoken` commit `2f89efb` and this proof use the same p-token 1.0.0
 ELF, SHA-256 `8190d3f7ceb6cb7a7a8d8924bff89f9f611e15ce1f806f2b6237f3311a98f697`.
-The branches differ in their VM interfaces. Carlo uses `BitVec 64` and passes
+The VM interfaces differ. Carlo uses `BitVec 64` and passes
 a loaded ELF to `bpfExecute`. Main uses `UInt64` and a cached `ReadyProgram`.
-The shared arithmetic and copy-back lemmas elaborate in each environment.
+The refinement now translates actual main VM exits into Carlo’s trace semantics. The shared arithmetic and copy-back lemmas elaborate in each environment.
 
-| Question | Carlo's branch | Main's bank proof |
+The table compares the two independent proofs before their integration.
+
+| Question | Carlo's branch | Original bank proof |
 | --- | --- | --- |
 | Which successful instructions and layouts? | 22 instruction models over well-formed aligned buffers. The account walk resolves duplicates and the authority proofs include delegates and multisigs where applicable. Seven rent-dependent models restrict the exemption threshold to 1.0 or 2.0. | Funded ordinary tag-3 transfers and self-transfers with a separate signing owner in the flat ABI. The VM proof establishes success and exact cost under its path preconditions. |
 | What do the balance equations say? | The any-input transfer equations describe the two endpoint words modulo `2^64`. The earlier fixed-layout transfer theorems also preserve a bounded natural-number total. Mint checks the supply addition and burn checks the holder debit. | Exact debits and credits over natural numbers. A complete holder inventory supplies the bound for an unchecked credit. |
@@ -83,11 +83,13 @@ and [the bounded fixed-layout results](https://github.com/two-heart/lean-svm/blo
 
 ### Combined executor result
 
-`FundsInstruction.executed` starts with an actual successful `bpfExecute`
-on Carlo's model, the wire opcode and at least eight amount bytes following
-it. It proves that the serializer delivered those bytes, identifies the
-actual VM exit, and proves the following for the buffer that successful
-deserialization used to produce the returned transaction context.
+`Pinned.executed` starts from a successful `bpfExecute` on main.
+`Pinned.committed` starts one level higher with a successful, fully modeled
+admitted transaction containing one invocation of the selected pinned image.
+Main's serializer supplies the instruction bytes. The trace proof translates
+the actual metered exit, including syscalls, to the bitvector model. The
+result applies the following effects to the output buffer from that very exit.
+[Executor and bank theorems](../examples/p-token/Refinement/Funds.lean) · [Trace correspondence](../examples/p-token/Refinement/Trace.lean)
 
 * **Transfer and TransferChecked.** The authority predicate holds and success
   implies sufficient funds at the source. When the two ABI positions resolve
@@ -102,37 +104,56 @@ deserialization used to produce the returned transaction context.
   its system-owner and incinerator exception. Under the same holder bound,
   the holder and mint supply both decrease by exactly the wire amount.
 
-The executor assumes the flat aligned input, the default heap, bounded input
-sizes, and features that produce the proved program. The transfer funding
-and output-length checks are proved from the handlers. Copy-back uses the
-actual serializer descriptor and final VM region. Main's
-`SupplyAccounted.pair_bound` and `SupplyAccounted.balance_le_issued` derive
-the arithmetic bounds for named bank holdings, including an absent holder
-with a zero balance. To apply those bank facts to *every* layout requires
-a proof that each parsed record represents its intended transaction key and
-mint. The other missing link is a frame for deserialization and bank commit
-at those keys, including other loaded accounts, delegates' allowance fields
-and native lamports. The general six-instruction result ends at writeback.
+`Pinned.committed_balances` reads the two fields from the opening bank and the
+accounts written at commit. Both positions must be bank-writable and the
+observed words must fit in their opening payloads. The ABI proof derives the
+physical slots from deserialization, including aliases. A successful call
+itself proves that the participating positions exist. A zero-lamport result
+is recorded as deletion. `Pinned.committed_accounted` discharges the
+arithmetic bounds when the opening holder and mint records are identified
+and the bank accounts for the mint’s supply. [Committed balances](../examples/p-token/Refinement/BankEffects.lean) · [Inventory theorem](../examples/p-token/Refinement/Inventory.lean)
 
-Reproduce the comparison from main with a checkout of Carlo's revision.
-The optional gate builds his handler proofs, compiles the two shared helper
-sources against his model, checks the combined theorem's axiom dependencies
-and compares the ELF literal to the pinned binary byte for byte. It also
-checks that the branch's account loader and verifier select the certified
-image. The combined proof inherits compiled certificates for alignment,
-the ELF listing, call targets and the loaded version. Main's bank proof
-continues to pass its core-only axiom audit.
+`Pinned.committed_live` additionally proves that both accounts still exist
+at their original keys and retain their exact lamport balances. Minting and
+burning always preserve lamports. For a transfer the binary reads the
+source's wrapped-SOL option at data offset 109. A clear option rules out
+every lamport write, including on the delegated path that updates other
+bytes first. The theorem assumes a live opening bank with 64-bit lamports,
+a non-system program and the identified, writable accounts of the tracked
+mint. [Live bank theorem](../examples/p-token/Refinement/LiveAccounts.lean) · [Native flag and alias proof](../examples/p-token/Carlo/NativeFlag.lean)
+
+The handler proofs cover every byte outside the following writes. Minting can
+write the supply and destination amount. Burning can also update the source’s
+delegate tag and allowance. Transfers can update the two amounts, native
+lamport words and the source’s delegate tag and allowance. All six preserve
+owners, data lengths and executable flags. Each registered syscall reachable
+from the pinned image preserves the host account table. Together these facts
+give `Pinned.committed_frame` for any bank address apart from the endpoints
+and the fee payer, including writable bystanders and accounts outside the
+transaction. The theorem assumes a live opening bank and a representable
+lamport value at the observed address. [Handler write sets](../examples/p-token/Carlo/FieldRules.lean) · [Account-table syscall proof](../Svm/Proof/SyscallAccounts.lean) · [Bank frame](../examples/p-token/Refinement/BankEffects.lean)
+
+Run `scripts/check_p_token.sh` for the full gate or `scripts/p_token/check_main_vm.py`
+for the six-instruction integration alone. The checker reads Carlo's source
+at Git commit `2f89efb` and caches its namespaced build in `.lake/p-token-proof-vm`.
+It uses the local Git object if available and fetches that exact commit on a
+fresh clone. An existing checkout can be passed as the first argument. The
+kernel checks the symbolic VM, syscall, bank and arithmetic proofs. The
+closed ELF loading, code coverage, syscall list and Carlo's binary
+certificates use compiled evaluation. The gate checks the bundled file byte
+for byte and audits the theorem dependencies. [Image certificates](../examples/p-token/Refinement/Image.lean) · [Trust audit](../examples/p-token/Refinement/Check.lean)
+
+The executor assumes the flat aligned input, default heap, bounded payloads,
+the submitted opcode and amount, and selection of the proved program. To also
+run the independent certificate on Carlo’s original VM, use a checkout of
+his revision. [Original executor proof](../examples/p-token/Carlo/RuntimeFunds.lean)
 
 ```sh
 git worktree add --detach ../svm-lean-carlo 2f89efb2954c59f536e42fec6779cb08518cdf85
 scripts/p_token/check_carlo.sh ../svm-lean-carlo
 ```
 
-The combined statement is in [RuntimeFunds.lean](../examples/p-token/Carlo/RuntimeFunds.lean).
-The shared lemmas are in [WordBalance.lean](../Svm/Proof/WordBalance.lean)
-and [FlatWriteback.lean](../Svm/Proof/FlatWriteback.lean).
-
-## Checked results on main
+## Additional transfer and transaction proofs on main
 
 The statements below use the original instruction semantics and the modeled
 runtime's `bpfExecute`. The entrypoint is PC 225. The signer, amount, mint,
@@ -494,42 +515,23 @@ The diagnostic harness can print the instructions for a concrete transfer.
 
 ## Outstanding proof work
 
-### From the six instruction proofs to bank balances
+### From six committed effects to a bank-wide invariant
 
-`FundsInstruction.executed` identifies the buffer consumed by successful
-deserialization. The next theorem must relate values in that buffer to named
-accounts in the returned transaction context and the committed bank. [Combined executor theorem](../examples/p-token/Carlo/RuntimeFunds.lean)
+The VM integration, physical account identities, per-handler write sets,
+bystander frame and natural-number balances at the participating bank keys
+are checked. The binary establishes authority over the parsed input. The
+serializer identifies the original bank key and effective signer and
+writable flags for every instruction position. [Six bank effects](../examples/p-token/Refinement/BankEffects.lean) · [Physical account identities](../examples/p-token/Refinement/Serialization.lean)
 
-1. **Resolve every instruction position to a transaction slot.** Generalize
-   `AlignedInput.serialize_three` by following the serializer's first-seen
-   table over an arbitrary admitted account list. Show that each parsed record
-   describes the account and key at `indexInTxn`. The 256-key bound justifies
-   the serializer's `indexInTxn % 256` lookup. Duplicates must resolve to the
-   first full record for their slot, and distinct full records must occupy
-   disjoint byte ranges. The same proof must cover an authority sharing either
-   endpoint, all three roles sharing one slot, and extra multisig signers. [Account references](../Svm/Proof/AccountRefs.lean) · [Aligned input](../Svm/Proof/AlignedInput.lean)
-2. **Prove what writeback changes in each slot.** Derive the permitted byte
-   changes from each handler's VM writes. Generalize the flat deserializer
-   lemmas to show that it applies each changed record once and skips every
-   duplicate. Identify the resulting data, length, owner and lamports.
-   Prove that every byte and metadata field outside the instruction's effects
-   survives, including on other loaded accounts. [Aligned output](../Svm/Proof/AlignedOutput.lean) · [Byte frames](../Svm/Proof/ByteFrame.lean)
-3. **Apply the handler proofs to the VM on main.** Port them to main's executor
-   or prove that the two VMs agree on the instructions, metering, syscalls
-   and memory effects used by these runs. Give a kernel-checked proof that
-   loading and relocating the pinned ELF under the stated features yields the
-   required code and read-only data in the `ReadyProgram` selected at dispatch.
-   The current executable check on main verifies the owner-transfer and
-   self-transfer code predicates. [Program loader](../Svm/Spec/Runtime/ProgramLoad.lean) · [Loaded-image check](../scripts/p_token/CheckLoaded.lean)
-4. **Prove the bank effect for each of the six instructions.** Tie the mint,
-   owner, delegate allowance and multisig threshold to the resolved accounts
-   and their effective signer and writable privileges. Include allowance
-   updates and the burn handler's system-owner and incinerator exceptions.
-   Use `SupplyAccounted.pair_bound` for distinct holders of the same non-native
-   mint and `SupplyAccounted.balance_le_issued` for mint and
-   burn. Count a self-transfer's holder once. Carry the exact changes for the
-   submitted amount through `executeTopLevel`, `executeTxn` and `SlotBank.commit`,
-   preserving all token accounts outside those effects. [Transfer bound](../Svm/Examples/PToken/LedgerTransfer.lean) · [Mint and burn bound](../Svm/Examples/PToken/BankLedger.lean)
+For arbitrary successful calls, derive the tracked holder and mint identities
+from the handler checks and bank invariant, including zero-amount paths.
+State owner, delegate, multisig and burn-exception authorization directly
+over bank addresses. Use the endpoint models to re-establish complete holder
+inventories and the updated issued quantity after minting or burning.
+The current inventory corollary derives the opening arithmetic bounds for
+both writable endpoints. Remaining cases include read-only no-op endpoints
+and preservation of backing and account existence for wrapped SOL.
+[Opening inventory theorem](../examples/p-token/Refinement/Inventory.lean) · [Bank ledger](../Svm/Examples/PToken/BankLedger.lean)
 
 ### From bank balances to the whole-program theorem
 

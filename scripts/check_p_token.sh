@@ -14,6 +14,7 @@ lake env lean --run scripts/p_token/CheckBank.lean
 lake env lean scripts/p_token/Audit.lean
 .lake/build/bin/p-token-check
 python3 scripts/p_token/check_mutation.py
+python3 scripts/p_token/check_main_vm.py
 echo 'INCOMPLETE: the full p-token no-loss theorem has not been established.'
 if [[ "${1:-}" == '--require-complete' ]]; then
   exit 2

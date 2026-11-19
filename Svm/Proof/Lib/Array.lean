@@ -21,6 +21,14 @@ theorem getElem?_inj_of_nodup {α : Type} {xs : Array α} (h : xs.toList.Nodup) 
   have hlt : i < xs.toList.length := (Array.getElem?_eq_some_iff.mp hi).choose
   exact (h.getElem?_inj hlt).mp (by simpa using hi.trans hj.symm)
 
+/-- Two successful lookups in a duplicate-free table name the same value
+exactly when they refer to the same physical slot. -/
+theorem slots_eq_iff_values_eq {α : Type} {xs : Array α} (unique : xs.toList.Nodup)
+    {i j : Nat} {a b : α} (left : xs[i]? = some a) (right : xs[j]? = some b) : i = j ↔ a = b := by
+  constructor
+  · intro same; exact Option.some.inj (left.symm.trans (same ▸ right))
+  · intro same; exact getElem?_inj_of_nodup unique left (same ▸ right)
+
 /-- In an array without duplicates, distinct positions hold distinct
 entries. -/
 theorem getBang_ne_of_nodup {α : Type} [Inhabited α] {xs : Array α} (h : xs.toList.Nodup) {i j : Nat}

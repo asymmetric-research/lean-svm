@@ -216,4 +216,34 @@ theorem executeTopLevel_bpf_ok {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} 
     simp [TxnCtx.pop, stack, TxnCtx.bpfTopLevel_stack, balanced]
   rw [executeTopLevel_ok empty program room ((dispatch_bpf target _ _).trans body) ok (popped ▸ rfl), popped]
 
+/-- A successful top-level dispatch returned successfully from the selected
+BPF image. Popping the instruction does not change its returned account table. -/
+theorem bpf_of_topLevel_ok {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {cu index : Nat}
+    {key : Pubkey} {rp : ReadyProgram} {deprecated : Bool}
+    (empty : t.stack = []) (program : t.programKey? instr = some key) (room : t.trace.size < maxInstructionTraceLength)
+    (target : env.bpfTarget? (t.topLevelContext instr index) instr = some (rp, deprecated))
+    (ok : (executeTopLevel env t instr cu index).result = .ok ()) :
+    let body := bpfExecute (executeInstrN (maxInstructionStackDepth-1) env) env
+      (t.bpfTopLevel instr index) instr cu rp deprecated
+    body.result = .ok () ∧ (executeTopLevel env t instr cu index).txn.accounts = body.txn.accounts := by
+  let body := bpfExecute (executeInstrN (maxInstructionStackDepth-1) env) env
+    (t.bpfTopLevel instr index) instr cu rp deprecated
+  have depth : maxInstructionStackDepth - (t.beginTopLevel instr index).stack.length =
+      (maxInstructionStackDepth-1)+1 := by simp [TxnCtx.beginTopLevel, empty, maxInstructionStackDepth]
+  have dispatched := dispatch_bpf target (executeInstrN (maxInstructionStackDepth-1) env) cu
+  change dispatch _ _ _ _ _ = body at dispatched
+  rw [executeTopLevel, executeInstr, depth, executeInstrN, TxnCtx.push_topLevel instr index empty program room] at ok ⊢
+  simp only [dispatched] at ok ⊢
+  change _ ∧ _ = body.txn.accounts
+  cases result : body.result with
+  | error e =>
+    simp [result] at ok
+  | ok u =>
+    have accounts : body.txn.pop.1.accounts = body.txn.accounts := by
+      cases stack : body.txn.stack <;> simp [TxnCtx.pop, stack]
+    cases popped : body.txn.pop with
+    | mk final balanced =>
+      rw [popped] at accounts
+      cases balanced <;> simp_all [body]
+
 end Svm

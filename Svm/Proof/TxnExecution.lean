@@ -77,6 +77,7 @@ structure Admitted.Successful (a : Admitted) (bank : Bank) (tx : Txn) (o : TxnOu
   after : o.after = (a.execution bank tx o.feePayerLamports).1.accounts
   units : o.computeUnitsLeft = (a.execution bank tx o.feePayerLamports).2.1
   modeled : o.unmodelled = (a.execution bank tx o.feePayerLamports).2.2.2
+  noInstructionError : (a.execution bank tx o.feePayerLamports).2.2.1 = none
 
 private theorem admitTxn_error {bank : Bank} {tx : Txn} {o : TxnOutcome} (rejected : admitTxn bank tx = .error o) :
     o.error.isSome = true := by
@@ -104,7 +105,7 @@ private theorem executeAdmitted_success {bank : Bank} {tx : Txn} {a : Admitted} 
       · split at run
         · subst o; contradiction
         · subst o
-          exact ⟨rfl, by simp [base], by simp [base], valid, rfl, rfl, rfl⟩
+          exact ⟨rfl, by simp [base], by simp [base], valid, rfl, rfl, rfl, by assumption⟩
 
 theorem executeTxn_success {bank : Bank} {tx : Txn} {o : TxnOutcome}
     (run : executeTxn bank tx = o) (ok : o.error = none) :
@@ -121,7 +122,7 @@ theorem executeTxn_success {bank : Bank} {tx : Txn} {o : TxnOutcome}
     · subst o; contradiction
     · subst o
       have h := executeAdmitted_success admitted rfl ok
-      exact ⟨a, admitted, h.executed, rfl, h.writable, h.paid, h.after, h.units, h.modeled⟩
+      exact ⟨a, admitted, h.executed, rfl, h.writable, h.paid, h.after, h.units, h.modeled, h.noInstructionError⟩
 
 /-- A single compiled instruction supplies the returned account table even
 when a later rent check turns the transaction into a failure. -/
@@ -134,5 +135,18 @@ theorem Admitted.execution_single (a : Admitted) (bank : Bank) (tx : Txn) (fee :
   simp only [execution, single, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
     runInstructions, List.getElem?_toArray, List.getElem?_cons_zero]
   split <;> simp_all
+
+/-- A successful, fully modeled single-instruction transaction has an actual
+successful instruction result. A modeling gap is a separate loop outcome. -/
+theorem Admitted.Successful.single_ok {a : Admitted} {bank : Bank} {tx : Txn} {o : TxnOutcome}
+    (h : a.Successful bank tx o) (modeled : o.unmodelled = none) {ix : CompiledInstr} (single : tx.instrs = #[ix]) :
+    let t := a.instructionContext tx o.feePayerLamports
+    (executeTopLevel (a.executionEnv bank t.accounts) t (tx.instrInfo a.writable ix) a.budget.unitLimit 0).result =
+      .ok () := by
+  have ok := h.noInstructionError
+  have gap := h.modeled.symm.trans modeled
+  simp only [Admitted.execution, single, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
+    runInstructions, List.getElem?_toArray, List.getElem?_cons_zero] at ok gap
+  split at ok <;> simp_all
 
 end Svm

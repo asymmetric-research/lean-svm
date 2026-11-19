@@ -1,4 +1,5 @@
 import Svm.Proof.FlatInput
+import Svm.Proof.AlignedRecord
 import Svm.Proof.AccountRefs
 
 /-! Layout of three accounts in the aligned, contiguous ABI.
@@ -7,11 +8,6 @@ the first position's metadata and consumes only a duplicate marker. -/
 namespace Svm.AlignedInput
 
 def flatCfg : SerializeCfg := ⟨false, false, false⟩
-
-/-- Start of the record following a fresh aligned account. -/
-def nextRecord (start dataLen : Nat) : Nat :=
-  start + 88 + dataLen + (maxPermittedDataIncrease +
-    (Serialize.alignUp dataLen bpfAlignOfU128 - dataLen)) + 8
 
 /-- The loader reserves the payload rounded to eight bytes, independently of its contents. -/
 theorem nextRecord_eq (start n : Nat) :

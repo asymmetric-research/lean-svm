@@ -49,19 +49,19 @@ a refinement theorem.
 
 ## P-token funds proof
 
-Lean proves the exact committed debit and credit for a funded, single-owner
-transfer in the pinned p-token ELF. A covered self-transfer preserves every
-token account and mint record. Any failed modeled transaction preserves the
-token-program-owned bank accounts. A transaction can contain several of
-these transfers, including a recipient spending an earlier credit. Lean
-proves each address's exact net change at commit. Covered transactions
-compose across a finite sequence within one slot.
+The current VM and bank verify the pinned p-token ELF’s Transfer, MintTo and
+Burn instructions and their checked variants. For one successful call, Lean
+proves authorization over the serialized records, exact changes at the
+participating bank keys under an accounted opening supply, and preservation
+of bystanders. The proof handles aliased arguments, including self-transfers.
+Covered batches of ordinary owner transfers also preserve supply across
+within-slot transaction histories. Every failed modeled transaction preserves
+the token-program-owned bank accounts.
 
-Successful execution is proved for ordinary tag-3 transfers in the flat,
-aligned account layout. Checked transfers, delegated and multisig authority,
-minting, burning, and wrapped SOL operations remain open. Run
-`scripts/check_p_token.sh` to check the current theorems and ELF regressions.
-[Guarantees, assumptions, and open cases](docs/P_TOKEN_PROOF.md)
+Run `scripts/check_p_token.sh` to check the theorems and ELF regressions.
+The whole-program result still requires the remaining instructions, wrapped
+SOL lifecycle, other memory modes and successful mixed transactions.
+[Guarantees, assumptions and open cases](docs/P_TOKEN_PROOF.md)
 
 `import Svm.Proof` exposes the execution, memory, aliasing, and account
 writeback lemmas used by the example. [Memory proof helpers](docs/P_TOKEN_PROOF.md#using-the-memory-proof-helpers)

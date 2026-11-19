@@ -31,6 +31,10 @@ import Svm.Examples.PToken.Runtime
 #print axioms Svm.AlignedOutput.pull_flat
 #print axioms Svm.AlignedOutput.roundtrip_three
 #print axioms Svm.AlignedOutput.write_three
+#print axioms Svm.AlignedOutput.deserialize_slots
+#print axioms Svm.BpfRun.committed_slots
+#print axioms Svm.run_exit_exitsInS_executor
+#print axioms Svm.Program.run_exit_accounts
 #print axioms Svm.TxnCtx.instrAcct?_after_setDataFromSlice
 #print axioms Svm.Machine.Steps.then_exit
 #print axioms Svm.Memory.load_store_input
@@ -114,6 +118,11 @@ run_cmd
                  ``Svm.Examples.PToken.Ledger.failed_txn_supply,
                  ``Svm.Examples.PToken.Ledger.SupplyAccounted.balance_le_issued,
                  ``Svm.FlatInput.bufferAfter_of_size,
+                 ``Svm.AlignedOutput.fresh_result,
+                 ``Svm.AlignedOutput.deserialize_slots,
+                 ``Svm.BpfRun.returned_of_ok,
+                 ``Svm.BpfRun.committed_slots,
+                 ``Svm.run_exit_exitsInS_executor, ``Svm.Program.run_exit_accounts,
                  ``Svm.WordBalance.add_fits_of_le_sum,
                  ``Svm.Examples.PToken.SingleOwnerCall.outcome,
                  ``Svm.Examples.PToken.SingleOwnerCall.preserves_supply,

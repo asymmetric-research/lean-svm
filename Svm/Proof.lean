@@ -7,6 +7,8 @@ import Svm.Proof.Stack
 import Svm.Proof.ByteFrame
 import Svm.Proof.AccountTotals
 import Svm.Proof.AlignedOutput
+import Svm.Proof.BankRecord
+import Svm.Proof.SyscallAccounts
 import Svm.Proof.Privilege
 import Svm.Proof.Commit
 import Svm.Proof.Bpf

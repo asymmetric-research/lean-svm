@@ -47,6 +47,15 @@ theorem run_bind (m : ExceptT ε (StateM σ) α) (f : α → ExceptT ε (StateM 
   rcases m.run.run s with ⟨r, s'⟩
   cases r <;> rfl
 
+/-- Recover the intermediate value and state of a successful computation. -/
+theorem bind_eq_ok {f : α → ExceptT ε (StateM σ) β} {b : β} {last : σ}
+    (h : (m >>= f).run.run s = (.ok b, last)) :
+    ∃ a mid, m.run.run s = (.ok a, mid) ∧ (f a).run.run mid = (.ok b, last) := by
+  rw [run_bind] at h
+  split at h
+  · exact ⟨_, _, ‹_›, h⟩
+  · cases h
+
 theorem bind {f : α → ExceptT ε (StateM σ) β} {Φ : Except ε β → σ → Prop} :
     Wp (m >>= f) s Φ ↔ Wp m s (fun r s' => match r with
       | .ok a => Wp (f a) s' Φ

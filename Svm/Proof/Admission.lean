@@ -17,6 +17,8 @@ namespace Svm
 structure Admitted.Facts (bank : Bank) (tx : Txn) (a : Admitted) : Prop where
   /-- The keys: the static ones, then those loaded from lookup tables. -/
   keys : ∃ lookedUp, a.keys = tx.staticKeys ++ lookedUp
+  /-- Admission enforces the transaction account-lock limit. -/
+  size : a.keys.size ≤ maxTxnAccounts
   /-- No key appears twice (`AccountLoadedTwice` otherwise). -/
   nodup : a.keys.toList.Nodup
   /-- The accounts before execution: the bank's, empty where it has none. -/
@@ -54,7 +56,7 @@ theorem admitTxn_facts {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn ban
   rename_i nonce hage
   simp only [Except.ok.injEq] at h
   subst h
-  exact ⟨⟨lookedUp, rfl⟩, nodup_of_no_later_dup hdup, rfl, rfl, hage, rfl⟩
+  exact ⟨⟨lookedUp, rfl⟩, Nat.le_of_not_gt (by assumption), nodup_of_no_later_dup hdup, rfl, rfl, hage, rfl⟩
 
 namespace Admitted.Facts
 variable {bank : Bank} {tx : Txn} {a : Admitted}
