@@ -129,4 +129,99 @@ theorem setOwner_ok {t t' : TxnCtx} {instr : InstrInfo} {i idx : Nat} {owner : P
       · have hc' : a.data.data.any (fun x => !decide (x = 0)) 0 a.data.size = true := by simpa using hc
         simp [h1, h2, hc', throw, throwThe, MonadExceptOf.throw] at h
 
+/-! ## One account at a time -/
+
+section Frame
+-- The same `simp` call closes several goals here, each using a different
+-- part of its argument list.
+set_option linter.unusedSimpArgs false
+
+/-- `t'` has as many accounts as `t`, and they agree except at `idx`. -/
+def Frame (t t' : TxnCtx) (idx : Nat) : Prop :=
+  t'.accounts.size = t.accounts.size ∧ ∀ j, j ≠ idx → t'.accounts[j]? = t.accounts[j]?
+
+theorem Frame.refl (t : TxnCtx) (idx : Nat) : Frame t t idx := ⟨rfl, fun _ _ => rfl⟩
+
+theorem setAccount_frame (t : TxnCtx) (idx : Nat) (a : Account) : Frame t (t.setAccount idx a) idx := by
+  refine ⟨by simp [setAccount], fun j hj => ?_⟩
+  simp only [setAccount, Array.set!_eq_setIfInBounds]
+  exact Array.getElem?_setIfInBounds_ne (Ne.symm hj)
+
+/-- A lamport change touches only the account it names. -/
+theorem setLamports_frame {t t' : TxnCtx} {instr : InstrInfo} {i lamports : Nat}
+    (h : t.setLamports instr i lamports = .ok t') :
+    ∃ idx a, t.instrAcct? instr i = some (idx, a) ∧ Frame t t' idx := by
+  cases ha : t.instrAcct? instr i with
+  | none => simp [setLamports, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  | some p =>
+    obtain ⟨idx, a⟩ := p
+    refine ⟨idx, a, rfl, ?_⟩
+    rw [(setLamports_ok ha h).2.2]
+    split
+    · exact Frame.refl t idx
+    · exact setAccount_frame ..
+
+/-- A data replacement touches only the account it names. -/
+theorem setDataFromSlice_frame {t t' : TxnCtx} {instr : InstrInfo} {i : Nat} {data : ByteArray}
+    (h : t.setDataFromSlice instr i data = .ok t') :
+    ∃ idx a, t.instrAcct? instr i = some (idx, a) ∧ Frame t t' idx := by
+  unfold setDataFromSlice at h
+  cases hr : t.canDataBeResized instr i data.size with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok u =>
+    cases ha : t.instrAcct? instr i with
+    | none => simp [hr, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    | some p =>
+      obtain ⟨idx, a⟩ := p
+      simp only [hr, ha, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact ⟨idx, a, rfl, setAccount_frame ..⟩
+
+/-- A resize touches only the account it names, and only a writable
+account the program owns. -/
+theorem setDataLength_ok {t t' : TxnCtx} {instr : InstrInfo} {i newLen : Nat}
+    (h : t.setDataLength instr i newLen = .ok t') :
+    (∃ idx a, t.instrAcct? instr i = some (idx, a) ∧ Frame t t' idx) ∧
+    isWritableIdx instr i = true ∧ t.isOwnedByCurrentProgram instr i = true := by
+  unfold setDataLength at h
+  cases hr : t.canDataBeResized instr i newLen with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok u =>
+    have hch : t.canDataBeChanged instr i = .ok () := by
+      unfold canDataBeResized at hr
+      cases ha : t.instrAcct? instr i with
+      | none => simp [ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hr
+      | some p =>
+        simp only [ha, bind, Except.bind, pure, Except.pure] at hr
+        repeat' split at hr
+        all_goals first | (simp [throw, throwThe, MonadExceptOf.throw] at hr; done) | exact hr
+    refine ⟨?_, canDataBeChanged_ok hch⟩
+    cases ha : t.instrAcct? instr i with
+    | none => simp [hr, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    | some p =>
+      obtain ⟨idx, a⟩ := p
+      simp only [hr, ha, bind, Except.bind, pure, Except.pure] at h
+      refine ⟨idx, a, rfl, ?_⟩
+      split at h
+      · simp only [Except.ok.injEq] at h; subst h; exact Frame.refl t idx
+      · simp only [Except.ok.injEq] at h; subst h; exact setAccount_frame ..
+
+/-- An owner change touches only the account it names. -/
+theorem setOwner_frame {t t' : TxnCtx} {instr : InstrInfo} {i : Nat} {owner : Pubkey}
+    (h : t.setOwner instr i owner = .ok t') :
+    ∃ idx a, t.instrAcct? instr i = some (idx, a) ∧ Frame t t' idx := by
+  cases ha : t.instrAcct? instr i with
+  | none => simp [setOwner, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  | some p =>
+    obtain ⟨idx, a⟩ := p
+    refine ⟨idx, a, rfl, ?_⟩
+    unfold setOwner at h
+    simp only [ha, bind, Except.bind, pure, Except.pure] at h
+    repeat' split at h
+    all_goals first
+      | (simp [throw, throwThe, MonadExceptOf.throw] at h; done)
+      | (simp only [Except.ok.injEq] at h; subst h; first | exact Frame.refl t idx | exact setAccount_frame ..)
+
+end Frame
+
 end Svm.TxnCtx
