@@ -10,7 +10,7 @@ An executable Lean 4 model of the Solana runtime (SVM), written to capture its c
 
     scripts/test.sh <path to a Firedancer checkout>
 
-This command builds everything, checks the import layering and the no-`sorry` rule, and runs the instruction vectors. The `svm-test` executable is built at `.lake/build/bin/svm-test` and supports these subcommands:
+This command builds everything, checks import layering and the no-`sorry` rule, and runs the conformance tests. The wire suite uses a C compiler and Cargo: `scripts/test_wire_oracles.sh <firedancer checkout>` compares Lean's parser and signature verdicts, exact signed slices and ordered signer keys with the Firedancer revision in `PINS` and the Agave crates in `scripts/wire_oracle/Cargo.lock`. The `svm-test` executable is built at `.lake/build/bin/svm-test` and supports these subcommands:
 
     svm-test instr     <firedancer>/src/flamenco/vm/instr_test
     svm-test vmdiff    <cases> <expected>
@@ -59,10 +59,12 @@ and block replay. `Svm.Exec.executeBlock_eq` covers replay with *any*
 `Exec.ProgramCache`, including an empty cache or one built under different
 features. A bank does not supply a loader.
 
-Mainnet replay authenticates the captured transaction packets before
-executing a block. `Svm.Wire.verify` checks legacy, v0 and v1 packets;
-`VerifiedTxn.signer_verified` relates each signer privilege to a verified
-signature over the original message bytes. See [replay inputs and older
+`Svm.executeWireBlock` authenticates ordered legacy, v0 or v1 packets
+before executing a block. On success, `executeWireBlock_packet` relates
+each transaction, signer and status-cache key to its packet at the same
+index. Wire errors carry the packet index; execution errors are distinct.
+Checked mainnet replay uses the same admission and execution phases with
+a dump consistency check in between. See [replay inputs and older
 dumps](bench/README.md).
 
 ## Goals

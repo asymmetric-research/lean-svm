@@ -34,9 +34,10 @@ A transaction the bank has already processed is rejected
 (`Bank.alreadyProcessed`, the status cache), unless it uses a durable nonce:
 the nonce, which each use advances, protects those.
 
-Not modelled here: signature verification, bundles, and committing the
-result (fee distribution, the accounts hash, recording the transaction as
-processed); those belong to the block level.
+`executeTxn` starts after wire authentication. `executeWireBlock` verifies
+the signed packets before passing their parsed transactions to execution.
+Commit (including account hashing and status-cache insertion) is a block
+operation; bundles are not modelled.
 -/
 
 namespace Svm
@@ -68,7 +69,8 @@ structure Bank where
   parentAccount : Pubkey → Option Account := account
   /-- The status cache: whether this message, with this blockhash, was
   processed before on the bank's fork (Firedancer `fd_txncache_query`).  A
-  transaction is identified by its message; the clients use a hash of it. -/
+  slot bank keys this lookup by the recent blockhash and the domain-separated
+  BLAKE3 hash of the serialized message, excluding signatures. -/
   alreadyProcessed : Txn → Bool := fun _ => false
 
 /-- How far a transaction got. -/

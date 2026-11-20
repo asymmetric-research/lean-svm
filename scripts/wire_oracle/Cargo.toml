@@ -1,0 +1,11 @@
+[package]
+name = "wire-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+agave-transaction-view = "=6.0.0"
+solana-signature = { version = "=3.5.2", features = ["verify"] }

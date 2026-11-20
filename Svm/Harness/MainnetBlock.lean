@@ -192,15 +192,28 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
     | _, _ => errs := errs.push "footer plan: finalization certificate present on one side only"
     return errs
 
-/-- Run the model on a dumped block and compare with what Firedancer
-computed. -/
-private def checkUsing (readTxns : Array Pb.Msg → Except String (Array Txn))
+private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) :
+    Except String (BlockTest.Setup × SignedDump.Admitted) := do
+  let some msgs := input.subs 1 | throw "bad transactions"
+  let a ← SignedDump.checkPackets wire msgs
+  let setup ← withBls s (← BlockTest.setupCtx input false (fun _ => pure a.verified.txns.toArray))
+  return (setup, a)
+
+/-- Two-phase wire replay: only the authenticated projection is executed.
+`Exec.wireBlock_eq_verified` relates this split (needed for the protobuf
+comparison) to the pure wire entry point. -/
+private def runChecked (setup : BlockTest.Setup) (a : SignedDump.Admitted) (bank : SlotBank)
+    (input : Pb.Msg) (footer : Option Footer) : Except String BlockTest.Run := do
+  BlockTest.fromOutcome setup input (← (Exec.executeVerifiedBlock setup.programs bank a.verified
+    setup.poh footer).mapError BlockTest.blockError)
+
+/-- Run the model on a dumped block and compare with what Firedancer computed. -/
+private def checkUsing (run : Side → Pb.Msg → Except String BlockTest.Run)
     (ctx side : ByteArray) (post : Option ByteArray) : Except String (Array String) := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
-  let setup ← withBls s (← BlockTest.setupCtx input false readTxns)
-  let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
+  let r ← run s input
   let mut errs : Array String := #[]
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
@@ -242,10 +255,14 @@ private def checkUsing (readTxns : Array Pb.Msg → Except String (Array Txn))
   return errs
 
 def check (ctx side wire : ByteArray) (post : Option ByteArray := none) :=
-  checkUsing (SignedDump.admit wire) ctx side post
+  checkUsing (fun s input => do
+    let (setup, a) ← checkedSetup s input wire
+    runChecked setup a setup.bank input s.footer) ctx side post
 
 def checkExecutionOnly (ctx side : ByteArray) (post : Option ByteArray := none) :=
-  checkUsing (·.mapM TxnTest.parseTxn) ctx side post
+  checkUsing (fun s input => do
+    let setup ← withBls s (← BlockTest.setupCtx input false)
+    BlockTest.runSpec setup setup.bank input s.footer) ctx side post
 
 /-! ## Chained replay
 
@@ -282,7 +299,7 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
-  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
+  let (setup, admitted) ← checkedSetup s input wire
   let mut errs : Array String := #[]
   let mut overlap := 0
   let mut diverged := 0
@@ -313,7 +330,7 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
         | some st => st
         | none => accounts[k.bytes]?
       pure { child with account := lookup, parentAccount := lookup }
-  let r ← BlockTest.runSpec setup bank input (footer := s.footer)
+  let r ← runChecked setup admitted bank input s.footer
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
   if r.o.bank.capitalization ≠ s.capitalization then

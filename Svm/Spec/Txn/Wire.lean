@@ -110,14 +110,34 @@ structure VerifiedTxn (raw : ByteArray) extends Signed where
   signedBytes : txn.messageBytes = message
   authenticated : toSigned.authenticated = true
 
-def verify (raw : ByteArray) : Except String (VerifiedTxn raw) :=
+inductive Error where
+  | malformedPacket | noncanonicalMessage | invalidSignature
+  deriving DecidableEq, Repr
+
+instance : ToString Error where
+  toString
+    | .malformedPacket => "malformed wire transaction"
+    | .noncanonicalMessage => "noncanonical wire message"
+    | .invalidSignature => "invalid transaction signature"
+
+def verify (raw : ByteArray) : Except Error (VerifiedTxn raw) :=
   match h : parse raw with
-  | none => .error "malformed wire transaction"
+  | none => .error .malformedPacket
   | some s =>
     if hb : s.txn.messageBytes = s.message then
       if hv : s.authenticated = true then .ok ⟨s, h, hb, hv⟩
-      else .error "invalid transaction signature"
-    else .error "noncanonical wire message"
+      else .error .invalidSignature
+    else .error .noncanonicalMessage
+
+theorem VerifiedTxn.verify_eq {raw} (v : VerifiedTxn raw) : verify raw = .ok v := by
+  obtain ⟨s, hp, hb, hv⟩ := v
+  unfold verify
+  split
+  · simp_all
+  · rename_i s' h
+    have he := Option.some.inj (h.symm.trans hp)
+    subst s'
+    simp [hb, hv]
 
 theorem VerifiedTxn.hash_eq {raw} (v : VerifiedTxn raw) :
     v.txn.messageHash = Svm.messageHash v.message := by

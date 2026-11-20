@@ -44,38 +44,44 @@ def check(args, error=None):
     return p.stdout.strip()
 
 
-def vectors(path):
-    def run(raw, error=None):
-        path.write_bytes(raw)
-        return check(["wire", path], error)
-
-    for m, sig_hex, expected in VECTORS:
+def packet_cases():
+    """Named, fixed wire regressions shared by the CLI and differential tests."""
+    for version, (m, sig_hex, expected) in zip(("legacy", "v0", "v1"), VECTORS):
         sigs = bytes.fromhex(sig_hex)
 
         def packet(s, msg):
             return msg + s if m == V1 else b"\x02" + s + msg
 
-        assert run(packet(sigs, m)) == expected
+        yield version, packet(sigs, m), "verified", expected
         for off in (0, 64):
             bad = bytearray(sigs)
             bad[off] ^= 1
-            run(packet(bad, m), "invalid transaction signature")
-        run(packet(sigs[64:] + sigs[:64], m), "invalid transaction signature")
-        run(packet(sigs, m.replace(BH, BH[::-1], 1)), "invalid transaction signature")
-        run(packet(sigs, m)[:-1], "malformed wire transaction")
-        run(packet(sigs, m) + b"\0", "malformed wire transaction")
+            yield f"{version}-bad-signer-{off//64}", packet(bad, m), "signature", None
+        yield version+"-swapped", packet(sigs[64:] + sigs[:64], m), "signature", None
+        yield version+"-changed-message", packet(sigs, m.replace(BH, BH[::-1], 1)), "signature", None
+        yield version+"-truncated", packet(sigs, m)[:-1], "malformed", None
+        yield version+"-trailing", packet(sigs, m) + b"\0", "malformed", None
     sigs = bytes.fromhex(VECTORS[0][1])
-    for bad in (LEGACY.replace(b"\x02", b"\x01", 1),  # count disagrees
+    for i, bad in enumerate((LEGACY.replace(b"\x02", b"\x01", 1),  # count disagrees
                 LEGACY[:3] + b"\x82\x00" + LEGACY[4:],  # nonminimal short-vec
                 LEGACY[:3] + b"\xff\xff\x04" + LEGACY[4:],  # overflows u16
                 LEGACY[:1] + b"\x02" + LEGACY[2:],  # read-only fee payer
                 LEGACY[:3] + b"\x01" + KEYS[:32] + LEGACY[68:],  # missing signer key
                 LEGACY[:-7] + b"\x00" + LEGACY[-6:],  # fee payer as program id
                 LEGACY[:-5] + b"\x02" + LEGACY[-4:],  # account index out of bounds
-                b"\x82" + LEGACY, V0[:-4] + b"\x00\x00"):  # unknown version, empty lookup
-        run(b"\x02" + sigs + bad, "malformed wire transaction")
-    run(V1[:4] + b"\x01" + V1[5:] + sigs, "malformed wire transaction")
-    run(b"\x00", "malformed wire transaction")
+                b"\x82" + LEGACY, V0[:-4] + b"\x00\x00")):  # unknown version, empty lookup
+        yield f"malformed-header-or-index-{i}", b"\x02" + sigs + bad, "malformed", None
+    yield "v1-invalid-mask", V1[:4] + b"\x01" + V1[5:] + sigs, "malformed", None
+    yield "zero-signatures", b"\x00", "malformed", None
+
+
+def vectors(path):
+    errors = {"malformed": "malformed wire transaction", "signature": "invalid transaction signature"}
+    for name, raw, status, digest in packet_cases():
+        path.write_bytes(raw)
+        out = check(["wire", path], errors.get(status))
+        if digest is not None:
+            assert out == digest, name
     print("Signed legacy, v0 and v1 vectors, independent hashes and rejection cases passed")
 
 

@@ -1,6 +1,6 @@
 import Svm.Exec.Runtime
 import Svm.Exec.Leaders
-import Svm.Spec.Chain
+import Svm.Spec.WireBlock
 
 /-! Keep the slot's writes in a bounded array of buckets, with the initial
 account function as fallback. `Stored.rebase_eq` uses the frame property
@@ -166,6 +166,25 @@ private def block (c : ProgramCache) : Refinement Svm.executeBlock :=
 def executeBlock (c : ProgramCache) := (block c).val
 
 theorem executeBlock_eq (c : ProgramCache) : Exec.executeBlock c = Svm.executeBlock := (block c).property
+
+/-- The second phase of `Svm.executeWireBlock`, using replay's program cache. -/
+def executeVerifiedBlock {rs} (c : ProgramCache) (bank : SlotBank) (vs : Wire.VerifiedPackets rs)
+    (blockhash : ByteArray) (footer : Option Footer) :=
+  Exec.executeBlock c bank ⟨vs.txns, blockhash, footer⟩
+
+theorem executeVerifiedBlock_eq {rs} (c : ProgramCache) :
+    @Exec.executeVerifiedBlock rs c = @Svm.executeVerifiedBlock rs := by
+  funext bank vs blockhash footer
+  simp only [executeVerifiedBlock, executeBlock_eq, Svm.executeVerifiedBlock]
+
+/-- Checked replay may interpose dump consistency checks and reuse this batch.
+No assumption about its origin or the cache is needed for the equality. -/
+theorem wireBlock_eq_verified {rs} (c : ProgramCache) (bank : SlotBank) (vs : Wire.VerifiedPackets rs)
+    (hash : ByteArray) (footer : Option Footer) :
+    Svm.executeWireBlock bank ⟨rs, hash, footer⟩ =
+      (Exec.executeVerifiedBlock c bank vs hash footer).mapError .execution := by
+  rw [executeVerifiedBlock_eq]
+  exact Svm.executeWireBlock_of_verified (vs.verifyPackets_eq 0)
 
 def blockFast (b : SlotBank) := Exec.executeBlock ⟨b.features, {}⟩ b
 

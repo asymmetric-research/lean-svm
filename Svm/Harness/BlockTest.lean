@@ -190,18 +190,17 @@ def blockError : BlockError → String
   | .footer => "unmodelled: block not executable (no clock for the footer)"
   | .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
 
-/-- Execute the block with `Exec.executeBlock`, equal to the specification
-by `Exec.executeBlock_eq`. `setup` must not make the bank its own parent
-(`setupCtx` with `ownParent := false`, as for a dumped mainnet block).  Only
-the checks `outcomeTrace` makes are run. -/
-def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
-    Except String Run := do
-  let blk : Block := { txns := setup.txns.toList, blockhash := setup.poh, footer }
-  let o ← (Exec.executeBlock setup.programs bank blk).mapError blockError
+def fromOutcome (setup : Setup) (out : Pb.Msg) (o : BlockOutcome) : Except String Run := do
   if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
   let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
   return { out, o, keys := setup.keys, leaderStakes := setup.leaderStakes
            epochSchedule := setup.epochSchedule, trace }
+
+/-- Execution-only replay from already parsed transactions. -/
+def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
+    Except String Run := do
+  let blk : Block := { txns := setup.txns.toList, blockhash := setup.poh, footer }
+  fromOutcome setup out (← (Exec.executeBlock setup.programs bank blk).mapError blockError)
 
 def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
