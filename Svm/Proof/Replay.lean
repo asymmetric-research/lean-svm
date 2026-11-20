@@ -1,4 +1,6 @@
 import Svm.Proof.Conservation
+import Svm.Proof.SameCache
+import Svm.Spec.Chain
 
 /-!
 # No transaction is executed twice
@@ -85,119 +87,6 @@ theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : L
 
 /-! ## Across blocks -/
 
-/-- The status cache and the blockhash queue are the same in both banks. -/
-def SameCache (b b' : SlotBank) : Prop :=
-  b'.processed = b.processed ∧ b'.blockhashQueue = b.blockhashQueue
-
-theorem SameCache.refl (b : SlotBank) : SameCache b b := ⟨rfl, rfl⟩
-theorem SameCache.trans {a b c : SlotBank} (h1 : SameCache a b) (h2 : SameCache b c) : SameCache a c :=
-  ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
-
-theorem put_same (b : SlotBank) (k : Pubkey) (a : Account) : SameCache b (b.put k a) := ⟨rfl, rfl⟩
-theorem putTracked_same (b : SlotBank) (k : Pubkey) (a : Account) : SameCache b (b.putTracked k a) := ⟨rfl, rfl⟩
-theorem setSysvar_same (b : SlotBank) (k : Pubkey) (d : ByteArray) : SameCache b (b.setSysvar k d) := ⟨rfl, rfl⟩
-
-theorem deriveFeeRate_same (b : SlotBank) : SameCache b b.deriveFeeRate := by
-  unfold deriveFeeRate
-  simp only []
-  split <;> exact ⟨rfl, rfl⟩
-
-/-- Closes `SameCache b b'` from `h : f b = some b'` when `f` only stores
-accounts and updates other fields. -/
-macro "same_cache " h:ident : tactic => `(tactic| (
-  simp only [bind, Option.bind, pure] at $h:ident
-  iterate 10 (all_goals (try (dsimp only at $h:ident)); all_goals (try (split at $h:ident)))
-  all_goals (try (dsimp only at $h:ident))
-  all_goals (try (simp only [Option.some.injEq, reduceCtorEq] at $h:ident))
-  all_goals (try subst $h:ident)
-  iterate 6 (all_goals (try split))
-  all_goals (first | exact ⟨rfl, rfl⟩ | skip)))
-
-theorem updateClock_same {b b' : SlotBank} (h : b.updateClock = some b') : SameCache b b' := by
-  unfold updateClock at h
-  same_cache h
-
-theorem updateSlotHashes_same {b b' : SlotBank} (h : b.updateSlotHashes = some b') : SameCache b b' := by
-  unfold updateSlotHashes at h
-  same_cache h
-
-theorem updateLastRestartSlot_same (b : SlotBank) : SameCache b b.updateLastRestartSlot := by
-  unfold updateLastRestartSlot
-  simp only []
-  split
-  · exact SameCache.refl b
-  · exact setSysvar_same ..
-
-theorem prepare_same {b b' : SlotBank} (h : b.prepare = some b') : SameCache b b' := by
-  unfold prepare at h
-  simp only [bind, Option.bind, pure] at h
-  split at h
-  · simp at h
-  · rename_i b1 h1
-    dsimp only at h
-    split at h
-    · simp at h
-    · rename_i b2 h2
-      simp only [Option.some.injEq] at h
-      subst h
-      exact ((deriveFeeRate_same b).trans (updateClock_same h1)).trans
-        ((updateSlotHashes_same h2).trans (updateLastRestartSlot_same b2))
-
-theorem updateSlotHistory_same {b b' : SlotBank} (h : b.updateSlotHistory = some b') : SameCache b b' := by
-  unfold updateSlotHistory at h
-  simp only [Option.map_eq_some_iff] at h
-  obtain ⟨a, _, rfl⟩ := h
-  exact putTracked_same ..
-
-theorem depositToIdentity_same {b b' : SlotBank} {k : Pubkey} {fee : Nat}
-    (h : b.depositToIdentity k fee = some b') : SameCache b b' := by
-  unfold depositToIdentity at h
-  same_cache h
-
-theorem depositToCollector_same {b b' : SlotBank} {l : VoteStake} {fee : Nat}
-    (h : b.depositToCollector l fee = some b') : SameCache b b' := by
-  unfold depositToCollector at h
-  same_cache h
-
-theorem depositToDelegators_same {b b' : SlotBank} {k : Pubkey} {fee : Nat}
-    (h : b.depositToDelegators k fee = some b') : SameCache b b' := by
-  unfold depositToDelegators at h
-  same_cache h
-
-theorem burnIncinerator_same (b : SlotBank) : SameCache b b.burnIncinerator := by
-  unfold burnIncinerator
-  split
-  · exact putTracked_same ..
-  · exact SameCache.refl b
-
-theorem getD_same {b x : SlotBank} {r : Option SlotBank} (hx : SameCache b x)
-    (hr : ∀ b', r = some b' → SameCache x b') : SameCache b (r.getD x) := by
-  cases r with
-  | none => exact hx
-  | some y => exact hx.trans (hr y rfl)
-
-theorem settleFees_same {b b' : SlotBank} (h : b.settleFees = some b') : SameCache b b' := by
-  unfold settleFees at h
-  simp only [bind, Option.bind, pure] at h
-  try dsimp only at h
-  split at h
-  · simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, rfl⟩
-  · split at h
-    · simp at h
-    · try dsimp only at h
-      simp only [Option.some.injEq] at h
-      subst h
-      repeat' first
-        | exact ⟨rfl, rfl⟩
-        | split
-        | apply getD_same
-        | (intro b' hdep
-           first
-             | exact depositToDelegators_same hdep
-             | exact depositToCollector_same hdep
-             | exact depositToIdentity_same hdep
-             | (split at hdep <;> first | exact depositToCollector_same hdep | exact depositToIdentity_same hdep))
-
 /-- The transaction cannot come again as an ordinary transaction: the bank
 has it recorded, or the blockhash it names is no longer in the queue. -/
 def Guarded (b : SlotBank) (tx : Txn) : Prop :=
@@ -207,6 +96,11 @@ theorem Guarded.of_same {b b' : SlotBank} {tx : Txn} (h : Guarded b tx) (hs : Sa
     Guarded b' tx := by
   unfold Guarded isProcessed at *
   rw [hs.1, hs.2]; exact h
+
+/-- A footer keeps a guarded transaction guarded. -/
+theorem Guarded.footer {b b' : SlotBank} {tx : Txn} {f : Footer}
+    (h : Guarded b tx) (hf : Alpenglow.apply b f = .ok (some b')) : Guarded b' tx :=
+  h.of_same (Alpenglow.apply_same hf)
 
 /-- A guarded transaction is rejected, unless it is admitted on a durable
 nonce. -/
@@ -334,23 +228,56 @@ theorem Guarded.child {b : SlotBank} {tx : Txn} (h : Guarded b tx) (bankHash : B
     Guarded (b.child bankHash slot) tx :=
   h.of_same ⟨rfl, rfl⟩
 
-/-- A block whose hash is not the one the transaction names keeps the
-transaction guarded. -/
-theorem Guarded.executeBlock {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockOutcome}
-    (h : Guarded b tx) (hne : blk.blockhash ≠ tx.recentBlockhash) (ho : executeBlock b blk = some o) :
-    Guarded o.bank tx := by
+theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h : Guarded b tx)
+    (hf : b.applyFooter f = .ok (some b')) : Guarded b' tx := by
+  cases f with
+  | none =>
+    simp only [SlotBank.applyFooter, Except.ok.injEq, Option.some.injEq] at hf
+    exact hf ▸ h
+  | some f => exact h.footer hf
+
+/-- A block that `executeBlock` processed: its bank was prepared, its
+transactions ran, and then either its footer applied and the slot ended,
+or the footer is a modelling gap and the bank is as the transactions left
+it. -/
+theorem _root_.Svm.executeBlock_some {b : SlotBank} {blk : Block} {o : BlockOutcome}
+    (ho : Svm.executeBlock b blk = some o) :
+    ∃ b1, b.prepare = some b1 ∧ o.results = (Svm.executeBlockTxns b1 blk.txns).2 ∧
+      ((∃ gap, (Svm.executeBlockTxns b1 blk.txns).1.applyFooter blk.footer = .error gap ∧
+          o.bank = (Svm.executeBlockTxns b1 blk.txns).1) ∨
+       ∃ b3, (Svm.executeBlockTxns b1 blk.txns).1.applyFooter blk.footer = .ok (some b3) ∧
+          b3.finalize blk.blockhash = some (o.bank, o.bankHash)) := by
   unfold Svm.executeBlock at ho
   simp only [bind, Option.bind, pure] at ho
   split at ho
   · simp at ho
   · rename_i b1 h1
+    refine ⟨b1, h1, ?_⟩
     dsimp only at ho
     split at ho
-    · simp at ho
-    · rename_i r hr
+    · rename_i gap hgap
       simp only [Option.some.injEq] at ho
       subst ho
-      exact ((h.of_same (prepare_same h1)).executeBlockTxns blk.txns).finalize hne hr
+      exact ⟨rfl, Or.inl ⟨gap, hgap, rfl⟩⟩
+    · simp at ho
+    · rename_i b3 hb3
+      split at ho
+      · simp at ho
+      · rename_i r hr
+        simp only [Option.some.injEq] at ho
+        subst ho
+        exact ⟨rfl, Or.inr ⟨b3, hb3, hr⟩⟩
+
+/-- A block whose hash is not the one the transaction names keeps the
+transaction guarded. -/
+theorem Guarded.executeBlock {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockOutcome}
+    (h : Guarded b tx) (hne : blk.blockhash ≠ tx.recentBlockhash) (ho : executeBlock b blk = some o) :
+    Guarded o.bank tx := by
+  obtain ⟨b1, h1, -, hrest⟩ := executeBlock_some ho
+  have hg := (h.of_same (prepare_same h1)).executeBlockTxns blk.txns
+  rcases hrest with ⟨_, -, hb⟩ | ⟨b3, hf, hfin⟩
+  · exact hb ▸ hg
+  · exact (hg.applyFooter hf).finalize hne hfin
 
 /-- Committing a transaction without a durable nonce guards it. -/
 theorem Guarded.of_commit (b : SlotBank) (tx : Txn) (o : TxnOutcome)
@@ -406,22 +333,13 @@ theorem Guarded.block_copies {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockO
     (h : Guarded b tx) (ho : Svm.executeBlock b blk = some o) (hv : o.valid = true)
     (i : Nat) (r : TxnOutcome) (hi : blk.txns[i]? = some tx) (hr : o.results[i]? = some r) :
     r.nonce.isSome = true := by
-  unfold Svm.executeBlock at ho
-  simp only [bind, Option.bind, pure] at ho
-  split at ho
-  · simp at ho
-  · rename_i b1 h1
-    dsimp only at ho
-    split at ho
-    · simp at ho
-    · simp only [Option.some.injEq] at ho
-      subst ho
-      have hmem : r ∈ (Svm.executeBlockTxns b1 blk.txns).2 := List.mem_of_getElem? hr
-      have hs : r.stage ≠ .rejected := by
-        unfold BlockOutcome.valid at hv
-        simp only [Bool.and_eq_true, List.all_eq_true] at hv
-        simpa using hv.1 r hmem
-      exact (h.of_same (prepare_same h1)).copies blk.txns b1 i r hi hr hs
+  obtain ⟨b1, h1, hres, -⟩ := executeBlock_some ho
+  have hs : r.stage ≠ .rejected := by
+    unfold BlockOutcome.valid at hv
+    simp only [Bool.and_eq_true, List.all_eq_true] at hv
+    simpa using hv.1 r (List.mem_of_getElem? hr)
+  rw [hres] at hr
+  exact (h.of_same (prepare_same h1)).copies blk.txns b1 i r hi hr hs
 
 /-- The bank a block leaves guards every transaction the block committed
 without a durable nonce, if the block's hash is not the one the transaction

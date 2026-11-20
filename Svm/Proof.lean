@@ -23,7 +23,6 @@ import Svm.Proof.Conservation
 import Svm.Proof.Replay
 import Svm.Proof.Access
 import Svm.Proof.Foreign
-import Svm.Proof.ReplayFooter
 import Svm.Proof.Exec.Derive
 import Svm.Proof.Exec.Txn
 import Svm.Proof.NonceSuccess

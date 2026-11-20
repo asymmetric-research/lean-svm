@@ -61,7 +61,9 @@ was deployed in the current slot.
 with `gen_chain.py`: the model's state after a block is given to Firedancer
 as the pre-state of a following block, and `svm-test chain` runs both
 blocks through `executeBlocks` and compares the second bank hash with
-Firedancer's (534 pairs match, 1 skipped).
+Firedancer's (534 pairs match, 1 skipped).  The second block runs with an
+empty status cache, as Firedancer ran it (the dump does not carry the
+cache, and the generator reuses the first block's transactions).
 
 Slot cost limits use the effective 400/350/300/250/200 ms parameters.
 Reduction gates take effect at the next epoch boundary; `FeatureSet.activationSlot`
@@ -84,6 +86,17 @@ each later one from the bank the model left, and an account is taken from a
 dump only if no earlier block had it in view.  Before each block the
 model's accounts, capitalization, lattice hash, blockhash queue and fee rate
 are compared with the dump's.
+
+Both run each block through `executeBlock` itself, the function the
+replay theorems are about, footer included (`BlockTest.runSpec`).  Its
+transaction fold is compiled as `executeBlockTxnsFast`, which keeps the
+accounts stored so far in a table instead of a chain of closures and is
+proved equal to it (`executeBlockTxns_eq_fast`, `Svm/Spec/BlockTxns.lean`).
+The checks between transactions that need the bank in between (lamports
+conserved, a durable nonce no longer usable) run on the fixture suites and
+in `svm-test mainnet-trace`, which still go step by step
+(`BlockTest.runBank`); on mainnet blocks only the conditions the
+conservation theorem assumes are checked, from the outcomes.
 
 A dump is `block-<slot>.blockctx` (transactions, the accounts they can
 touch, bank fields) and `block-<slot>.footer`, written by the patch in
@@ -171,9 +184,12 @@ The chain ends at the first slot of a new epoch, so nothing is claimed
 across an epoch boundary.  Hypotheses: the
 transaction's block fits its cost limits, and no block from its own on has
 the transaction's blockhash as its hash (a hash collision otherwise).
-`executeBlocks` applies no footer; a footer stores accounts only and keeps
-the guard (`Guarded.footer` in `Svm/Proof/ReplayFooter.lean`), so a chain
-with footers can be composed from the two.  Conservation (`Svm/Proof/Conservation.lean`, `SlotBank.commit_conserves`):
+Blocks include their Alpenglow footers (`Block.footer`, applied by
+`executeBlock` between the transactions and the end of the slot); a footer
+stores accounts only and keeps the guard (`Guarded.footer` in
+`Svm/Proof/Replay.lean`).
+
+Conservation (`Svm/Proof/Conservation.lean`, `SlotBank.commit_conserves`):
 for every transaction that is included, whatever programs it runs, the
 lamports in its accounts after it is committed plus the fee it paid equal
 the lamports before; accounts it does not name are untouched

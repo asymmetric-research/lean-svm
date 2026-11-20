@@ -1,4 +1,4 @@
-import Svm.Spec.Block
+import Svm.Spec.BlockTxns
 import Svm.Proof.Lib.Array
 
 /-!
@@ -15,7 +15,8 @@ outcome:
 * a failed one stores only its fee payer and its nonce account (`rollback`;
   `commitAccounts_failed_lamports`, `commitAccounts_failed_nonce`);
 * in every case an account the transaction does not name is untouched
-  (`commit_account`), and so is one it names but may not write
+  (`commit_account`, proved in `Svm/Spec/BlockTxns.lean`, where the
+  compiled block fold relies on it), and so is one it names but may not write
   (`commit_unwritten`, `commit_failed_untouched`).
 
 Storing the accounts leaves the status cache and the blockhash queue alone
@@ -40,34 +41,12 @@ namespace SlotBank
 
 /-! ## Storing one account -/
 
-theorem put_account_ne (b : SlotBank) (key k : Pubkey) (a : Account) (h : k ≠ key) :
-    (b.put key a).account k = b.account k := by
-  simp [put, h]
-
 theorem put_account_self (b : SlotBank) (key : Pubkey) (a : Account) :
     ((b.put key a).account key).getD emptyAccount = emptyAccount ∨
     ((b.put key a).account key).getD emptyAccount = a := by
   by_cases h : a.lamports = 0 <;> simp [put, h]
 
 /-! ## A successful transaction: `commitStep` -/
-
-theorem foldl_commitStep_account (o : TxnOutcome) (k : Pubkey)
-    (hk : ∀ i : Nat, o.keys[i]? = some k → o.writable[i]? ≠ some true) :
-    ∀ (l : List Nat) (b : SlotBank), (l.foldl (commitStep o) b).account k = b.account k := by
-  intro l
-  induction l with
-  | nil => intro b; rfl
-  | cons i rest ih =>
-    intro b
-    rw [List.foldl_cons, ih]
-    unfold commitStep
-    split
-    · rename_i key a hkey _ hw
-      apply put_account_ne
-      intro heq
-      subst heq
-      exact hk i hkey hw
-    · rfl
 
 private theorem commitStep_at (o : TxnOutcome) (b : SlotBank) {i : Nat} {key : Pubkey}
     (slot : o.keys[i]? = some key) : (commitStep o b i).account key = o.storedAt i (b.account key) := by
@@ -132,60 +111,7 @@ theorem commitSteps_lamports (o : TxnOutcome) (hnodup : o.keys.toList.Nodup)
       split <;> simp_all [emptyAccount]
 /-! ## A failed transaction: `rollback` -/
 
-theorem rollback_account (b : SlotBank) (o : TxnOutcome) (k : Pubkey)
-    (hpayer : o.keys[0]? ≠ some k)
-    (hnonce : ∀ n, o.nonce = some n → o.keys[n.index]? ≠ some k) :
-    (b.rollback o).account k = b.account k := by
-  have nonceStep :
-      (match o.nonce with
-        | some n =>
-          match o.keys[n.index]?, o.before[n.index]? with
-          | some k, some a =>
-            b.put k { a with data := n.advancedData
-                             lamports := if n.index = 0 then o.feePayerLamports else a.lamports }
-          | _, _ => b
-        | none => b).account k = b.account k := by
-    split
-    · rename_i n hn
-      split
-      · rename_i kn an hkn _
-        apply put_account_ne
-        intro e
-        subst e
-        exact hnonce n hn hkn
-      · rfl
-    · rfl
-  unfold rollback
-  simp only []
-  split
-  · exact nonceStep
-  · split
-    · rename_i k0 a0 hk0 _
-      refine (put_account_ne _ _ _ _ ?_).trans nonceStep
-      intro e
-      subst e
-      exact hpayer hk0
-    · exact nonceStep
-
 /-! ## `commitAccounts`, by outcome -/
-
-/-- An account the transaction does not name is the same before and after
-the transaction is committed. -/
-theorem commitAccounts_account (b : SlotBank) (n : Nat) (o : TxnOutcome) (k : Pubkey)
-    (hk : k ∉ o.keys) : (b.commitAccounts n o).account k = b.account k := by
-  have hne : ∀ (i : Nat) (key : Pubkey), o.keys[i]? = some key → k ≠ key := by
-    intro i key hkey heq
-    subst heq
-    exact hk (Array.mem_of_getElem? hkey)
-  unfold commitAccounts
-  split
-  · rfl
-  · rfl
-  all_goals
-    simp only []
-    split
-    · exact foldl_commitStep_account o k (fun i hi _ => hk (Array.mem_of_getElem? hi)) _ b
-    · exact rollback_account b o k (fun h0 => hne 0 k h0 rfl) (fun n _ hn => hne n.index k hn rfl)
 
 /-- The accounts after committing, by outcome. -/
 theorem commitAccounts_account_cases (b : SlotBank) (num : Nat) (o : TxnOutcome) :
@@ -331,17 +257,6 @@ theorem commit_account_eq (b : SlotBank) (tx : Txn) (o : TxnOutcome) (h : o.stag
   split
   · split <;> rfl
   · rfl
-
-/-- The same for `commit`, which also accounts for the transaction's cost. -/
-theorem commit_account (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : Pubkey)
-    (hk : k ∉ o.keys) : (b.commit tx o).account k = b.account k := by
-  unfold commit
-  split
-  · rfl
-  · simp only []
-    split
-    · split <;> exact commitAccounts_account b tx.numSignatures o k hk
-    · exact commitAccounts_account b tx.numSignatures o k hk
 
 /-- **Only writable accounts change.**  Committing a transaction leaves
 untouched every account that the transaction does not list as writable,

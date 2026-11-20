@@ -55,7 +55,9 @@ import Svm.Spec.Crypto.ChaCha20
 import Svm.Spec.Leaders
 import Svm.Spec.Txn.Cost
 import Svm.Spec.Block
+import Svm.Spec.BlockTxns
 import Svm.Spec.Alpenglow
+import Svm.Spec.Chain
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.Bn254
 import Svm.Spec.Crypto.Poseidon

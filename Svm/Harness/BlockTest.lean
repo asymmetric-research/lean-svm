@@ -162,8 +162,25 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
   return { bank, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
            keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
+/-- What can be checked of one transaction from its outcome alone: that the
+model included it, and the conditions `commit_conserves` assumes
+(`Svm/Proof/Conservation.lean`). -/
+def outcomeTrace (i : Nat) (r : TxnOutcome) : Array String := Id.run do
+  if r.stage = .rejected then return #[s!"txn {i}: rejected by the model"]
+  let mut tr := #[]
+  if r.signatureFee + r.priorityFee > 2 ^ 64 - 1 then
+    tr := tr.push s!"txn {i}: fee does not fit in 64 bits"
+  if r.stage = .executed && r.error.isNone then
+    if !r.writable.getD 0 false then
+      tr := tr.push s!"txn {i}: succeeded with a fee payer that is not writable"
+    if r.after.size ≠ r.keys.size then
+      tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {r.keys.size} keys"
+  return tr
+
 /-- Execute the block of `setup` on `bank` (the bank of `setup`, or one that
-continues an earlier block). -/
+continues an earlier block) step by step, with checks between the
+transactions.  The block fixtures need it (`ownParent`), and so does the
+per-transaction `probe`; a dumped mainnet block runs through `runSpec`. -/
 def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool := true)
     (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
@@ -181,25 +198,16 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
       fun (b, rs, tr, over) (tx, i) =>
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
     let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
-    let tr := if r.stage = .rejected then tr.push s!"txn {i}: rejected by the model" else tr
+    let tr := tr ++ outcomeTrace i r
     let bPrev := b
     let (over, b) := rebase base over (b.commit tx r) r.keys
     -- Lamports are conserved by every included transaction
-    -- (`Svm/Proof/Conservation.lean`); the three conditions the theorem
-    -- assumes are checked too.
-    let tr := if r.stage = .rejected then tr else Id.run do
-      let mut tr := tr
+    -- (`Svm/Proof/Conservation.lean`).
+    let tr := if r.stage = .rejected then tr else
       let held (x : SlotBank) : Nat := r.keys.foldl (fun s k => s + (x.get k).lamports) 0
       if held b + r.signatureFee + r.priorityFee ≠ held bPrev then
-        tr := tr.push s!"txn {i}: lamports not conserved ({held bPrev} before, {held b} after, fee {r.signatureFee + r.priorityFee})"
-      if r.signatureFee + r.priorityFee > 2 ^ 64 - 1 then
-        tr := tr.push s!"txn {i}: fee does not fit in 64 bits"
-      if r.stage = .executed && r.error.isNone then
-        if !r.writable.getD 0 false then
-          tr := tr.push s!"txn {i}: succeeded with a fee payer that is not writable"
-        if r.after.size ≠ r.keys.size then
-          tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {r.keys.size} keys"
-      return tr
+        tr.push s!"txn {i}: lamports not conserved ({held bPrev} before, {held b} after, fee {r.signatureFee + r.priorityFee})"
+      else tr
     -- A durable nonce is spent by the transaction that uses it
     -- (`Svm/Proof/Nonce.lean` proves this for failed transactions only).
     let tr := match r.nonce.bind fun n => r.keys[n.index]? with
@@ -220,6 +228,30 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
     | throw "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
   return { out, o := { bank := b, bankHash, results := results.toList }
            keys, leaderStakes, epochSchedule, trace }
+
+/-- Why `executeBlock` returned no outcome (only computed on that path). -/
+def notExecutable (bank : SlotBank) (blk : Block) : String :=
+  match bank.prepare with
+  | none => "unmodelled: block not executable (malformed sysvars)"
+  | some b =>
+    let (b, results) := executeBlockTxns b blk.txns
+    match results.findSome? (·.unmodelled), b.applyFooter blk.footer with
+    | some gap, _ => s!"unmodelled: {gap}"
+    | none, .ok none => "unmodelled: block not executable (no clock for the footer)"
+    | none, _ => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
+
+/-- Execute the block of `setup` on `bank` with `executeBlock`, the function
+the theorems are about.  `setup` must not make the bank its own parent
+(`setupCtx` with `ownParent := false`, as for a dumped mainnet block).  Only
+the checks `outcomeTrace` makes are run. -/
+def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
+    Except String Run := do
+  let blk : Block := { txns := setup.txns.toList, blockhash := setup.poh, footer }
+  let some o := executeBlock bank blk | throw (notExecutable bank blk)
+  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
+  let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
+  return { out, o, keys := setup.keys, leaderStakes := setup.leaderStakes
+           epochSchedule := setup.epochSchedule, trace }
 
 def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
@@ -309,7 +341,10 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   let some txms := input.subs 1 | throw "bad txns"
   let txns ← txms.mapM TxnTest.parseTxn
   let blk : Block := { txns := txns.toList, blockhash := bankm.bytes 10 }
-  let some os := executeBlocks r.o.bank r.o.bankHash [(bankm.nat 4, blk)]
+  -- `gen_chain.py` dumps the accounts and the bank's fields but not the
+  -- status cache, so Firedancer runs the second block with an empty one (and
+  -- the generator reuses the first block's transactions in it).
+  let some os := executeBlocks { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
     | throw "unmodelled: block not executable"
   let some o := os.head? | throw "no outcome"
   if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"

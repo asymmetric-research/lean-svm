@@ -198,7 +198,7 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
-  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer)
+  let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
   let mut errs : Array String := #[]
   if !r.o.valid then errs := errs.push "the model rejects the block"
   if r.o.bankHash ≠ s.bankHash then
@@ -310,7 +310,7 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
         | none => accounts[k.bytes]?
       pure { child with account := lookup, parentAccount := lookup
                         programLoader := programs.load setup.features }
-  let r ← BlockTest.runBank setup bank input (ownParent := false) (footer := s.footer)
+  let r ← BlockTest.runSpec setup bank input (footer := s.footer)
   if !r.o.valid then errs := errs.push "the model rejects the block"
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
@@ -339,7 +339,7 @@ def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Arr
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
   let setup := { setup with txns := setup.txns.foldl (fun acc x => (acc.push x).push x) #[]
                             sigs := setup.sigs.foldl (fun acc x => (acc.push x).push x) #[] }
-  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer)
+  let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
   let results := r.o.results.toArray
   let mut counts : List (String × Nat) := []
   let mut bad : Array String := #[]
