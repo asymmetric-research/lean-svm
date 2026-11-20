@@ -150,7 +150,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println "valid true"
       return 0
   | ["wire", path] => do
-    let v ← IO.ofExcept ((Wire.verify (← IO.FS.readBinFile path)).mapError toString)
+    let v ← IO.ofExcept (Wire.verify (← IO.FS.readBinFile path))
     IO.println (BlockTest.hex v.txn.messageHash)
     return 0
   | ["recover-wire", ctx, dst] => do

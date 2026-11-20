@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build both client oracles at their pins. Cargo caches artifacts under .lake.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+# Resolve the checkout against the caller's directory before leaving it.
 fd=$(realpath "${1:?usage: scripts/test_wire_oracles.sh <firedancer checkout>}")
+cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 pin=$(awk '$1=="firedancer"{print $2}' PINS)

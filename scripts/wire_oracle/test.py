@@ -36,8 +36,11 @@ def boundaries():
         n = size - len(hdr) - 2 - len(sig)
         yield f"v1-mtu-{size}", hdr + struct.pack("<H", n) + bytes(n) + sig, (
             "signature" if size == 4096 else "malformed")
+    # The heap size is the last of V1's four config words.
+    heap_at = 4 + 4 + len(BH) + 2 + len(KEYS) + 8 + 4 + 4
+    assert V1[heap_at:heap_at + 4] == struct.pack("<I", 65536)
     for heap in (32767, 32768, 32769, 262144, 262145):
-        raw = V1.replace(struct.pack("<I", 65536), struct.pack("<I", heap)) + sig
+        raw = V1[:heap_at] + struct.pack("<I", heap) + V1[heap_at + 4:] + sig
         yield f"v1-heap-{heap}", raw, "signature" if heap in (32768, 262144) else "malformed"
     for n in (12, 13):
         keys = b"".join(bytes([j + 1]) * 32 for j in range(n))

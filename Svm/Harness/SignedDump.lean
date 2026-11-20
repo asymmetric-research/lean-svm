@@ -14,22 +14,26 @@ structure Admitted where
   packets : List ByteArray
   verified : Wire.VerifiedPackets packets
 
+/-- Frame, authenticate and compare each packet before reading the next, so
+an error names the first bad transaction. Each signature is checked once; by
+`VerifiedPackets.verifyPackets_eq` the result is what `Wire.verifyPackets`
+returns for the framed packets. -/
+private def admitFrom : List Pb.Msg → Bincode.Rd → Nat → Except String (Admitted × Bincode.Rd)
+  | [], r, _ => pure (⟨[], .nil⟩, r)
+  | m :: ms, r, i => do
+    let some (n, r) := r.u16 | throw s!"missing wire transaction {i}"
+    let some (raw, r) := r.take n | throw s!"truncated wire transaction {i}"
+    let v ← (Wire.verify raw).mapError fun e => s!"invalid block: txn {i}: {e}"
+    if v.signatures != m.bytesAll 4 || v.txn != (← TxnTest.parseTxn m) then
+      throw s!"invalid block: txn {i}: wire and block context disagree"
+    let (a, r) ← admitFrom ms r (i + 1)
+    return (⟨raw :: a.packets, .cons v a.verified⟩, r)
+
 def checkPackets (wire : ByteArray) (msgs : Array Pb.Msg) : Except String Admitted := do
   if wire.extract 0 magic.size != magic then throw "invalid wire dump header"
-  let mut r : Bincode.Rd := ⟨wire, magic.size⟩
-  let mut packets := #[]
-  for i in [:msgs.size] do
-    let some (n, r') := r.u16 | throw s!"missing wire transaction {i}"
-    let some (raw, next) := r'.take n | throw s!"truncated wire transaction {i}"
-    packets := packets.push raw
-    r := next
+  let (a, r) ← admitFrom msgs.toList ⟨wire, magic.size⟩ 0
   if r.pos != wire.size then throw "wire dump has extra transactions or trailing bytes"
-  let rs := packets.toList
-  let vs ← (Wire.verifyPackets rs).mapError fun e => s!"invalid block: txn {e.index}: {e.cause}"
-  for s in vs.signed, m in msgs, i in [:msgs.size] do
-    if s.signatures != m.bytesAll 4 || s.txn != (← TxnTest.parseTxn m) then
-      throw s!"invalid block: txn {i}: wire and block context disagree"
-  return ⟨rs, vs⟩
+  return a
 
 /-- Projection for per-transaction diagnostics and timings. -/
 def admit (wire : ByteArray) (msgs : Array Pb.Msg) : Except String (Array Txn) := do

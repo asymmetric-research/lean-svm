@@ -192,12 +192,15 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
     | _, _ => errs := errs.push "footer plan: finalization certificate present on one side only"
     return errs
 
+/-- Admit the packets inside `setupCtx`, after its fixture checks (as
+`dupCheck` and `traceBlock` do), so the executed transactions and `sigs` come
+from the same messages. -/
 private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) :
     Except String (BlockTest.Setup × SignedDump.Admitted) := do
-  let some msgs := input.subs 1 | throw "bad transactions"
-  let a ← SignedDump.checkPackets wire msgs
-  let setup ← withBls s (← BlockTest.setupCtx input false (fun _ => pure a.verified.txns.toArray))
-  return (setup, a)
+  let (setup, a) ← BlockTest.setupCtxWith input false fun msgs => do
+    let a ← SignedDump.checkPackets wire msgs
+    pure (a.verified.txns.toArray, a)
+  return (← withBls s setup, a)
 
 /-- Two-phase wire replay: only the authenticated projection is executed.
 `Exec.wireBlock_eq_verified` relates this split (needed for the protobuf
