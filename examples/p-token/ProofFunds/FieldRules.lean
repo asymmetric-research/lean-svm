@@ -1,4 +1,4 @@
-import Carlo.InstructionEffect
+import ProofFunds.InstructionEffect
 
 /-! The only bytes the six successful handlers can change. All intervals are
 relative to physical records, so the same assertion covers aliased arguments. -/

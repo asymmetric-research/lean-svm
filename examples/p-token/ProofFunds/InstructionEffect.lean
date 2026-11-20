@@ -1,5 +1,5 @@
-import Carlo.Conservation
-import Carlo.OutputSize
+import ProofFunds.Conservation
+import ProofFunds.OutputSize
 
 /-! The authorized effects of the six funds instructions on the VM input buffer. -/
 namespace Svm.Examples.PToken.Any

@@ -1,5 +1,5 @@
-import Carlo.Funding
-import Carlo.WordBalance
+import ProofFunds.Funding
+import ProofFunds.WordBalance
 import Svm.Examples.PTokenAny.MintTo
 import Svm.Examples.PTokenAny.MintToChecked
 import Svm.Examples.PTokenAny.Burn

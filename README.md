@@ -54,7 +54,7 @@ Mainnet replay authenticates the captured transaction packets before
 executing a block. `Svm.Wire.verify` checks legacy, v0 and v1 packets;
 `VerifiedTxn.signer_verified` relates each signer privilege to a verified
 signature over the original message bytes. See [replay inputs and older
-dumps](docs/STATUS.md#mainnet-replay).
+dumps](bench/README.md).
 
 ## P-token funds proof
 
@@ -70,10 +70,11 @@ the token-program-owned bank accounts.
 Run `scripts/check_p_token.sh` to check the theorems and ELF regressions.
 The whole-program result still requires the remaining instructions, wrapped
 SOL lifecycle, other memory modes and successful mixed transactions.
-[Guarantees, assumptions and open cases](docs/P_TOKEN_PROOF.md)
+The proved scopes and their assumptions are recorded in
+[examples/p-token/manifest.json](examples/p-token/manifest.json).
 
 `import Svm.Proof` exposes the execution, memory, aliasing, and account
-writeback lemmas used by the example. [Memory proof helpers](docs/P_TOKEN_PROOF.md#using-the-memory-proof-helpers)
+writeback lemmas used by the example.
 
 ## Goals
 
@@ -101,4 +102,4 @@ Passing these tests is a conformance goal; proving equivalence to Firedancer or 
 
 - Prove full equivalence of the SVM between Firedancer and Agave. This is the most ambitious long-term goal: a complete equivalence proof between the two runtimes.
 
-- (Optional) Develop a smart contract framework in Lean. Smart contracts can then be developed in Lean (vs pure Rust, C, Rust+anchor, etc.) and compiled to sBPF. A complier could do very high level optimizations and generate proofs of correctness for the compiled code above and beyond what llvm can do.
+- (Optional) Develop a smart contract framework in Lean. Smart contracts can then be developed in Lean (vs pure Rust, C, Rust+anchor, etc.) and compiled to sBPF. A compiler could do very high level optimizations and generate proofs of correctness for the compiled code above and beyond what llvm can do.

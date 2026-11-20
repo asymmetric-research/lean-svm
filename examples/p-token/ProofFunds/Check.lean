@@ -1,6 +1,6 @@
 import Lean.Util.CollectAxioms
-import Carlo.RuntimeFunds
-import Carlo.NativeFlag
+import ProofFunds.RuntimeFunds
+import ProofFunds.NativeFlag
 
 open Svm Svm.Examples.PToken.Any Svm.Examples.Elf.PToken
 

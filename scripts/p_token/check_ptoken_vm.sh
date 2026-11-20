@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the combined theorems against Carlo's VM without mixing its Svm
-# oleans with main's. Shared proof sources compile in both models.
+# Build the combined theorems against the ptoken branch's VM without mixing
+# its Svm oleans with main's. Shared proof sources compile in both models.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [[ $# != 1 ]]; then
-  echo "usage: scripts/p_token/check_carlo.sh <ptoken-checkout>" >&2
+  echo "usage: scripts/p_token/check_ptoken_vm.sh <ptoken-checkout>" >&2
   exit 64
 fi
 cd "$1"
@@ -21,24 +21,24 @@ for module in Executor TransferChecked MintTo MintToChecked Burn BurnChecked; do
 done
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir -p "$scratch/Carlo/Lib"
+mkdir -p "$scratch/ProofFunds/Lib"
 export LEAN_PATH="$(lake env printenv LEAN_PATH):$scratch"
 examples="$root/examples/p-token"
-lean -DwarningAsError=true -R "$examples" -o "$scratch/Carlo/AlignedStep.olean" "$examples/Carlo/AlignedStep.lean"
+lean -DwarningAsError=true -R "$examples" -o "$scratch/ProofFunds/AlignedStep.olean" "$examples/ProofFunds/AlignedStep.lean"
 
 # Only proof-library imports change names. The Svm.Spec dependencies always
 # resolve to the runtime whose deserialization and execution are being proved.
 for module in WordBalance FlatWriteback Lib/Array Lib/StateLogic AccountRules AccountRefs AlignedRecord RecordWriteback AlignedSlots; do
   {
     if [[ "$module" == AlignedRecord ]]; then
-      echo 'import Carlo.AlignedStep'
+      echo 'import ProofFunds.AlignedStep'
     fi
-    sed 's/^import Svm\.Proof\./import Carlo./' "$root/Svm/Proof/$module.lean"
-  } > "$scratch/Carlo/$module.lean"
-  lean -DwarningAsError=true -R "$scratch" -o "$scratch/Carlo/$module.olean" "$scratch/Carlo/$module.lean"
+    sed 's/^import Svm\.Proof\./import ProofFunds./' "$root/Svm/Proof/$module.lean"
+  } > "$scratch/ProofFunds/$module.lean"
+  lean -DwarningAsError=true -R "$scratch" -o "$scratch/ProofFunds/$module.olean" "$scratch/ProofFunds/$module.lean"
 done
 for module in InstructionData Executor Funding OutputSize Conservation InstructionEffect FieldRules FieldFrame Endpoints NativeFlag RuntimeFunds; do
-  lean -DwarningAsError=true -R "$examples" -o "$scratch/Carlo/$module.olean" "$examples/Carlo/$module.lean"
+  lean -DwarningAsError=true -R "$examples" -o "$scratch/ProofFunds/$module.olean" "$examples/ProofFunds/$module.lean"
 done
-lean -DwarningAsError=true --run "$examples/Carlo/Check.lean" "$elf"
+lean -DwarningAsError=true --run "$examples/ProofFunds/Check.lean" "$elf"
 echo "Checked six instruction effects against $(git rev-parse HEAD)"

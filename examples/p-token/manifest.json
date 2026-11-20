@@ -64,7 +64,7 @@
       15
     ],
     "scope": "Successful flat aligned execution with the default heap in Carlo's VM. The wire opcode and amount determine authorization and exact natural-number changes to participating records in the actual deserialization buffer, under the stated per-mint balance bounds. A self-transfer counts its physical record once.",
-    "check": "scripts/p_token/check_carlo.sh <ptoken-checkout>"
+    "check": "scripts/p_token/check_ptoken_vm.sh <ptoken-checkout>"
   },
   "main_six_instruction_proof": {
     "theorem": "Svm.Examples.PToken.Pinned.committed_accounted",

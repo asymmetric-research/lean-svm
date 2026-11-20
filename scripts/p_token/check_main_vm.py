@@ -26,11 +26,11 @@ REFINEMENT_MODULES = (
 IMPORT = re.compile(r"^import (Svm(?:\.\w+)+)$", re.MULTILINE)
 # Preserve string literals, including the ELF hex strings. Namespace and simp
 # attribute names must differ so both versions can be imported by one theorem.
-NAMES = re.compile(r'"(?:\\[\s\S]|[^"\\])*"|\b(Svm|sbpf|Carlo)\b')
+NAMES = re.compile(r'"(?:\\[\s\S]|[^"\\])*"|\b(Svm|sbpf)\b')
 
 
 def rename(source):
-    names = {"Svm": "ProofVM", "sbpf": "carlo_sbpf", "Carlo": "ProofFunds"}
+    names = {"Svm": "ProofVM", "sbpf": "carlo_sbpf"}
     return NAMES.sub(lambda match: names.get(match[1], match[0]), source)
 
 
@@ -91,7 +91,7 @@ def check(checkout, cache):
         path = module.replace("Svm.", "ProofVM.", 1).replace(".", "/") + ".lean"
         write(cache / path, rename(source).encode())
     for name in SHARED_MODULES:
-        path = ROOT / "Svm/Proof/WordBalance.lean" if name == "WordBalance" else EXAMPLE / "Carlo" / f"{name}.lean"
+        path = ROOT / "Svm/Proof/WordBalance.lean" if name == "WordBalance" else EXAMPLE / "ProofFunds" / f"{name}.lean"
         write(cache / "ProofFunds" / f"{name}.lean", rename(path.read_text()).encode())
 
     # Serialize the large generated handler builds to bound peak memory.
