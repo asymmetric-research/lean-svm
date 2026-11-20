@@ -352,11 +352,10 @@ the copy into the real block. A copy must not be executed: it is rejected
 as already processed, or, for a transaction with a durable nonce, because
 its nonce has been used.  Returns the copies by outcome and the copies that
 were not rejected. -/
-private def dupCheckUsing (readTxns : Array Pb.Msg → Except String (Array Txn))
-    (ctx side : ByteArray) : Except String (List (String × Nat) × Array String) := do
+def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) × Array String) := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  let setup ← withBls s (← BlockTest.setupCtx input false readTxns)
+  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
   let some prepared := setup.bank.prepare | throw (BlockTest.blockError .prepare)
   let mut b := prepared
   let mut over := Stored.empty
@@ -377,11 +376,6 @@ private def dupCheckUsing (readTxns : Array Pb.Msg → Except String (Array Txn)
       | none => (what, 1) :: counts
     if copy.stage ≠ TxnStage.rejected then bad := bad.push s!"copy of transaction {i} was executed"
   return (counts, bad)
-
-def dupCheck (ctx side wire : ByteArray) :=
-  dupCheckUsing (SignedDump.admit wire) ctx side
-def dupCheckExecutionOnly (ctx side : ByteArray) :=
-  dupCheckUsing (·.mapM TxnTest.parseTxn) ctx side
 
 /-- Pre-state of the accounts of a dumped transaction fixture. -/
 def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState) := do

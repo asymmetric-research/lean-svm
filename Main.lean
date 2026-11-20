@@ -22,7 +22,7 @@ def usage : String :=
    "       svm-test block <test-vectors>/block/fixtures\n" ++
    "       svm-test wire <packet>\n" ++
    "       svm-test recover-wire <blockctx> <new-wire-file>\n" ++
-   "       svm-test mainnet [--execution-only] [--dup] <dump-dir | block.blockctx>\n" ++
+   "       svm-test mainnet [--execution-only | --dup] <dump-dir | block.blockctx>\n" ++
    "       svm-test mainnet-chain <dump-dir>"
 
 def runVmDiff (cases expected : System.FilePath) : IO UInt32 := do
@@ -51,7 +51,8 @@ in a directory (with its `.footer` and `.wire`), or one such file.
 `--execution-only` executes the dumped transactions without signed packets,
 for older dumps without `.wire` files. `--dup` also probes a copy of each
 transaction after it commits, on blocks that replay correctly; a copy must be
-rejected. -/
+rejected. `--dup` needs the signed packets, so the two flags exclude each
+other. -/
 def runMainnet (args : List String) : IO UInt32 := do
   let (flags, pos) := args.partition (·.startsWith "--")
   let [path] := pos | IO.eprintln usage; return 2
@@ -60,6 +61,9 @@ def runMainnet (args : List String) : IO UInt32 := do
     return 2
   let execOnly := flags.contains "--execution-only"
   let dup := flags.contains "--dup"
+  if execOnly && dup then
+    IO.eprintln "--dup needs signed packets and cannot be combined with --execution-only"
+    return 2
   let p : System.FilePath := path
   let mut files := #[p]
   if ← p.isDir then
@@ -85,14 +89,13 @@ def runMainnet (args : List String) : IO UInt32 := do
       let post ← if ← postPath.pathExists then some <$> IO.FS.readBinFile postPath else pure none
       let wire ← if execOnly then pure none else some <$> readWire f
       let replay (_ : Unit) : Except String (Array String × List (String × Nat) × Nat) := do
-        let errs ← match wire with
-          | some w => MainnetBlock.check ctx side w post
-          | none => MainnetBlock.checkExecutionOnly ctx side post
-        if !dup || !errs.isEmpty then return (errs, [], 0)
-        let (counts, bad) ← match wire with
-          | some w => MainnetBlock.dupCheck ctx side w
-          | none => MainnetBlock.dupCheckExecutionOnly ctx side
-        return (bad, counts, bad.size)
+        match wire with
+        | none => return (← MainnetBlock.checkExecutionOnly ctx side post, [], 0)
+        | some w =>
+          let errs ← MainnetBlock.check ctx side w post
+          if !dup || !errs.isEmpty then return (errs, [], 0)
+          let (counts, bad) ← MainnetBlock.dupCheck ctx side w
+          return (bad, counts, bad.size)
       tasks := tasks.push (f.fileName.getD f.toString, Task.spawn replay)
     for (n, t) in tasks do
       match t.get with
