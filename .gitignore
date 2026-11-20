@@ -1,6 +1,5 @@
 .lake/
 *.olean
-scripts/__pycache__/
-tools/fd_oracle/__pycache__/
+__pycache__/
 /docs/
 /Proposal.md

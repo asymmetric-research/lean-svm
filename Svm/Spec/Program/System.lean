@@ -23,10 +23,11 @@ namespace Svm
 def accountStorageOverhead : Nat := 128
 
 /-- Firedancer `fd_rent_exempt_minimum_balance` from the rent sysvar's bincode
-image (lamports per byte-year, exemption threshold as an IEEE double,
+(lamports per byte-year, exemption threshold as an IEEE double,
 burn percent).  Thresholds 1.0 and 2.0 are exact integer products; any
 other threshold goes through `f64` arithmetic and Rust's saturating cast,
-modelled with Lean's `Float` (opaque to proofs). -/
+modelled with Lean's `Float` (opaque to proofs).  We could consider modelling
+the Float of pure UInt64/Nat, for now this is fine though. -/
 def rentExemptMinimum (rent : ByteArray) (dataLen : Nat) : Nat :=
   let lpb := loadLE rent 0 8
   let bits := loadLE rent 8 8

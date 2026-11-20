@@ -5,7 +5,7 @@ import Svm.Examples.PTokenAny.MintToChecked
 import Svm.Examples.PTokenAny.Burn
 import Svm.Examples.PTokenAny.BurnChecked
 
-/-! Apply the same arithmetic as the bank proof to Carlo Collodel's
+/-! Apply the same arithmetic as the bank proof to the ptoken branch's
 any-input instruction theorems. Record offsets come from the initial
 buffer, including when two arguments name the same physical record. -/
 namespace Svm.Examples.PToken.Any

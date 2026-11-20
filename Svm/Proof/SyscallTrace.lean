@@ -2,7 +2,7 @@ import Svm.Proof.Basic
 import Svm.Proof.SyscallHandler
 
 /-! Extract a syscall-aware trace from an actual, metered VM exit. Adapted
-from Carlo Collodel’s execution proof at ptoken commit 2f89efb. -/
+from the execution proof at ptoken commit 2f89efb. -/
 
 namespace Svm
 

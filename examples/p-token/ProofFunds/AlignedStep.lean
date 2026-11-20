@@ -1,8 +1,8 @@
 import Lean
 import Svm.Spec.Runtime.Deserialize
 
-/-! Carlo's loader inlines its aligned record step inside the loop. Give that
-same function the name used on main. The definitional equality below checks
+/-! The ptoken branch's loader inlines its aligned record step inside the loop.
+Give that same function the name used on main. The definitional equality below checks
 the loop, its accumulator and its initial value against the original loader. -/
 open Lean Meta Elab Term in
 local elab "alignedRecordStep" : term => do

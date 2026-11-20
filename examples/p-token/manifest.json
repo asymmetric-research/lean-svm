@@ -53,7 +53,7 @@
   "transfer_batch_checker": "checkTransferBatch constructs the coverage witness from the actual bank, compiled transaction, chosen mint quantities and ordered transfer requests. Acceptance plus bank liveness and initial supply accounting imply the committed effects on success and full token-account rollback on error. It does not establish the initial bank invariant or deployed-binary identity.",
   "proved_transaction_history_scope": "Any finite within-slot executeBlockTxns sequence of covered transfer batches, individual covered transfers and arbitrary failing transactions preserves the initially recorded supply and complete circulating holdings of each tracked mint. The bank must start live. Positive distinct-account transfers must name tracked mints. Successful transactions containing other instruction classes, slot preparation and finalization remain open.",
   "combined_executor_proof": {
-    "carlo_commit": "2f89efb2954c59f536e42fec6779cb08518cdf85",
+    "ptoken_commit":"2f89efb2954c59f536e42fec6779cb08518cdf85",
     "theorem": "Svm.Examples.PToken.Any.FundsInstruction.executed",
     "tags": [
       3,
@@ -63,7 +63,7 @@
       14,
       15
     ],
-    "scope": "Successful flat aligned execution with the default heap in Carlo's VM. The wire opcode and amount determine authorization and exact natural-number changes to participating records in the actual deserialization buffer, under the stated per-mint balance bounds. A self-transfer counts its physical record once.",
+    "scope": "Successful flat aligned execution with the default heap in the ptoken branch's VM. The wire opcode and amount determine authorization and exact natural-number changes to participating records in the actual deserialization buffer, under the stated per-mint balance bounds. A self-transfer counts its physical record once.",
     "check": "scripts/p_token/check_ptoken_vm.sh <ptoken-checkout>"
   },
   "main_six_instruction_proof": {
@@ -81,7 +81,7 @@
     "vm": "Svm.VMRefinement.run_exit",
     "writeback": "Svm.BpfRun.committed_slots",
     "check": "scripts/check_p_token.sh",
-    "certificates": "Closed ELF loading, opcode and syscall coverage, and Carlo's binary certificates use compiled evaluation. The symbolic VM, syscall, account, bank and arithmetic correspondences are kernel-audited.",
+    "certificates": "Closed ELF loading, opcode and syscall coverage, and the ptoken branch's binary certificates use compiled evaluation. The symbolic VM, syscall, account, bank and arithmetic correspondences are kernel-audited.",
     "account_model": "Svm.Examples.PToken.Pinned.committed",
     "by_key": "Svm.Examples.PToken.Pinned.committed_balances",
     "bystanders": "Svm.Examples.PToken.Pinned.committed_frame",

@@ -31,8 +31,9 @@ private theorem fields_after_records {n : Nat} {recordsBuf data out : ByteArray}
     rw [start, bytes.field _ _ (by simp only [ByteArray.size_append] at *; omega), fieldAt_append_right]
 
 /-- All in-bounds instruction fields survive aligned, copied serialization.
-Carlo's loop invariant locates the end of the accounts. For the footer the
-prefix invariant includes the instruction bytes as well as their length. -/
+The ptoken branch's loop invariant locates the end of the accounts. For the
+footer the prefix invariant includes the instruction bytes as well as their
+length. -/
 theorem instructionFields {cfg : SerializeCfg} {t : TxnCtx} {instr : InstrInfo} {sr : Serialized}
     (copied : cfg.vasAdjust = false ∨ cfg.directMapping = false)
     (serialized : serializeParameters cfg t instr false = .ok sr)

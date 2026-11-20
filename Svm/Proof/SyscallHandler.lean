@@ -2,7 +2,7 @@ import Svm.Proof.SyscallEffects
 import Svm.Proof.Exec.Syscall
 
 /-! The runtime syscall handler satisfies the proof semantics, including
-logging, abort, memset and sysvar reads. Adapted from Carlo Collodel’s
+logging, abort, memset and sysvar reads. Adapted from the
 proof at ptoken commit 2f89efb. -/
 
 namespace Svm

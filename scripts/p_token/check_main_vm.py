@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Carlo's six proofs and the current executor in one Lean environment."""
+"""Check the ptoken branch's six proofs and the current executor in one Lean environment."""
 
 import argparse
 import fcntl
@@ -30,7 +30,7 @@ NAMES = re.compile(r'"(?:\\[\s\S]|[^"\\])*"|\b(Svm|sbpf)\b')
 
 
 def rename(source):
-    names = {"Svm": "ProofVM", "sbpf": "carlo_sbpf"}
+    names = {"Svm": "ProofVM", "sbpf": "proofvm_sbpf"}
     return NAMES.sub(lambda match: names.get(match[1], match[0]), source)
 
 
@@ -42,7 +42,7 @@ def write(path, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkout", nargs="?", type=Path, help="Git repository containing Carlo's pinned commit")
+    parser.add_argument("checkout", nargs="?", type=Path, help="Git repository containing the pinned ptoken commit")
     parser.add_argument("--cache", type=Path,
                         default=Path(os.environ.get("P_TOKEN_PROOF_CACHE", ROOT / ".lake" / "p-token-proof-vm")))
     args = parser.parse_args()

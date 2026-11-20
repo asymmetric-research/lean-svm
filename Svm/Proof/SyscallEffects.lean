@@ -1,7 +1,7 @@
 import Svm.Spec.Runtime.Executor
 
-/-! Syscall effects and execution traces for sBPF proofs. Ported from Carlo
-Collodel’s syscall semantics at ptoken commit 2f89efb to the word VM. -/
+/-! Syscall effects and execution traces for sBPF proofs. Ported from the
+syscall semantics at ptoken commit 2f89efb to the word VM. -/
 
 namespace Svm
 
