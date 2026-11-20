@@ -24,6 +24,15 @@ This command builds everything, checks the import layering and the no-`sorry` ru
 
 The fixture suites need a checkout of `firedancer-io/test-vectors` at the commit in Firedancer's `contrib/test/test-vectors-commit-sha.txt`. `blockdump` exports post-states from block fixtures in `<src>` to `<dst>` for `gen_chain.py`.
 
+The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<slot>.blockctx`, `block-<slot>.footer` and the signed packets in `block-<slot>.wire` (see [bench/README.md](bench/README.md)):
+
+    svm-test mainnet [--execution-only] [--dup] <dump-dir | blockctx>
+    svm-test mainnet-chain <dump-dir>
+    svm-test mainnet-trace <blockctx> <footer> <txn-fixture-dir>
+    svm-test bench         <blockctx> <footer>
+
+`mainnet` authenticates and replays each block in the directory, or the one block given, on its own and compares the bank hash, capitalization and lattice hash with the dump. `--execution-only` is for older dumps without `.wire` files: it executes the dumped transactions without checking signatures. `--dup` also resubmits each transaction after it commits, on blocks that replay correctly, and fails if a copy executes. `mainnet-chain` replays consecutive blocks, each on the model's state after the previous one. `mainnet-trace` shows where the model and the block part ways, using the transaction fixtures Firedancer dumped for the same slot. `bench` times one block and prints JSON; `tools/bench/bench.py` runs it.
+
 To generate cases and compare the sBPF core against Firedancer's VM:
 
     scripts/vmdiff.sh <Firedancer checkout> [count] [seed]
@@ -55,26 +64,6 @@ executing a block. `Svm.Wire.verify` checks legacy, v0 and v1 packets;
 `VerifiedTxn.signer_verified` relates each signer privilege to a verified
 signature over the original message bytes. See [replay inputs and older
 dumps](bench/README.md).
-
-## P-token funds proof
-
-The current VM and bank verify the pinned p-token ELF’s Transfer, MintTo and
-Burn instructions and their checked variants. For one successful call, Lean
-proves authorization over the serialized records, exact changes at the
-participating bank keys under an accounted opening supply, and preservation
-of bystanders. The proof handles aliased arguments, including self-transfers.
-Covered batches of ordinary owner transfers also preserve supply across
-within-slot transaction histories. Every failed modeled transaction preserves
-the token-program-owned bank accounts.
-
-Run `scripts/check_p_token.sh` to check the theorems and ELF regressions.
-The whole-program result still requires the remaining instructions, wrapped
-SOL lifecycle, other memory modes and successful mixed transactions.
-The proved scopes and their assumptions are recorded in
-[examples/p-token/manifest.json](examples/p-token/manifest.json).
-
-`import Svm.Proof` exposes the execution, memory, aliasing, and account
-writeback lemmas used by the example.
 
 ## Goals
 

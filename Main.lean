@@ -8,7 +8,7 @@ def dropEnd (s : String) (k : Nat) : String := String.ofList (s.toList.take (s.l
 def readWire (ctx : System.FilePath) : IO ByteArray := do
   let path := ctx.withExtension "wire"
   unless ← path.pathExists do
-    throw (IO.userError s!"missing {path}: checked replay needs signed wire transactions; use mainnet-execution-only for older dumps")
+    throw (IO.userError s!"missing {path}: checked replay needs signed wire transactions; use mainnet --execution-only for older dumps")
   IO.FS.readBinFile path
 
 def usage : String :=
@@ -22,7 +22,8 @@ def usage : String :=
    "       svm-test block <test-vectors>/block/fixtures\n" ++
    "       svm-test wire <packet>\n" ++
    "       svm-test recover-wire <blockctx> <new-wire-file>\n" ++
-   "       svm-test mainnet|mainnet-chain|mainnet-execution-only <dump-dir>"
+   "       svm-test mainnet [--execution-only] [--dup] <dump-dir | block.blockctx>\n" ++
+   "       svm-test mainnet-chain <dump-dir>"
 
 def runVmDiff (cases expected : System.FilePath) : IO UInt32 := do
   let (n, errs) ← VmDiff.runFiles cases expected
@@ -44,6 +45,75 @@ def runInstr (dir : System.FilePath) : IO UInt32 := do
       IO.println s!"{sub}/{f}.instr: {n} fixtures, {errs.size} mismatches"
   IO.println s!"total: {total} fixtures, {failed} mismatches"
   return if failed == 0 && total > 0 then 0 else 1
+
+/-- Replay dumped mainnet blocks, each on its own: every `block-<slot>.blockctx`
+in a directory (with its `.footer` and `.wire`), or one such file.
+`--execution-only` executes the dumped transactions without signed packets,
+for older dumps without `.wire` files. `--dup` also probes a copy of each
+transaction after it commits, on blocks that replay correctly; a copy must be
+rejected. -/
+def runMainnet (args : List String) : IO UInt32 := do
+  let (flags, pos) := args.partition (·.startsWith "--")
+  let [path] := pos | IO.eprintln usage; return 2
+  unless flags.all (["--execution-only", "--dup"].contains ·) do
+    IO.eprintln usage
+    return 2
+  let execOnly := flags.contains "--execution-only"
+  let dup := flags.contains "--dup"
+  let p : System.FilePath := path
+  let mut files := #[p]
+  if ← p.isDir then
+    files := ((← p.readDir).filter (·.fileName.endsWith ".blockctx")).map (·.path)
+    files := files.qsort (·.toString < ·.toString)
+  else if !path.endsWith ".blockctx" then
+    IO.eprintln usage
+    return 2
+  let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 12
+  let par := ((← IO.getEnv "SVM_PAR").bind String.toNat?).getD 8
+  let mut failed := 0
+  let mut skipped := 0
+  let mut executed := 0
+  let mut rest := files.toList
+  while !rest.isEmpty do
+    let batch := rest.take par
+    rest := rest.drop par
+    let mut tasks := #[]
+    for f in batch do
+      let ctx ← IO.FS.readBinFile f
+      let side ← IO.FS.readBinFile (f.withExtension "footer")
+      let postPath := f.withExtension "post"
+      let post ← if ← postPath.pathExists then some <$> IO.FS.readBinFile postPath else pure none
+      let wire ← if execOnly then pure none else some <$> readWire f
+      let replay (_ : Unit) : Except String (Array String × List (String × Nat) × Nat) := do
+        let errs ← match wire with
+          | some w => MainnetBlock.check ctx side w post
+          | none => MainnetBlock.checkExecutionOnly ctx side post
+        if !dup || !errs.isEmpty then return (errs, [], 0)
+        let (counts, bad) ← match wire with
+          | some w => MainnetBlock.dupCheck ctx side w
+          | none => MainnetBlock.dupCheckExecutionOnly ctx side
+        return (bad, counts, bad.size)
+      tasks := tasks.push (f.fileName.getD f.toString, Task.spawn replay)
+    for (n, t) in tasks do
+      match t.get with
+      | .error e =>
+        if e.startsWith "unmodelled:" || e.startsWith "baseline:" then
+          skipped := skipped + 1; IO.eprintln s!"skip {n}: {e}"
+        else
+          failed := failed + 1; IO.eprintln s!"FAIL {n}: {e}"
+      | .ok (errs, counts, copies) =>
+        executed := executed + copies
+        if errs.isEmpty then IO.println s!"ok {n}"
+        else
+          failed := failed + 1
+          IO.eprintln s!"FAIL {n}:"
+          for e in errs.toList.take shown do IO.eprintln s!"  {e}"
+        for (w, k) in counts do IO.println s!"  {k} copies {w}"
+    (← IO.getStdout).flush
+  let label := " ".intercalate ("mainnet" :: flags)
+  let copies := if dup then s!", {executed} copies executed" else ""
+  IO.println s!"{label}: {files.size} blocks, {failed} mismatches, {skipped} skipped{copies}"
+  return if failed == 0 && skipped == 0 && files.size > 0 then 0 else 1
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -86,47 +156,7 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeBinFile dst bytes
     IO.println s!"recovered signature-checked packets to {dst}"
     return 0
-  | ["mainnet", dir] | ["mainnet-execution-only", dir] => do
-    let mode := args.head!
-    -- Blocks dumped from a ledger replay: `block-<slot>.blockctx` with its
-    -- `block-<slot>.footer`.
-    let names := (← System.FilePath.readDir dir).map (·.fileName) |>.filter (·.endsWith ".blockctx")
-    let names := names.qsort (· < ·)
-    let shown := ((← IO.getEnv "SVM_SHOW").bind String.toNat?).getD 12
-    let par := ((← IO.getEnv "SVM_PAR").bind String.toNat?).getD 8
-    let mut failed := 0
-    let mut skipped := 0
-    let mut rest := names.toList
-    while !rest.isEmpty do
-      let batch := rest.take par
-      rest := rest.drop par
-      let mut tasks := #[]
-      for n in batch do
-        let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
-        let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
-        let postPath := dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".post"
-        let post ← if ← System.FilePath.pathExists postPath then some <$> IO.FS.readBinFile postPath else pure none
-        if mode == "mainnet" then
-          let wire ← readWire (dir ++ "/" ++ n)
-          tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.check ctx side wire post)
-        else
-          tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.checkExecutionOnly ctx side post)
-      for (n, t) in tasks do
-        match t.get with
-        | .error e =>
-          if e.startsWith "unmodelled:" || e.startsWith "baseline:" then
-            skipped := skipped + 1; IO.eprintln s!"skip {n}: {e}"
-          else
-            failed := failed + 1; IO.eprintln s!"FAIL {n}: {e}"
-        | .ok errs =>
-          if errs.isEmpty then IO.println s!"ok {n}"
-          else
-            failed := failed + 1
-            IO.eprintln s!"FAIL {n}:"
-            for e in errs.toList.take shown do IO.eprintln s!"  {e}"
-      (← IO.getStdout).flush
-    IO.println s!"{mode}: {names.size} blocks, {failed} mismatches, {skipped} skipped"
-    return if failed == 0 && skipped == 0 && names.size > 0 then 0 else 1
+  | "mainnet" :: rest => runMainnet rest
   | ["mainnet-chain", dir] => do
     -- Consecutive dumped blocks, each on the model's own state after the
     -- previous one.
@@ -151,15 +181,6 @@ def main (args : List String) : IO UInt32 := do
       (← IO.getStdout).flush
     IO.println s!"mainnet-chain: {done} of {names.size} blocks, {failed} mismatches"
     return if failed == 0 && done == names.size && done > 0 then 0 else 1
-  | ["mainnet-dup", ctxPath, sidePath] => do
-    -- Probe each transaction again immediately after its successful commit.
-    match MainnetBlock.dupCheck (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) (← readWire ctxPath) with
-    | .error e => IO.eprintln s!"error: {e}"; return 1
-    | .ok (counts, bad) =>
-      for (w, n) in counts do IO.println s!"{n} copies {w}"
-      for b in bad.toList.take 10 do IO.eprintln b
-      IO.println s!"mainnet-dup: {bad.size} copies executed"
-      return if bad.isEmpty then 0 else 1
   | ["mainnet-trace", ctxPath, sidePath, txDir] => do
     -- Find where a dumped block and the model part ways: `txDir` holds the
     -- transaction fixtures Firedancer dumped for the same slot.
