@@ -1,4 +1,5 @@
 import Svm.Spec.Txn.Cost
+import Svm.Spec.Txn.Encoding
 import Svm.Spec.Hash.LtHash
 import Svm.Spec.Leaders
 
@@ -83,7 +84,7 @@ structure SlotBank where
   cost : CostTracker := {}
   /-- The status cache: the transactions processed on this fork, by the
   blockhash they name, for the blockhashes still in the queue. -/
-  processed : List (ByteArray × List Txn) := []
+  processed : List (ByteArray × List ByteArray) := []
   /-- Collected in this slot. -/
   signatureCount : Nat := 0
   executionFees : Nat := 0
@@ -234,15 +235,15 @@ def sysvars (b : SlotBank) : SysvarCache :=
 
 /-- Firedancer `fd_txncache_query`. -/
 def isProcessed (b : SlotBank) (tx : Txn) : Bool :=
-  b.processed.any fun (h, txs) => h = tx.recentBlockhash && txs.contains tx
+  b.processed.any fun (h, hashes) => h = tx.recentBlockhash && hashes.contains tx.messageHash
 
 /-- Firedancer `fd_txncache_insert`. -/
 def recordProcessed (b : SlotBank) (tx : Txn) : SlotBank :=
   let h := tx.recentBlockhash
   { b with processed :=
       if b.processed.any (·.1 = h) then
-        b.processed.map fun (g, txs) => if g = h then (g, tx :: txs) else (g, txs)
-      else (h, [tx]) :: b.processed }
+         b.processed.map fun (g, hashes) => if g = h then (g, tx.messageHash :: hashes) else (g, hashes)
+       else (h, [tx.messageHash]) :: b.processed }
 
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars

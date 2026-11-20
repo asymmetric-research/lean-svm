@@ -7,6 +7,7 @@
    "ctx": "block-459690635.blockctx",
    "footer": "block-459690635.footer",
    "ctx_sha256": "2126cd1dfb6fbe51650d05de86cc291deea7114800802a0e9c6d3b8884869a21",
+   "wire_sha256": "d82e9a1d2e109e0d01059095ef4b45cd73d61460e09848655814f7c49f01ccd2",
    "footer_sha256": "cd8f35900c033c2c8337ced5c0f131b4cede49b9f79e937a11dbb408183753a7",
    "description": "446 transactions, below the range's median of 647; footer with a reward certificate (663 signers) and a finalization certificate"
   },
@@ -16,6 +17,7 @@
    "ctx": "block-459690636.blockctx",
    "footer": "block-459690636.footer",
    "ctx_sha256": "74d76ec80b67042e9684f9f1010524670fdf1a2cd62eae0e2b23f309188062e3",
+   "wire_sha256": "1a9a10f4969eeedc09b52834f4bdfe871c08d68e2fcd901e31f94f5ee3594fba",
    "footer_sha256": "fe1f7441ef53f52521c878d8e8490638bacb44c13dd5168b7a4f61131748180b",
    "description": "no transactions; per-slot bookkeeping and a footer with a finalization certificate (452 signers)"
   },
@@ -25,6 +27,7 @@
    "ctx": "block-459691084.blockctx",
    "footer": "block-459691084.footer",
    "ctx_sha256": "9c77b6242c59ea98839062c00afc0a2b5f6fb76a538a9cdd7f928bb810a655c4",
+   "wire_sha256": "638241dcfdc2d24313e924011edfbe132b1d9eef0160c04867ba0711f09be8a3",
    "footer_sha256": "4d111c77568c6c100c8c49d9b408a9ad432af72fddadbfcaf0b7e5e0a141ceec",
    "description": "1106 transactions, the most of any block in slots 459690635-459691200 (median 647)"
   }

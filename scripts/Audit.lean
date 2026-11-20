@@ -1,4 +1,5 @@
 import Svm.Proof
+import Svm.Spec.Txn.Wire
 import Svm.Examples.Halve
 
 /-! Prints the axioms the headline theorems depend on.  Expected: the
@@ -18,6 +19,8 @@ standard `propext`, `Classical.choice`, `Quot.sound`, plus
 #print axioms Svm.TxnCtx.setOwner_ok
 #print axioms Svm.SlotBank.commit_account
 #print axioms Svm.executeTxn_alreadyProcessed
+#print axioms Svm.Wire.VerifiedTxn.signer_verified
+#print axioms Svm.Wire.VerifiedTxn.hash_eq
 #print axioms Svm.SlotBank.commit_isProcessed
 #print axioms Svm.SlotBank.commit_isProcessed_of
 #print axioms Svm.SlotBank.replay_rejected

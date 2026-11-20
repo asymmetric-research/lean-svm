@@ -46,6 +46,7 @@ import Svm.Spec.Program.System
 import Svm.Spec.Program.Vote
 import Svm.Spec.Program.VoteState
 import Svm.Spec.Txn.Message
+import Svm.Spec.Txn.Wire
 import Svm.Spec.Txn.Error
 import Svm.Spec.Txn.ComputeBudget
 import Svm.Spec.Txn.RentState

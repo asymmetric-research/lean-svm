@@ -41,12 +41,17 @@ def programs (tx : Txn) : List String :=
 def jsonList (xs : List String) : String := "[" ++ ", ".intercalate xs ++ "]"
 def jsonStr (s : String) : String := "\"" ++ s ++ "\""
 
-def run (ctx side : ByteArray) : IO String := do
+def run (ctx side wire : ByteArray) : IO String := do
+  let (input?, decodeNs) ← timed fun _ => Pb.decode ctx
+  let some input := input? | throw (IO.userError "undecodable block context")
+  let (admitted, verifyNs) ← timed fun _ => do
+    let some msgs := input.subs 1 | throw "bad transactions"
+    SignedDump.admit wire msgs
+  let txns ← IO.ofExcept admitted
   let (parsed, parseNs) ← timed fun _ =>
     (do
       let s ← MainnetBlock.parseSide side
-      let some input := Pb.decode ctx | throw "undecodable block context"
-      let setup ← MainnetBlock.withBls s (← BlockTest.setupCtx input (ownParent := false))
+      let setup ← MainnetBlock.withBls s (← BlockTest.setupCtx input false (fun _ => pure txns))
       -- Look an account up so that building the table is counted here.
       if (setup.bank.account Pubkey.sysvarClock).isNone then throw "no clock"
       pure (setup, s) : Except String (BlockTest.Setup × MainnetBlock.Side))
@@ -91,12 +96,13 @@ def run (ctx side : ByteArray) : IO String := do
   let some afterFooter := afterFooter | throw (IO.userError "footer not applicable")
   let (fin, finalizeNs) ← timed fun _ => afterFooter.finalize setup.poh
   let some (_, bankHash) := fin | throw (IO.userError "block not finalizable")
-  let total := parseNs + prepareNs + execNs + commitNs + footerNs + finalizeNs
+  let parseNs := parseNs + decodeNs
+  let total := parseNs + verifyNs + prepareNs + execNs + commitNs + footerNs + finalizeNs
   return "{" ++ ", ".intercalate
     [s!"\"slot\": {s.slot}", s!"\"bank_hash_ok\": {bankHash == s.bankHash}",
      s!"\"txns\": {setup.txns.size}", s!"\"total_ns\": {total}",
      "\"phases_ns\": {" ++ ", ".intercalate
-       [s!"\"parse\": {parseNs}", s!"\"prepare\": {prepareNs}", s!"\"execute\": {execNs}",
+       [s!"\"parse\": {parseNs}", s!"\"verify\": {verifyNs}", s!"\"prepare\": {prepareNs}", s!"\"execute\": {execNs}",
         s!"\"commit\": {commitNs}", s!"\"footer\": {footerNs}", s!"\"finalize\": {finalizeNs}"] ++ "}",
      "\"txn\": [\n  " ++ ",\n  ".intercalate rows.toList ++ "\n]"] ++ "}"
 

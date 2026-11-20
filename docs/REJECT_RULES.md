@@ -34,8 +34,8 @@ In the order `admitTxn` and `executeTxn` apply them
 | A durable nonce used twice | BlockhashNotFound (8) | yes (the advanced nonce no longer matches) | proof for a transaction that failed (`Svm/Proof/Nonce.lean`) and for one that succeeded (`Svm/Proof/NonceSuccess.lean`, under the hypotheses listed in STATUS.md); replay also checks it after every nonce transaction; self (`mainnet-dup`: 158 copies); gen for the single-transaction case |
 | Fee payer: missing, not a system account, a nonce account of the wrong size, cannot pay the fee, left rent paying | InvalidAccountForFee (6), InsufficientFundsForFee (5), InsufficientFundsForRent (32) | yes | pub (19 + 227), gen, mut |
 | Fee payer not writable | AccountNotFound (3) | yes | none in the public set |
-| Signature verification | SignatureFailure | **no**: the first keys of a message are taken to have signed | n/a |
-| Malformed transaction bytes (parsing, sanitization of the wire format) | SanitizeFailure | **no**: the model starts from a parsed message | n/a |
+| Transaction signature verification | wire admission failure | yes on checked replay: every required static key must verify over the exact signed message slice | `Wire.VerifiedTxn.signer_verified`; independently signed legacy/v0/v1 vectors; second-signature mutation of a mainnet block (`scripts/test_wire.py`) |
+| Malformed transaction bytes | wire admission failure | `Wire.parse` checks the packet bounds, canonical lengths, version, header, key and instruction indices, lookups, v1 config and exact end | wire rejection vectors; accepted packets also carry a proof that encoding the executed transaction reproduces the signed bytes |
 | Bundles: a duplicate inside a bundle | AlreadyProcessed | **no** (bundles are not modelled) | n/a |
 
 With `relax_fee_payer_constraint` a fee payer failure does not reject the
@@ -60,7 +60,7 @@ blockhash and a footer.  Firedancer kills a block for (names from its
 microblocks, entry hash mismatch, tick count and tick hash rules, wrong
 hashes per tick, trailing entries, a bad block marker, missing or multiple
 block headers and footers, entries after the footer, update-parent
-mismatches, a dead parent, and a failed signature verification.
+mismatches and a dead parent. Transaction signature failure is checked separately, before execution.
 
 ## Blocks: the Alpenglow footer
 
@@ -85,12 +85,12 @@ code, was not checked; no accepted block distinguishes it.
 * The transaction rules are the best covered: most have public fixtures and
   were mutation tested.  The gaps are the 64-account limit, the two
   `AccountNotFound` cases and `UnsupportedVersion`, all small.
-* The status cache has proofs but no oracle.  Its key in the model is the
-  message itself; the clients use a hash of the serialized message, which
-  the model does not compute.
-* Two assumptions sit under every statement about authorization or about
-  what a block may contain: signatures are valid, and the transactions of a
-  block arrive in an order that respects account locks.
+* The status cache buckets by recent blockhash and keys by
+  `BLAKE3("solana-tx-message-v1" || signedMessage)`. The hash has independent
+  test vectors; full cache behavior has proofs but no fixture oracle.
+* In checked replay signer privileges require verified signatures.
+  The post-admission `Txn` interface used by synthetic fixtures and many
+  proofs still assumes authentication. Account-lock ordering is assumed in both.
 * Block structure and the footer's validity rules are almost entirely
   outside the model.  They matter for "this block would be rejected", not
   for "this accepted block has this effect".

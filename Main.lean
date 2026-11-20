@@ -5,6 +5,12 @@ open Svm Svm.Harness
 /-- `s` without its last `k` characters. -/
 def dropEnd (s : String) (k : Nat) : String := String.ofList (s.toList.take (s.length - k))
 
+def readWire (ctx : System.FilePath) : IO ByteArray := do
+  let path := ctx.withExtension "wire"
+  unless ← path.pathExists do
+    throw (IO.userError s!"missing {path}: checked replay needs signed wire transactions; use mainnet-execution-only for older dumps")
+  IO.FS.readBinFile path
+
 def usage : String :=
   "usage: svm-test instr <firedancer>/src/flamenco/vm/instr_test\n" ++
   "       svm-test vmdiff <cases> <expected>\n" ++
@@ -13,7 +19,10 @@ def usage : String :=
   "       svm-test elf <test-vectors>/elf_loader/fixtures\n" ++
   "       svm-test instrfx <test-vectors>/instr/fixtures/<dir>\n" ++
   "       svm-test txn <test-vectors>/txn/fixtures\n" ++
-  "       svm-test block <test-vectors>/block/fixtures"
+   "       svm-test block <test-vectors>/block/fixtures\n" ++
+   "       svm-test wire <packet>\n" ++
+   "       svm-test recover-wire <blockctx> <new-wire-file>\n" ++
+   "       svm-test mainnet|mainnet-chain|mainnet-execution-only <dump-dir>"
 
 def runVmDiff (cases expected : System.FilePath) : IO UInt32 := do
   let (n, errs) ← VmDiff.runFiles cases expected
@@ -67,7 +76,18 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"txn {i}: {reprStr o.stage} {reprStr o.error}"
       IO.println "valid true"
       return 0
-  | ["mainnet", dir] => do
+  | ["wire", path] => do
+    let v ← IO.ofExcept (Wire.verify (← IO.FS.readBinFile path))
+    IO.println (BlockTest.hex v.txn.messageHash)
+    return 0
+  | ["recover-wire", ctx, dst] => do
+    if ← System.FilePath.pathExists dst then throw (IO.userError s!"{dst} already exists")
+    let bytes ← IO.ofExcept (SignedDump.recover (← IO.FS.readBinFile ctx))
+    IO.FS.writeBinFile dst bytes
+    IO.println s!"recovered signature-checked packets to {dst}"
+    return 0
+  | ["mainnet", dir] | ["mainnet-execution-only", dir] => do
+    let mode := args.head!
     -- Blocks dumped from a ledger replay: `block-<slot>.blockctx` with its
     -- `block-<slot>.footer`.
     let names := (← System.FilePath.readDir dir).map (·.fileName) |>.filter (·.endsWith ".blockctx")
@@ -86,10 +106,18 @@ def main (args : List String) : IO UInt32 := do
         let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
         let postPath := dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".post"
         let post ← if ← System.FilePath.pathExists postPath then some <$> IO.FS.readBinFile postPath else pure none
-        tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.check ctx side post)
+        if mode == "mainnet" then
+          let wire ← readWire (dir ++ "/" ++ n)
+          tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.check ctx side wire post)
+        else
+          tasks := tasks.push (n, Task.spawn fun _ => MainnetBlock.checkExecutionOnly ctx side post)
       for (n, t) in tasks do
         match t.get with
-        | .error e => skipped := skipped + 1; IO.eprintln s!"skip {n}: {e}"
+        | .error e =>
+          if e.startsWith "unmodelled:" || e.startsWith "baseline:" then
+            skipped := skipped + 1; IO.eprintln s!"skip {n}: {e}"
+          else
+            failed := failed + 1; IO.eprintln s!"FAIL {n}: {e}"
         | .ok errs =>
           if errs.isEmpty then IO.println s!"ok {n}"
           else
@@ -97,7 +125,7 @@ def main (args : List String) : IO UInt32 := do
             IO.eprintln s!"FAIL {n}:"
             for e in errs.toList.take shown do IO.eprintln s!"  {e}"
       (← IO.getStdout).flush
-    IO.println s!"mainnet: {names.size} blocks, {failed} mismatches, {skipped} skipped"
+    IO.println s!"{mode}: {names.size} blocks, {failed} mismatches, {skipped} skipped"
     return if failed == 0 && skipped == 0 && names.size > 0 then 0 else 1
   | ["mainnet-chain", dir] => do
     -- Consecutive dumped blocks, each on the model's own state after the
@@ -110,7 +138,7 @@ def main (args : List String) : IO UInt32 := do
     for n in names do
       let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
       let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
-      match MainnetBlock.chainStep chain ctx side with
+      match MainnetBlock.chainStep chain ctx side (← readWire (dir ++ "/" ++ n)) with
       | .error e => IO.eprintln s!"stop at {n}: {e}"; break
       | .ok st =>
         done := done + 1
@@ -125,7 +153,7 @@ def main (args : List String) : IO UInt32 := do
     return if failed == 0 && done == names.size && done > 0 then 0 else 1
   | ["mainnet-dup", ctxPath, sidePath] => do
     -- Probe each transaction again immediately after its successful commit.
-    match MainnetBlock.dupCheck (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) with
+    match MainnetBlock.dupCheck (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) (← readWire ctxPath) with
     | .error e => IO.eprintln s!"error: {e}"; return 1
     | .ok (counts, bad) =>
       for (w, n) in counts do IO.println s!"{n} copies {w}"
@@ -141,7 +169,7 @@ def main (args : List String) : IO UInt32 := do
       | .ok (sig, accts) => pre := pre.insert sig accts
       | .error err => IO.eprintln s!"{e.fileName}: {err}"
     IO.println s!"{pre.size} transaction fixtures"
-    match MainnetBlock.traceBlock (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) pre with
+    match MainnetBlock.traceBlock (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) (← readWire ctxPath) pre with
     | .error e => IO.eprintln s!"error: {e}"; return 1
     | .ok lines =>
       -- Differences first; the fixtures may cover only some transactions.
@@ -152,7 +180,7 @@ def main (args : List String) : IO UInt32 := do
   | ["bench", ctxPath, sidePath] => do
     -- Time one dumped mainnet block; JSON on standard output
     -- (`tools/bench/bench.py`).
-    IO.println (← Bench.run (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath))
+    IO.println (← Bench.run (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) (← readWire ctxPath))
     return 0
   | ["blockdump", src, dst] => do
     -- Post-states of the block fixtures in `src`, for `gen_chain.py`.

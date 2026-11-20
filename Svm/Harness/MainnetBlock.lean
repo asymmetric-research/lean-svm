@@ -1,4 +1,5 @@
 import Svm.Harness.BlockTest
+import Svm.Harness.SignedDump
 
 /-!
 # Mainnet blocks
@@ -193,11 +194,12 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
 
 /-- Run the model on a dumped block and compare with what Firedancer
 computed. -/
-def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except String (Array String) := do
+private def checkUsing (readTxns : Array Pb.Msg → Except String (Array Txn))
+    (ctx side : ByteArray) (post : Option ByteArray) : Except String (Array String) := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
-  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup ← withBls s (← BlockTest.setupCtx input false readTxns)
   let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
   let mut errs : Array String := #[]
   if r.o.bankHash ≠ s.bankHash then
@@ -239,6 +241,12 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
         errs := errs.push s!"account {BlockTest.hex k.bytes}: lamports {got.lamports}/{a.lamports} size {got.data.size}/{a.data.size} first data difference at {off}"
   return errs
 
+def check (ctx side wire : ByteArray) (post : Option ByteArray := none) :=
+  checkUsing (SignedDump.admit wire) ctx side post
+
+def checkExecutionOnly (ctx side : ByteArray) (post : Option ByteArray := none) :=
+  checkUsing (·.mapM TxnTest.parseTxn) ctx side post
+
 /-! ## Chained replay
 
 A dumped block starts from the accounts Firedancer had.  In a chain, only
@@ -270,11 +278,11 @@ def sameAccount (a b : Account) : Bool :=
     && a.data.size == b.data.size && hash a.data == hash b.data
 
 /-- Run the next dumped block on the chain (`none`: this is the first). -/
-def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String ChainStep := do
+def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   if s.footer.isNone then throw "unmodelled: block without footer"
-  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
   let mut errs : Array String := #[]
   let mut overlap := 0
   let mut diverged := 0
@@ -327,10 +335,10 @@ the copy into the real block. A copy must not be executed: it is rejected
 as already processed, or, for a transaction with a durable nonce, because
 its nonce has been used.  Returns the copies by outcome and the copies that
 were not rejected. -/
-def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Array String) := do
+def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) × Array String) := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
   let some prepared := setup.bank.prepare | throw (BlockTest.blockError .prepare)
   let mut b := prepared
   let mut over := Stored.empty
@@ -358,11 +366,11 @@ def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState
   let some input := fx.sub 2 | throw "bad input"
   let some tx := input.sub 1 | throw "bad txn"
   let some acctMsgs := input.subs 2 | throw "bad accounts"
-  return (tx.bytes 4, ← acctMsgs.mapM parseAcct)
+  return ((tx.bytesAll 4).getD 0 .empty, ← acctMsgs.mapM parseAcct)
 
 /-- Run a dumped block and, before each transaction, compare the model's
 accounts with the pre-state Firedancer recorded for that transaction. -/
-def traceBlock (ctx side : ByteArray) (pre : Std.HashMap ByteArray (Array AcctState)) :
+def traceBlock (ctx side wire : ByteArray) (pre : Std.HashMap ByteArray (Array AcctState)) :
     Except String (Array String) := do
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
@@ -379,7 +387,7 @@ def traceBlock (ctx side : ByteArray) (pre : Std.HashMap ByteArray (Array AcctSt
         let off := diffs.headD n
         some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size} owner {BlockTest.hex (got.owner.bytes.extract 0 8)}/{BlockTest.hex (a.owner.bytes.extract 0 8)}; {diffs.length} bytes differ, first off {off}: {BlockTest.hex (got.data.extract off (off + 32))} / {BlockTest.hex (data.extract off (off + 32))}; {(diffs.take 24).map fun j => (j, got.data.get! j, data.get! j)}"
       else none
-  let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
+  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
   let r ← (BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)).mapError
     (Sum.elim id BlockTest.blockError)
   return r.trace

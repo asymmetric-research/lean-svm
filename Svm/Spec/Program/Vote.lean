@@ -88,17 +88,7 @@ def authorize (r : Rd) : Option (Authorize × Rd) := do
 
 /-- The compact `u16` of the transaction wire format; non-minimal
 encodings are rejected (Firedancer `fd_cu16_dec`). -/
-def compactU16 (r : Rd) : Option (Nat × Rd) :=
-  let avail := r.b.size - r.pos
-  let b (i : Nat) : Nat := (r.b.get! (r.pos + i)).toNat
-  if avail ≥ 1 && b 0 &&& 0x80 == 0 then some (b 0, { r with pos := r.pos + 1 })
-  else if avail ≥ 2 && b 1 &&& 0x80 == 0 then
-    if b 1 == 0 then none
-    else some ((b 0 &&& 0x7f) + (b 1 <<< 7), { r with pos := r.pos + 2 })
-  else if avail ≥ 3 && b 2 &&& 0xfc == 0 then
-    if b 2 == 0 then none
-    else some ((b 0 &&& 0x7f) + ((b 1 &&& 0x7f) <<< 7) + (b 2 <<< 14), { r with pos := r.pos + 3 })
-  else none
+abbrev compactU16 := Rd.compactU16
 
 /-- A LEB128 `u64` of at most ten bytes, without truncated bits or a
 trailing zero byte. -/

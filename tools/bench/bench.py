@@ -28,7 +28,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 BENCH = os.path.join(ROOT, "bench")
 RESULTS = os.path.join(BENCH, "results")
 MANIFEST = os.path.join(BENCH, "blocks.json")
-PHASES = ["parse", "prepare", "execute", "commit", "footer", "finalize"]
+PHASES = ["parse", "verify", "prepare", "execute", "commit", "footer", "finalize"]
 # Names for the report; a program not listed is shown by its first bytes.
 PROGRAMS = {
     "11111111111111111111111111111111": "System",
@@ -93,6 +93,11 @@ def cmd_run(a):
         if not os.path.exists(ctx): sys.exit(f"{ctx} missing (see bench/README.md)")
         if not a.no_verify and sha256(ctx) != blk["ctx_sha256"]:
             sys.exit(f"{ctx}: SHA-256 differs from bench/blocks.json")
+        if not a.no_verify and sha256(footer) != blk["footer_sha256"]:
+            sys.exit(f"{footer}: SHA-256 differs from bench/blocks.json")
+        wire = os.path.splitext(ctx)[0] + ".wire"
+        if os.path.exists(wire) and not a.no_verify and sha256(wire) != blk["wire_sha256"]:
+            sys.exit(f"{wire}: SHA-256 differs from bench/blocks.json")
         reps = []
         for i in range(a.reps):
             r = subprocess.run(prefix + [binary, "bench", ctx, footer], capture_output=True, text=True, env=env)
@@ -107,7 +112,7 @@ def cmd_run(a):
                "description": blk.get("description", ""),
                "bank_hash_ok": all(r["bank_hash_ok"] for r in reps),
                "total_ns": [r["total_ns"] for r in reps],
-               "phases_ns": {p: [r["phases_ns"][p] for r in reps] for p in PHASES},
+               "phases_ns": {p: [r["phases_ns"].get(p, 0) for r in reps] for p in PHASES},
                "txn": txn}
         if a.perf:
             rec["perf"], err = perf_top(binary, ctx, footer, prefix)

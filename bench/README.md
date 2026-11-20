@@ -11,7 +11,17 @@ hash.  One thread, one block per process.
   and live outside the repository, in `$SVM_BENCH_BLOCKS` or
   `~/.cache/svm-lean/bench-blocks`.  They are block dumps made by Firedancer
   with `tools/fd_oracle/replay_dump.patch` (`[capture] dump_block_to_pb`):
-  `block-<slot>.blockctx` and `block-<slot>.footer`.
+  `block-<slot>.blockctx`, `block-<slot>.footer` and `block-<slot>.wire`.
+  For the three historical benchmark inputs, recover the signed packets once:
+
+      for f in "$SVM_BENCH_BLOCKS"/*.blockctx; do
+          .lake/build/bin/svm-test recover-wire "$f" "${f%.blockctx}.wire"
+      done
+
+  Set `SVM_BENCH_BLOCKS` to the directory above before running this loop.
+  Recovery fails unless every signature verifies; it is outside the timed
+  run. The `verify` phase measures wire admission, including comparison to
+  the dumped transactions. Older measurements started after admission.
 * `results/` holds one JSON file per run: the git commit, machine and
   toolchain, the time of every phase per repetition, and per transaction the
   fastest time seen, with its compute units and programs.  Runs are compared

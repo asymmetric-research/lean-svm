@@ -51,7 +51,9 @@ structure Setup where
 /-- Execute a block context.  `ownParent`: the harness makes the bank its
 own parent, so lookup tables are read as the previous transaction left
 them; a real block reads them as of the end of the parent slot.  `footer`: the block footer, if the block has one. -/
-def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup := do
+def setupCtx (input : Pb.Msg) (ownParent : Bool := true)
+    (readTxns : Array Pb.Msg → Except String (Array Txn) := (·.mapM TxnTest.parseTxn)) :
+    Except String Setup := do
   let some bankm := input.sub 6 | throw "bad bank"
   let some fmsg := bankm.sub 16 | throw "bad features"
   let features ← parseFeatures fmsg
@@ -70,7 +72,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
   let some queue := bankm.subs 1 | throw "bad blockhash queue"
   let some frg := bankm.sub 3 | throw "bad fee rate governor"
   let some txms := input.subs 1 | throw "bad txns"
-  let txns ← txms.mapM TxnTest.parseTxn
+  let txns ← readTxns txms
   -- The stakes of two epochs ago; only V4 vote states carry a collector
   -- and a block revenue commission.
   let some t2 := bankm.subs 18 | throw "bad epoch stakes"
@@ -110,7 +112,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
     throw "unmodelled: feature activation before a new epoch"
   if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
     throw "unmodelled: partitioned epoch rewards"
-  return { bank, programs, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
+  return { bank, programs, txns, sigs := txms.map fun m => (m.bytesAll 4).getD 0 .empty, poh := bankm.bytes 10
            keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
 /-- What can be checked of one transaction from its outcome alone: that the

@@ -77,6 +77,22 @@ the default limits, or incorrectly apply 100M scaling to the data-size limit.
 
 ### Mainnet replay
 
+The historical 562-block and longer runs reported above checked execution
+after admission. Checked replay now also requires `block-<slot>.wire`,
+which the capture patch writes directly from the packets. Before preparing
+a bank, replay parses each packet, checks every signature and cross-checks
+the transaction and all signatures against the block context. A failure
+returns no successor bank. `mainnet-execution-only` retains the old boundary.
+An explicit `recover-wire` command can recover signature-checked candidate
+packets from a historical dump with all signatures; it does not recover
+evidence of the original ledger framing.
+
+The signature predicate uses the strict Agave transaction rule (canonical
+encoded R, canonical S, no small-order A or R). Firedancer's replay
+`fd_executor_txn_verify` selects the same message and static signer keys;
+its verifier compares R as a point. The model deliberately requires the
+canonical R encoding and does not claim equivalence on noncanonical R.
+
 `svm-test mainnet <dir>` runs blocks that Firedancer dumped while replaying
 a mainnet ledger and compares the bank hash, the capitalization and the
 lattice hash with what Firedancer computed (which a backtest in turn checks
@@ -146,8 +162,10 @@ are not kept).  The block is one of the local regression blocks.
 
 `tools/bench/bench.py` replays three mainnet blocks on one thread, checks
 their bank hashes and records the times with the git commit in
-`bench/results/` (`bench/README.md`).  A block of 446 transactions takes
-about 7 seconds; the 562 blocks above take 5 minutes on 40 threads.  The
+`bench/results/` (`bench/README.md`). In the paired signed-admission
+benchmark (three repetitions), the 446-transaction block took 9.28 s
+including 1.37 s in wire admission, versus 7.55 s before the change.
+The historical execution-only 562-block run took 5 minutes on 40 threads. The
 fast paths live in `Svm/Exec`. In particular, `ProgramCache.lookup_eq`
 proves that an image lookup agrees with `readyProgram` under the requested
 features. Fingerprints select buckets; hits check the owner and the full
@@ -164,9 +182,9 @@ equivalence with a simulation principle, symbolic-execution tactics, and a
 first optimized-vs-reference refinement (`Svm/Examples/Halve.lean`); no
 privilege escalation across invocations (`Svm/Proof/Privilege.lean`).
 
-Replay protection: the bank records each transaction it commits (by its
-message, under the blockhash it names; the clients key their status cache
-by a hash of the message) and `executeTxn` rejects a recorded transaction
+Replay protection: the bank records each transaction it commits by its
+domain-separated BLAKE3 message hash under the blockhash it names, and
+`executeTxn` rejects a recorded transaction
 with `AlreadyProcessed`.  Transactions with a durable nonce are exempt on
 both sides, as in Firedancer: using the nonce advances it.  Entries are
 dropped when their blockhash leaves the queue.  Proved

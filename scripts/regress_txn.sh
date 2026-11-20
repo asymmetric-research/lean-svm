@@ -12,4 +12,6 @@ run txn $c/test-vectors/txn/fixtures
 run txn $c/generated/gentxn
 run txn $c/generated/gentxn2
 run block $c/test-vectors/block/fixtures
-run mainnet $c/v2blocks
+# Historical dumps without the wire sidecars; signed admission has its own
+# regression in test_wire.py. Keep this explicitly post-admission.
+run mainnet-execution-only $c/v2blocks

@@ -306,3 +306,24 @@ index 8e036dc03e..be922d4607 100644
    /* BlockContext -> bank */
    block_context->has_bank = true;
    fd_exec_test_block_bank_t * block_bank = &block_context->bank;
+@@ -1441,6 +1479,20 @@ fd_dump_block_to_protobuf( fd_block_dump_ctx_t *       dump_block_ctx,
+     if( file ) {
+       fwrite( out, 1, out_sz, file );
+       fclose( file );
++      /* svm-replay: exact signed packets in the same order as BlockContext.txns. */
++      snprintf( output_filepath, PATH_MAX, "%s/block-%lu.wire", dump_proto_ctx->dump_proto_output_dir, bank->f.slot );
++      FILE * wf = fopen( output_filepath, "wb" );
++      if( FD_UNLIKELY( !wf || fwrite( "SVMWIRE1", 1UL, 8UL, wf )!=8UL ) )
++        FD_LOG_ERR(( "cannot write %s", output_filepath ));
++      for( ulong i=0UL; i<dump_block_ctx->txns_to_dump_cnt; i++ ) {
++        fd_txn_p_t const * tx = &dump_block_ctx->txns_to_dump[i];
++        ulong sz = tx->payload_sz;
++        uchar len[2] = { (uchar)sz, (uchar)(sz>>8) };
++        if( FD_UNLIKELY( sz>65535UL || fwrite( len, 1UL, 2UL, wf )!=2UL ||
++                         fwrite( tx->payload, 1UL, sz, wf )!=sz ) )
++          FD_LOG_ERR(( "cannot write packet to %s", output_filepath ));
++      }
++      if( FD_UNLIKELY( fclose( wf ) ) ) FD_LOG_ERR(( "cannot close %s", output_filepath ));
+     }
+   }
+ } FD_SPAD_FRAME_END;

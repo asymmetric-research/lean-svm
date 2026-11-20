@@ -50,6 +50,12 @@ and block replay. `Svm.Exec.executeBlock_eq` covers replay with *any*
 `Exec.ProgramCache`, including an empty cache or one built under different
 features. A bank does not supply a loader.
 
+Mainnet replay authenticates the captured transaction packets before
+executing a block. `Svm.Wire.verify` checks legacy, v0 and v1 packets;
+`VerifiedTxn.signer_verified` relates each signer privilege to a verified
+signature over the original message bytes. See [replay inputs and older
+dumps](docs/STATUS.md#mainnet-replay).
+
 ## P-token funds proof
 
 The current VM and bank verify the pinned p-token ELF’s Transfer, MintTo and

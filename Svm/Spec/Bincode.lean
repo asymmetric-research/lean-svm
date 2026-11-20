@@ -23,6 +23,17 @@ def u16 (r : Rd) : Option (Nat × Rd) := (r.take 2).map fun (x, r) => (loadLE x 
 def u32 (r : Rd) : Option (Nat × Rd) := (r.take 4).map fun (x, r) => (loadLE x 0 4, r)
 def u64 (r : Rd) : Option (Nat × Rd) := (r.take 8).map fun (x, r) => (loadLE x 0 8, r)
 
+/-- Solana short-vec length; reject aliases and u16 overflow. -/
+def compactU16 (r : Rd) : Option (Nat × Rd) := do
+  let (a, r) ← r.u8
+  if a < 128 then return (a, r)
+  let (b, r) ← r.u8
+  guard (b ≠ 0)
+  if b < 128 then return (a % 128 + 128 * b, r)
+  let (c, r) ← r.u8
+  guard (0 < c ∧ c ≤ 3)
+  return (a % 128 + 128 * (b % 128) + 16384 * c, r)
+
 def key (r : Rd) : Option (Pubkey × Rd) := do
   let (x, r) ← r.take 32
   return (← Pubkey.ofBytes? x, r)
