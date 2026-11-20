@@ -231,7 +231,9 @@ theorem dispatch_keeps (hP : CtxInv (SystemWrite nx) P) {invoke : Invoker} (hinv
                 have hne : k ≠ Pubkey.systemProgram := hv ▸ vote_ne_system
                 repeat' split
                 all_goals exact (Vote.process_inv hP instr _ ⟨htop, hns hne⟩).keep_of_eq (by assumption) h'
-              · split <;> exact h
+              · split
+                · exact h'
+                · exact h
   · exact h
 
 /-! ## The instruction stack -/

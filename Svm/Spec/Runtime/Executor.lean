@@ -306,7 +306,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
           { txn := s.txn, cu := s.cu, result := .ofHost result }
         else if k = Pubkey.zkElGamalProofProgram then
-          { txn := t, cu, result := .gap .zkElGamal }
+          { txn := t', cu, result := if instr.data.isEmpty then .error .invalidInstructionData else .gap .zkElGamal }
         else unsupported
   | _, _ => unsupported
 

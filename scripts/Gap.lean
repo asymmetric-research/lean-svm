@@ -2,8 +2,8 @@ import Svm.Exec
 import Svm.Spec.Mainnet
 
 /-! The caller performs CPI after an earlier instruction transferred lamports.
-The callee is either the unimplemented ZK builtin or the system program,
-which rejects the empty payload. Only the latter produces a fee and a commit. -/
+The callee either needs unavailable epoch stakes or rejects an empty ZK
+instruction. Only the latter produces a fee and a commit. -/
 open Svm
 
 private abbrev zeros := SlotBank.zeros
@@ -13,7 +13,7 @@ private def makeBank (elf : ByteArray) : SlotBank :=
   let rentData := storeLE (storeLE (zeros 17) 0 3480 8) 8 0x4000000000000000 8
   let builtin : Account := {emptyAccount with owner := Pubkey.nativeLoader, executable := true, lamports := 1}
   let b : SlotBank :=
-    { features := .ofList (.reenable_sbpf_v0_execution :: assumedActive.map Prod.fst), slot := 10, parentSlot := 9, account := fun _ => none, parentAccount := fun _ => none
+    { features := .ofList ([.reenable_sbpf_v0_execution, .enable_get_epoch_stake_syscall, .reenable_zk_elgamal_proof_program] ++ assumedActive.map Prod.fst), slot := 10, parentSlot := 9, account := fun _ => none, parentAccount := fun _ => none
       rent := rentData, epochStakes := .unavailable, epochSchedule := zeros 33, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := 20_000_000, lthash := LtHash.zero, parentBankHash := zeros 32, parentSignatureCount := 0 }
@@ -24,11 +24,11 @@ private def makeBank (elf : ByteArray) : SlotBank :=
   {b with parentAccount := b.account}
 
 private def transfer (gap : Bool) : Txn :=
-  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := if gap then 3 else 2
-    staticKeys := #[key 1, key 2, key 3, Pubkey.systemProgram] ++ (if gap then #[Pubkey.zkElGamalProofProgram] else #[])
+  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 3
+    staticKeys := #[key 1, key 2, key 3, Pubkey.systemProgram, if gap then key 6 else Pubkey.zkElGamalProofProgram]
     recentBlockhash := zeros 32, instrs := #[
       {programIdx := 3, accounts := #[0, 1], data := SlotBank.le 4 2 ++ SlotBank.le 8 37},
-      {programIdx := 2, accounts := #[if gap then 4 else 3], data := .empty}] }
+      {programIdx := 2, accounts := #[4], data := .empty}] }
 
 private def expectError (r : BlockResult α) (expected : Halt BlockError) : IO Unit := do
   match r with
@@ -36,15 +36,16 @@ private def expectError (r : BlockResult α) (expected : Halt BlockError) : IO U
   | .ok _ => throw (IO.userError s!"unexpected successor, expected {repr expected}")
 
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "expected caller ELF")
+  let [path, query] := args | throw (IO.userError "expected caller and callee ELFs")
   let b := makeBank (← IO.FS.readBinFile path)
+  let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile query}
   let invalid := {transfer false with recentBlockhash := zeros 31}
   let block (txs : List Txn) : Block := ⟨txs, zeros 32, none⟩
   let cache := Exec.ProgramCache.build b.features #[(b.get (key 3))]
   expectError (executeBlock b (block [invalid])) (.failed .rejected)
   let mixed := block [transfer true, invalid]
-  expectError (executeBlock b mixed) (.gap .zkElGamal)
-  expectError (Exec.executeBlock cache b mixed) (.gap .zkElGamal)
+  expectError (executeBlock b mixed) (.gap .epochStake)
+  expectError (Exec.executeBlock cache b mixed) (.gap .epochStake)
   let footer : Block := {block [] with footer := some {producerTimeNanos := 0}}
   expectError (executeBlock b footer) (.gap .footerLeader)
   expectError (Exec.executeBlocks cache b (zeros 32) [(11, footer), (12, block [invalid])]) (.gap .footerLeader)
@@ -53,9 +54,9 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "missing CPI failure outcome")
   let some (.instructionError 1 .invalidInstructionData) := o.error
     | throw (IO.userError s!"unexpected CPI failure {repr o.error}")
-  -- Two system calls (150 each), nine caller instructions through CALL,
-  -- and 946 units for CPI. The caller never resumes at EXIT.
-  unless o.computeUnitsLeft + 1255 == o.budget.unitLimit do
+  -- Transfer (150), nine caller instructions and CPI (946). Empty ZK
+  -- data is rejected before any proof-specific CU charge.
+  unless o.computeUnitsLeft + 1105 == o.budget.unitLimit do
     throw (IO.userError s!"unexpected CPI compute charge {o.budget.unitLimit - o.computeUnitsLeft}")
   unless o.stage == .executed && o.signatureFee == 5000 && post.executionFees == 5000 &&
       o.after[1]!.lamports == (b.get (key 2)).lamports + 37 &&

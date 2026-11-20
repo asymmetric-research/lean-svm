@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/fd_oracle"))
-from gen_prog import Asm, elf
+from gen_prog import Asm, SYMS, elf
 
 # Invoke the program named by the first serialized account; no metas, data,
 # signers or infos. The same caller image is used for both tests.
@@ -22,5 +22,12 @@ a.exit()
 with tempfile.TemporaryDirectory() as d:
     caller = pathlib.Path(d) / "caller.so"
     caller.write_bytes(elf(a))
-    subprocess.run(["lake", "env", "lean", "--run", "scripts/Gap.lean", str(caller)],
+    SYMS.append("sol_get_epoch_stake")
+    query = Asm()
+    query.mov(1, 0)
+    query.call("sol_get_epoch_stake")
+    query.exit()
+    callee = pathlib.Path(d) / "epoch.so"
+    callee.write_bytes(elf(query))
+    subprocess.run(["lake", "env", "lean", "--run", "scripts/Gap.lean", str(caller), str(callee)],
                    cwd=ROOT, check=True)
