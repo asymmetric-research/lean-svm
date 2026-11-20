@@ -22,11 +22,10 @@ private theorem Live.rollback {b : SlotBank} (live : b.Live) (o : TxnOutcome) : 
 
 /-- Every commit preserves the bank convention that stored accounts have
 positive lamports, including nonce and fee writes on rollback. -/
-theorem Live.commit {b : SlotBank} (live : b.Live) (tx : Txn) (o : TxnOutcome) : (b.commit tx o).Live := by
-  by_cases rejected : o.stage = .rejected
-  · simpa only [SlotBank.commit, rejected, ite_true] using live
+theorem Live.commit {b next : SlotBank} (live : b.Live) {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) : next.Live := by
   intro k a found
-  rw [commit_account_eq b tx o rejected, commitAccounts_account_cases] at found
+  rw [commit_ok_accounts hc, commitAccounts_account_cases] at found
   split at found
   · exact live k a found
   · split at found
@@ -39,15 +38,18 @@ end SlotBank
 preceding commits. Conditions may inspect the real outcome of the transaction. -/
 def EveryTxn (condition : SlotBank → Txn → Prop) (b : SlotBank) : List Txn → Prop
   | [] => True
-  | tx :: rest => condition b tx ∧ EveryTxn condition (b.commit tx (executeTxn b.toBank tx)) rest
+  | tx :: rest => condition b tx ∧ ∀ next, b.commit tx (executeTxn b.toBank tx) = .ok next →
+      EveryTxn condition next rest
 
 /-- One inductive invariant can be carried through a whole transaction list. -/
 theorem EveryTxn.preserves {condition : SlotBank → Txn → Prop} {P : SlotBank → Prop} {b : SlotBank}
     {txs : List Txn} (covered : EveryTxn condition b txs) (initial : P b)
-    (step : ∀ bank tx, condition bank tx → P bank → P (bank.commit tx (executeTxn bank.toBank tx))) :
-    P (executeBlockTxns b txs).1 := by
-  induction txs generalizing b with
-  | nil => exact initial
-  | cons tx rest ih => exact ih covered.2 (step b tx covered.1 initial)
+    (step : ∀ bank tx next, condition bank tx → P bank → bank.commit tx (executeTxn bank.toBank tx) = .ok next → P next)
+    {last os} (run : executeBlockTxns b txs = .ok (last, os)) : P last := by
+  induction txs generalizing b os with
+  | nil => cases run; exact initial
+  | cons tx rest ih =>
+    obtain ⟨next, tail, hc, hr, rfl⟩ := executeBlockTxns_cons_ok run
+    exact ih (covered.2 next hc) (step b tx next covered.1 initial hc) hr
 
 end Svm

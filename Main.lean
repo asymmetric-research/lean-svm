@@ -65,7 +65,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok r =>
       for (o, i) in r.o.results.zipIdx do
         IO.println s!"txn {i}: {reprStr o.stage} {reprStr o.error}"
-      IO.println s!"valid {r.o.valid}"
+      IO.println "valid true"
       return 0
   | ["mainnet", dir] => do
     -- Blocks dumped from a ledger replay: `block-<slot>.blockctx` with its
@@ -124,8 +124,7 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"mainnet-chain: {done} of {names.size} blocks, {failed} mismatches"
     return if failed == 0 && done == names.size && done > 0 then 0 else 1
   | ["mainnet-dup", ctxPath, sidePath] => do
-    -- A dumped block with every transaction included twice: no copy may
-    -- be executed.
+    -- Probe each transaction again immediately after its successful commit.
     match MainnetBlock.dupCheck (← IO.FS.readBinFile ctxPath) (← IO.FS.readBinFile sidePath) with
     | .error e => IO.eprintln s!"error: {e}"; return 1
     | .ok (counts, bad) =>

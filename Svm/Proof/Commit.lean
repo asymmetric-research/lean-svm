@@ -246,17 +246,8 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
 
 /-- A rejected transaction is not committed. -/
 theorem commit_rejected (b : SlotBank) (tx : Txn) {o : TxnOutcome} (h : o.stage = .rejected) :
-    b.commit tx o = b := by
+    b.commit tx o = .error .rejected := by
   unfold commit; simp [h]
-
-/-- Cost accounting and the status cache do not touch accounts. -/
-theorem commit_account_eq (b : SlotBank) (tx : Txn) (o : TxnOutcome) (h : o.stage ≠ .rejected) :
-    (b.commit tx o).account = (b.commitAccounts tx.numSignatures o).account := by
-  unfold commit
-  simp only [h, ite_false]
-  split
-  · split <;> rfl
-  · rfl
 
 /-- **Only writable accounts change.**  Committing a transaction leaves
 untouched every account that the transaction does not list as writable,
@@ -265,10 +256,8 @@ outcome and whatever the transaction's programs do. -/
 theorem commit_unwritten (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : Pubkey)
     (hk : ∀ i : Nat, o.keys[i]? = some k →
       i ≠ 0 ∧ o.writable[i]? ≠ some true ∧ ∀ n, o.nonce = some n → n.index ≠ i) :
-    (b.commit tx o).account k = b.account k := by
-  by_cases hs : o.stage = .rejected
-  · rw [commit_rejected b tx hs]
-  rw [commit_account_eq b tx o hs, commitAccounts_account_cases]
+    (b.commitAccounts tx.numSignatures o).account k = b.account k := by
+  rw [commitAccounts_account_cases]
   split
   · rfl
   · split
@@ -283,10 +272,8 @@ theorem commit_failed_untouched (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : 
     (herr : o.error.isNone = false)
     (hpayer : o.keys[0]? ≠ some k)
     (hnonce : ∀ n, o.nonce = some n → o.keys[n.index]? ≠ some k) :
-    (b.commit tx o).account k = b.account k := by
-  by_cases hs : o.stage = .rejected
-  · rw [commit_rejected b tx hs]
-  rw [commit_account_eq b tx o hs, commitAccounts_account_cases]
+    (b.commitAccounts tx.numSignatures o).account k = b.account k := by
+  rw [commitAccounts_account_cases]
   split
   · rfl
   · simp only [herr, Bool.false_eq_true, ite_false]
@@ -296,10 +283,9 @@ theorem commit_failed_untouched (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : 
 accounts retain the old bank value. The endpoint can be any transaction slot. -/
 theorem commit_success_at (b : SlotBank) (tx : Txn) (o : TxnOutcome) (executed : o.stage = .executed)
     (ok : o.error = none) (unique : o.keys.toList.Nodup) {i : Nat} {key : Pubkey}
-    (slot : o.keys[i]? = some key) : (b.commit tx o).account key = o.storedAt i (b.account key) := by
+    (slot : o.keys[i]? = some key) : (b.commitAccounts tx.numSignatures o).account key = o.storedAt i (b.account key) := by
   have room := (Array.getElem?_eq_some_iff.mp slot).choose
-  rw [commit_account_eq _ _ _ (executed ▸ (by decide : TxnStage.executed ≠ .rejected)),
-    commitAccounts_success_account _ _ _ executed ok, foldl_commitStep_at o slot unique]
+  rw [commitAccounts_success_account _ _ _ executed ok, foldl_commitStep_at o slot unique]
   simp [room]
 
 /-! ## What commit leaves alone besides accounts -/
@@ -334,17 +320,13 @@ theorem commitAccounts_blockhashQueue (b : SlotBank) (n : Nat) (o : TxnOutcome) 
   all_goals first | rfl | exact foldl_put_queue o _ b | simp [put]
 
 /-- Committing a transaction does not change the blockhash queue. -/
-theorem commit_blockhashQueue (b : SlotBank) (tx : Txn) (o : TxnOutcome) :
-    (b.commit tx o).blockhashQueue = b.blockhashQueue := by
-  unfold commit
-  split
-  · rfl
-  · simp only []
-    split
-    · split
-      · exact commitAccounts_blockhashQueue b _ o
-      · exact commitAccounts_blockhashQueue b _ o
-    · exact commitAccounts_blockhashQueue b _ o
+theorem commit_blockhashQueue {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) : next.blockhashQueue = b.blockhashQueue := by
+  unfold commit at hc
+  split at hc <;> simp only [reduceCtorEq] at hc
+  split at hc <;> simp only [reduceCtorEq, Except.ok.injEq] at hc
+  subst next
+  split <;> exact commitAccounts_blockhashQueue b _ o
 
 end SlotBank
 

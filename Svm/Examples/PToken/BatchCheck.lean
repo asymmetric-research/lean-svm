@@ -178,15 +178,17 @@ def checkTransferBatch (b : SlotBank) (tx : Txn) (quantities : Pubkey → Option
 constructing any instruction or loader witnesses by hand. -/
 theorem checkTransferBatch_sound {b : SlotBank} {tx : Txn} {quantities : Pubkey → Option U64} {orders : List TransferOrder}
     (checked : (checkTransferBatch b tx quantities orders).isSome = true)
-    (live : b.Live) (initial : BalancesAccounted b quantities) :
+    (live : b.Live) (initial : BalancesAccounted b quantities)
+    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next) :
     let o := executeTxn b.toBank tx
     let before := b.programAccounts Pubkey.tokenProgram
-    let after := (b.commit tx o).programAccounts Pubkey.tokenProgram
+    let after := next.programAccounts Pubkey.tokenProgram
     match o.error with
     | none => TransferBatch before orders after
     | some _ => after = before := by
   obtain ⟨cert, _⟩ := Option.isSome_iff_exists.mp checked
   dsimp only
+  rw [SlotBank.commit_ok_programAccounts hc]
   cases err : (executeTxn b.toBank tx).error with
   | none => exact ((cert.on_success rfl err).committed cert.admission rfl err live initial).2.2
   | some _ => exact failed_txn_accounts b tx (by simp [err])

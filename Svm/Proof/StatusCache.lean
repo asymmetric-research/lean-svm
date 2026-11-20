@@ -59,30 +59,26 @@ theorem executeTxn_alreadyProcessed (bank : Bank) (tx : Txn)
 namespace SlotBank
 
 /-- A processed transaction stays processed when another is committed. -/
-theorem commit_isProcessed_of (b : SlotBank) (tx tx' : Txn) (o : TxnOutcome)
-    (h : b.isProcessed tx = true) : (b.commit tx' o).isProcessed tx = true := by
-  have hc : (b.commitAccounts tx'.numSignatures o).isProcessed tx = true := by
+theorem commit_isProcessed_of {b next : SlotBank} (tx : Txn) {tx' : Txn} {o : TxnOutcome}
+    (hc : b.commit tx' o = .ok next) (h : b.isProcessed tx = true) : next.isProcessed tx = true := by
+  have ha : (b.commitAccounts tx'.numSignatures o).isProcessed tx = true := by
     unfold isProcessed at h ⊢; rw [commitAccounts_processed]; exact h
-  unfold commit
+  unfold commit at hc
+  split at hc <;> simp only [reduceCtorEq] at hc
+  split at hc <;> simp only [reduceCtorEq, Except.ok.injEq] at hc
+  subst next
   split
-  · exact h
-  · simp only []
-    split
-    · split
-      · exact isProcessed_recordProcessed_of _ tx tx' hc
-      · exact hc
-    · exact hc
+  · exact isProcessed_recordProcessed_of _ tx tx' ha
+  · exact ha
 
-/-- A committed transaction without a durable nonce is processed from then
-on, unless it did not fit in the block (which makes the block invalid). -/
-theorem commit_isProcessed (b : SlotBank) (tx : Txn) (o : TxnOutcome)
-    (hs : o.stage ≠ .rejected) (hn : o.nonce = none) :
-    (b.commit tx o).isProcessed tx = true ∨ (b.commit tx o).costExceeded = true := by
-  unfold commit
-  simp only [hs, ite_false]
-  split
-  · left; simp only [hn, Option.isNone_none, ite_true]; exact isProcessed_recordProcessed _ tx
-  · right; rfl
+/-- Every committed transaction without a durable nonce is recorded. -/
+theorem commit_isProcessed {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) (hn : o.nonce = none) : next.isProcessed tx = true := by
+  unfold commit at hc
+  split at hc <;> simp only [reduceCtorEq] at hc
+  split at hc <;> simp only [reduceCtorEq, Except.ok.injEq, hn, Option.isNone_none, ite_true] at hc
+  subst next
+  exact isProcessed_recordProcessed _ tx
 
 /-- Replay protection: on a bank that has processed `tx`, executing `tx`
 again is rejected unless `tx` was admitted with a durable nonce. -/

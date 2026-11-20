@@ -138,10 +138,10 @@ theorem committed {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutc
       instr a.budget.unitLimit ready false sr last ctx ∧
       SerializedInput (t.bpfTopLevel instr 0) sr instr ∧
       Effects op sr.buffer (sr.bufferAfter last.mem.input) (ProofVM.fieldAt instr.data 1 8) ∧
-      BankReadback b (b.commit tx o) a (t.bpfTopLevel instr 0)
+      BankReadback b (b.commitAccounts tx.numSignatures o) a (t.bpfTopLevel instr 0)
         (sr.bufferAfter last.mem.input) (AlignedInput.recordOffsets instr sr.preLens)
       ∧ BoundedSlots instr ∧ ∀ i, i < instr.accounts.size →
-          BankArgument b (b.commit tx o) a tx ix (t.bpfTopLevel instr 0) sr.buffer (op.output sr.buffer) i := by
+          BankArgument b (b.commitAccounts tx.numSignatures o) a tx ix (t.bpfTopLevel instr 0) sr.buffer (op.output sr.buffer) i := by
   intro t env instr prog selected call
   obtain ⟨sr, last, ctx, ret, bank⟩ :=
     BpfRun.committed_slots ran ok modeled admitted single call.flat prog selected

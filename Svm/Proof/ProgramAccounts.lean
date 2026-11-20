@@ -102,7 +102,7 @@ post-execution account, including deletion at zero lamports. -/
 theorem Successful.commit_writable (success : a.Successful b.toBank tx o) (admitted : admitTxn b.toBank tx = .ok a)
     (ok : o.error = none) {i : Nat} {key : Pubkey} {post : Account}
     (slot : a.keys[i]? = some key) (write : a.writable[i]? = some true) (after : o.after[i]? = some post) :
-    (b.commit tx o).account key = post.stored? := by
+    (b.commitAccounts tx.numSignatures o).account key = post.stored? := by
   have bound := b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted)
     (success.keys ▸ slot)
   simpa only [TxnOutcome.storedAt, success.writable, write, after] using bound
@@ -113,7 +113,7 @@ theorem Successful.commit_unchanged (success : a.Successful b.toBank tx o) (admi
     (ok : o.error = none) (live : b.Live) (instr : InstrInfo) (index : Nat)
     {i : Nat} {key program : Pubkey} (nonSystem : program ≠ Pubkey.systemProgram) (slot : a.keys[i]? = some key)
     (unchanged : o.after[i]? = ((a.instructionContext tx o.feePayerLamports).bpfTopLevel instr index).accounts[i]?) :
-    (b.commit tx o).programAccounts program key = b.programAccounts program key := by
+    (b.commitAccounts tx.numSignatures o).programAccounts program key = b.programAccounts program key := by
   have stored := b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted)
     (success.keys ▸ slot)
   rw [SlotBank.programAccounts_eq, stored, TxnOutcome.storedAt, success.writable]
@@ -145,12 +145,12 @@ theorem Successful.commit_unchanged_key (success : a.Successful b.toBank tx o) (
     {program : Pubkey} (nonSystem : program ≠ Pubkey.systemProgram) (key : Pubkey)
     (unchanged : ∀ i : Nat, a.keys[i]? = some key →
       o.after[i]? = ((a.instructionContext tx o.feePayerLamports).bpfTopLevel instr index).accounts[i]?) :
-    (b.commit tx o).programAccounts program key = b.programAccounts program key := by
+    (b.commitAccounts tx.numSignatures o).programAccounts program key = b.programAccounts program key := by
   by_cases member : key ∈ a.keys
   · obtain ⟨i, slot⟩ := Array.mem_iff_getElem?.mp member
     exact success.commit_unchanged admitted ok live instr index nonSystem slot (unchanged i slot)
   · have outside : key ∉ o.keys := success.keys ▸ member
-    simp only [SlotBank.programAccounts_eq, SlotBank.commit_account _ _ _ _ outside]
+    simp only [SlotBank.programAccounts_eq, SlotBank.commitAccounts_account _ _ _ _ outside]
 
 /-- A program that returns the loader's complete original account table
 preserves every non-system program's bank view, including zero-token
@@ -159,7 +159,7 @@ theorem Successful.commit_unchanged_program (success : a.Successful b.toBank tx 
     (ok : o.error = none) (live : b.Live) (instr : InstrInfo) (index : Nat)
     (unchanged : o.after = ((a.instructionContext tx o.feePayerLamports).bpfTopLevel instr index).accounts)
     (program : Pubkey) (nonSystem : program ≠ Pubkey.systemProgram) :
-    (b.commit tx o).programAccounts program = b.programAccounts program := by
+    (b.commitAccounts tx.numSignatures o).programAccounts program = b.programAccounts program := by
   funext key
   exact success.commit_unchanged_key admitted ok live instr index nonSystem key (fun _ _ => unchanged ▸ rfl)
 
@@ -197,7 +197,7 @@ theorem Successful.owned_slot (success : a.Successful b.toBank tx o) (admitted :
 theorem OwnedSlot.commit_data {program key : Pubkey} {i : Nat} {account : Account}
     (slot : a.OwnedSlot b program i key account) (success : a.Successful b.toBank tx o)
     (admitted : admitTxn b.toBank tx = .ok a) (ok : o.error = none) (live : b.Live) (data : ByteArray)
-    (post : o.after[i]? = some {account with data}) : (b.commit tx o).programAccounts program key = some {account with data} := by
+    (post : o.after[i]? = some {account with data}) : (b.commitAccounts tx.numSignatures o).programAccounts program key = some {account with data} := by
   obtain ⟨original, owner⟩ := SlotBank.programAccounts_some.mp slot.original
   refine SlotBank.programAccounts_some.mpr ⟨?_, owner⟩
   rw [success.commit_writable admitted ok slot.named slot.writable post]

@@ -81,7 +81,7 @@ theorem committed (batch : TransferBatchCall b tx a o.feePayerLamports quantitie
     (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o) (ok : o.error = none)
     (live : b.Live) (initial : BalancesAccounted b quantities) :
     o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
-    TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commit tx o).programAccounts Pubkey.tokenProgram) := by
+    TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram) := by
   obtain ⟨a', found, success⟩ := executeTxn_success actual ok
   obtain rfl := Except.ok.inj (found.symm.trans admitted)
   let start := a'.instructionContext tx o.feePayerLamports
@@ -110,9 +110,9 @@ theorem outcome (batch : TransferBatchCall b tx a o.feePayerLamports quantities 
     (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o)
     (live : b.Live) (initial : BalancesAccounted b quantities) :
     match o.error with
-    | some _ => (b.commit tx o).programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram
+    | some _ => (b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram
     | none => o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
-        TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commit tx o).programAccounts Pubkey.tokenProgram) := by
+        TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram) := by
   cases err : o.error with
   | none => exact batch.committed admitted actual err live initial
   | some e =>

@@ -41,7 +41,7 @@ theorem Admitted.Successful.commit_records {b : SlotBank} {tx : Txn} {o : TxnOut
     (success : a.Successful b.toBank tx o) (admitted : admitTxn b.toBank tx = .ok a) (ok : o.error = none)
     {base final : TxnCtx} {out : ByteArray} {offset : Nat → Option Nat}
     (tables : o.after = final.accounts) (readback : AlignedOutput.Readback base final out offset) :
-    BankReadback b (b.commit tx o) a base out offset := by
+    BankReadback b (b.commitAccounts tx.numSignatures o) a base out offset := by
   have commitAt {i : Nat} {key : Pubkey} (hk : a.keys[i]? = some key) :=
     b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted) (success.keys ▸ hk)
   constructor
@@ -68,7 +68,7 @@ theorem Admitted.Successful.commit_records {b : SlotBank} {tx : Txn} {o : TxnOut
       | false => simpa [TxnOutcome.storedAt, success.writable, hw, ha] using bank
       | true => exact (read hw).elim
   · intro key absent
-    exact SlotBank.commit_account b tx o key (success.keys ▸ absent)
+    exact SlotBank.commitAccounts_account b tx.numSignatures o key (success.keys ▸ absent)
 
 /-- Every successful, fully modeled, single-instruction transaction calling
 the selected BPF image has a bank writeback from that exact program's run. -/
@@ -85,7 +85,7 @@ theorem BpfRun.committed_slots {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : A
     ∃ sr last ctx,
       Returned (executeInstrN (maxInstructionStackDepth-1) env) env (t.bpfTopLevel instr 0) instr
         a.budget.unitLimit rp false sr last ctx ∧
-      BankReadback b (b.commit tx o) a (pullAccounts sr.regions instr ctx.txn last.mem)
+      BankReadback b (b.commitAccounts tx.numSignatures o) a (pullAccounts sr.regions instr ctx.txn last.mem)
         (sr.bufferAfter last.mem.input) (AlignedInput.recordOffsets instr sr.preLens) := by
   intro t env instr program selected
   obtain ⟨a', hadmit, success⟩ := executeTxn_success ran ok

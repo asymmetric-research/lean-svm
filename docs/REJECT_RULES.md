@@ -7,12 +7,12 @@ of those rules, whether the model has them, and what tests them.
 
 "Rejected" for a transaction means it may not be in a block at all
 (`TxnStage.rejected`); a block that contains one is invalid
-(`BlockOutcome.valid`).  A transaction that fails later still pays its fee
+(`SlotBank.commit` returns `Except.error .rejected`, with no bank). A transaction that fails later still pays its fee
 and is part of the chain; those paths are covered by replay and are not
 listed here.
 
 Legend for "tested by": **pub** public fixtures (checked against Agave and
-Firedancer), **gen** generated fixtures (Firedancer only), **mut** a
+Firedancer), **gen** generated fixtures (see `scripts/check_generated.py` for validator replay), **mut** a
 mutation of the rule was killed, **proof** a theorem, **self** a test of the
 model against itself, **none**.
 
@@ -46,7 +46,7 @@ covered by generated fixtures.
 
 | Rule | Model | Tested by |
 |---|---|---|
-| A rejected transaction makes the block invalid | yes (`BlockOutcome.valid`) | pub (`block` fixtures: `has_error`), gen (`gen_block.py`) |
+| A rejected transaction makes the block invalid | yes (`executeBlockTxns` propagates the first commit error) | pub (`block` fixtures: `has_error`), gen (`gen_block.py`) |
 | Block, vote and per-account compute limits; account data growth limit; slot-time reductions of the limits | yes (`CostTracker`, `SlotParams`) | `scripts/test_slot_limits.sh` (Firedancer's cost tracker and slot parameters, 26 880 cases), mut |
 | Two transactions of one batch that lock the same account | **no**: the model has no entries or batches and runs transactions in order | n/a.  Not checked how Firedancer treats this; Agave rejects the block |
 | Too many transactions, microblocks or writable accounts in a block | **no** | n/a |

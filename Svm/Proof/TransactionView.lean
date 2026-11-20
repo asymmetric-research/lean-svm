@@ -120,7 +120,7 @@ agrees with storage at every address. Zero-lamport writes owned by other
 programs can still be deleted. -/
 theorem Successful.commitView (success : a.Successful b.toBank tx o) (admitted : admitTxn b.toBank tx = .ok a)
     (ok : o.error = none) {program : Pubkey} (live : AccountTable.Live (a.programView b program o.after)) :
-    (b.commit tx o).programAccounts program = a.programView b program o.after := by
+    (b.commitAccounts tx.numSignatures o).programAccounts program = a.programView b program o.after := by
   funext key
   by_cases listed : key ∈ a.keys
   · obtain ⟨i, slot⟩ := Array.mem_iff_getElem?.mp listed
@@ -144,7 +144,7 @@ theorem Successful.commitView (success : a.Successful b.toBank tx o) (admitted :
           · by_cases zero : acc.lamports = 0 <;> simp [Account.stored?, zero, Account.owned?, owner]
   · have outside : key ∉ o.keys := success.keys ▸ listed
     simp only [programView, listed, false_and, ite_false, SlotBank.programAccounts_eq,
-      SlotBank.commit_account _ _ _ _ outside]
+      SlotBank.commitAccounts_account _ _ _ _ outside]
 
 end Admitted
 end Svm

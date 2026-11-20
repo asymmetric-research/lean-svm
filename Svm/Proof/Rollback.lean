@@ -82,6 +82,12 @@ def programAccounts (b : SlotBank) (program key : Pubkey) : Option Account := do
   let acc ← b.account key
   if acc.owner = program then some acc else none
 
+theorem commit_ok_programAccounts {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) (program : Pubkey) :
+    next.programAccounts program = (b.commitAccounts tx.numSignatures o).programAccounts program := by
+  funext key
+  simp only [programAccounts, commit_ok_accounts hc]
+
 private theorem programAccounts_none {b : SlotBank} {key program : Pubkey}
     (foreign : ((b.account key).getD emptyAccount).owner ≠ program) :
     b.programAccounts program key = none := by
@@ -148,15 +154,11 @@ program, at every address. This includes the fee payer and durable nonce,
 and applies to failures during any instruction or after instruction execution. -/
 theorem failed_txn_preserves_program (b : SlotBank) (tx : Txn) (program : Pubkey)
     (nonSystem : program ≠ Pubkey.systemProgram) (failed : (executeTxn b.toBank tx).error.isNone = false) :
-    (b.commit tx (executeTxn b.toBank tx)).programAccounts program = b.programAccounts program := by
+    (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)).programAccounts program = b.programAccounts program := by
   let o := executeTxn b.toBank tx
-  change (b.commit tx o).programAccounts program = _
+  change (b.commitAccounts tx.numSignatures o).programAccounts program = _
   by_cases rejected : o.stage = .rejected
-  · rw [commit, ite_eq_left rejected]
-  have post : (b.commit tx o).programAccounts program = (b.commitAccounts tx.numSignatures o).programAccounts program := by
-    funext key
-    simp only [programAccounts, commit_account_eq b tx o rejected]
-  rw [post]
+  · simp [commitAccounts, rejected]
   by_cases noop : o.stage = .noop
   · unfold commitAccounts
     rw [noop]

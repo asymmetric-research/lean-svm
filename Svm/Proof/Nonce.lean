@@ -268,7 +268,7 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
     (hkey : tx.staticKeys[n.index]? = some key)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false) :
-    NonceSpent tx (((b.commit tx o).account key).getD emptyAccount) := by
+    NonceSpent tx (((b.commitAccounts tx.numSignatures o).account key).getD emptyAccount) := by
   have fa := admitTxn_facts ha
   have huse := fa.nonceUse_eq hn
   obtain ⟨acct, authority, hacct, _, hlt, _, _⟩ := nonceUse_some huse
@@ -282,7 +282,6 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
   have h0 : n.index ≠ 0 → o.keys[0]? ≠ some key := by
     intro hz h0
     exact hz (getElem?_inj_of_nodup (by rw [inc.keys]; exact fa.nodup) hk h0)
-  rw [commit_account_eq b tx o hnr]
   rcases commitAccounts_failed_nonce b tx.numSignatures o n key acct hstage herr (inc.nonce.trans hn) hk hb h0
     with h | h
   · rw [h]; exact empty_spent tx
@@ -297,10 +296,12 @@ theorem nonce_not_reused_after_failure (b : SlotBank) (tx : Txn) (a a' : Admitte
     (hkey : tx.staticKeys[n.index]? = some key)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
     (hstage : o.stage = .feesOnly ∨ o.stage = .executed) (herr : o.error.isNone = false)
-    (ha' : admitTxn (b.commit tx o).toBank tx = .ok a') :
+    {next : SlotBank} (hc : b.commit tx o = .ok next) (ha' : admitTxn next.toBank tx = .ok a') :
     a'.nonce = none := by
   have hspent := failed_nonce_txn_spent b tx a n key o ho ha hn hkey hsize hstage herr
-  exact nonce_single_use (bank' := (b.commit tx o).toBank) ha hn hkey hspent ha'
+  exact nonce_single_use (bank' := next.toBank) ha hn hkey (by
+    change NonceSpent tx ((next.account key).getD emptyAccount)
+    rwa [commit_ok_accounts hc]) ha'
 
 end SlotBank
 

@@ -142,13 +142,15 @@ Hypotheses, each about a corner the runtime leaves open:
 That execution returns as many accounts as it was given is proved, for
 every program (`executeAdmitted_after_size`). -/
 theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcome)
-    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = o) (hs : o.stage ≠ .rejected)
+    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = o)
+    {next : SlotBank} (hc : b.commit tx o = .ok next)
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
     (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
-    (b.commit tx o).lamportsAt a.keys + (o.signatureFee + o.priorityFee) = b.lamportsAt a.keys := by
+    next.lamportsAt a.keys + (o.signatureFee + o.priorityFee) = b.lamportsAt a.keys := by
+  rw [lamportsAt_congr a.keys (commit_ok_accounts hc)]
   have fa := admitTxn_facts ha
   -- The outcome is the admitted transaction's, with the admitted accounts.
-  have inc := executeTxn_included ha ho hs
+  have inc := executeTxn_included ha ho (commit_ok_not_rejected hc)
   have hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size := by
     intro hst _
     rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) (inc.stage ▸ hst), fa.before]
@@ -159,7 +161,6 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     intro i hi
     rw [fa.before]
     simp [get, toBank, hi]
-  rw [lamportsAt_congr a.keys (commit_account_eq b tx o hs)]
   rcases inc.ending with ⟨hnoop, -, hz1, hz2⟩ | ⟨l, paid, hrest⟩
   · -- Included without effect.
     rw [lamportsAt_congr a.keys (commitAccounts_noop_account b _ o hnoop), hz1, hz2]

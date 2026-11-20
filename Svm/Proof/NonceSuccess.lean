@@ -173,7 +173,7 @@ theorem nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     (hsys : (b.get Pubkey.systemProgram).owner = Pubkey.nativeLoader)
     (hq : b.blockhashQueue.back?.isSome = true)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32) :
-    NonceSpent tx (((b.commit tx o).account key).getD emptyAccount) := by
+    NonceSpent tx (((b.commitAccounts tx.numSignatures o).account key).getD emptyAccount) := by
   obtain ⟨a', ha', suc⟩ := executeTxn_success ho herr
   rw [ha] at ha'
   cases ha'
@@ -225,10 +225,12 @@ theorem nonce_not_reused_after_success (b : SlotBank) (tx : Txn) (a a' : Admitte
     (hsys : (b.get Pubkey.systemProgram).owner = Pubkey.nativeLoader)
     (hq : b.blockhashQueue.back?.isSome = true)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
-    (ha' : admitTxn (b.commit tx o).toBank tx = .ok a') :
-    a'.nonce = none :=
-  nonce_single_use (bank' := (b.commit tx o).toBank) ha hn hkey
-    (nonce_txn_spent b tx a n key o ho ha hn hkey herr hgap hv hnat hsys hq hsize) ha'
+    {next : SlotBank} (hc : b.commit tx o = .ok next) (ha' : admitTxn next.toBank tx = .ok a') :
+    a'.nonce = none := by
+  apply nonce_single_use (bank' := next.toBank) ha hn hkey _ ha'
+  change NonceSpent tx ((next.account key).getD emptyAccount)
+  rw [commit_ok_accounts hc]
+  exact nonce_txn_spent b tx a n key o ho ha hn hkey herr hgap hv hnat hsys hq hsize
 
 /-! ## Every included nonce transaction -/
 
@@ -270,14 +272,16 @@ Hypotheses as for `nonce_txn_spent`. -/
 theorem nonce_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (key : Pubkey)
     (ha : admitTxn b.toBank tx = .ok a) (hn : a.nonce = some n)
     (hkey : tx.staticKeys[n.index]? = some key)
-    (hs : (executeTxn b.toBank tx).stage ≠ .rejected)
+    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next)
     (hgap : (executeTxn b.toBank tx).unmodelled = none)
     (hv : b.features.active .virtual_address_space_adjustments = false)
     (hnat : Pubkey.nativeLoader ∉ a.keys)
     (hsys : (b.get Pubkey.systemProgram).owner = Pubkey.nativeLoader)
     (hq : b.blockhashQueue.back?.isSome = true)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32) :
-    NonceSpent tx (((b.commit tx (executeTxn b.toBank tx)).account key).getD emptyAccount) := by
+    NonceSpent tx ((next.account key).getD emptyAccount) := by
+  rw [commit_ok_accounts hc]
+  have hs := commit_ok_not_rejected hc
   by_cases herr : (executeTxn b.toBank tx).error = none
   · exact nonce_txn_spent b tx a n key _ rfl ha hn hkey herr hgap hv hnat hsys hq hsize
   · have inc := executeTxn_included ha rfl hs
@@ -300,20 +304,20 @@ is spent. -/
 theorem nonce_txn_rejected_after (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (key : Pubkey)
     (ha : admitTxn b.toBank tx = .ok a) (hn : a.nonce = some n)
     (hkey : tx.staticKeys[n.index]? = some key)
-    (hs : (executeTxn b.toBank tx).stage ≠ .rejected)
+    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next)
     (hgap : (executeTxn b.toBank tx).unmodelled = none)
     (hv : b.features.active .virtual_address_space_adjustments = false)
     (hnat : Pubkey.nativeLoader ∉ a.keys)
     (hsys : (b.get Pubkey.systemProgram).owner = Pubkey.nativeLoader)
     (hq : b.blockhashQueue.back?.isSome = true)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32) :
-    (executeTxn (b.commit tx (executeTxn b.toBank tx)).toBank tx).stage = .rejected := by
+    (executeTxn next.toBank tx).stage = .rejected := by
   apply Classical.byContradiction
   intro hs'
   obtain ⟨a', ⟨ha', _, _⟩⟩ := executeTxn_admitted rfl hs'
-  have hspent := nonce_spent b tx a n key ha hn hkey hs hgap hv hnat hsys hq hsize
+  have hspent := nonce_spent b tx a n key ha hn hkey hc hgap hv hnat hsys hq hsize
   have hnone : a'.nonce = none :=
-    nonce_single_use (bank' := (b.commit tx (executeTxn b.toBank tx)).toBank) ha hn hkey hspent ha'
+    nonce_single_use (bank' := next.toBank) ha hn hkey hspent ha'
   -- Without a nonce the blockhash would have to be recent, and it is not.
   have hage' := (admitTxn_facts ha').age
   rw [hnone] at hage'
@@ -321,8 +325,7 @@ theorem nonce_txn_rejected_after (b : SlotBank) (tx : Txn) (a : Admitted) (n : N
   have hage := (admitTxn_facts ha).age
   rw [hn] at hage
   have hnot := checkAge_some_not_recent hage
-  have hqeq : (b.commit tx (executeTxn b.toBank tx)).toBank.blockhashQueue = b.toBank.blockhashQueue :=
-    commit_blockhashQueue b tx _
+  have hqeq : next.toBank.blockhashQueue = b.toBank.blockhashQueue := commit_blockhashQueue hc
   rw [hqeq, hnot] at hrec
   cases hrec
 

@@ -30,7 +30,7 @@ private theorem slots (v : SingleOwnerCall b tx a ix o.feePayerLamports) (succes
 theorem commit_receipt (v : SingleOwnerCall b tx a ix o.feePayerLamports) (success : a.Successful b.toBank tx o)
     (admitted : admitTxn b.toBank tx = .ok a) (ok : o.error = none) (live : b.Live)
     (receipt : v.call.Receipt o.after) :
-    Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commit tx o).programAccounts v.call.program)
+    Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program)
       v.call.program v.call.mint v.call.source.key v.call.destination.key v.call.amount.toNat := by
   obtain ⟨s, d⟩ := v.slots success admitted
   obtain ⟨sd, source, sframe, debit⟩ := receipt.source
@@ -57,7 +57,7 @@ theorem committed (v : SingleOwnerCall b tx a ix o.feePayerLamports)
     {inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
       Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program v.call.mint inventory) :
     o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
-    Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commit tx o).programAccounts v.call.program)
+    Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program)
       v.call.program v.call.mint v.call.source.key v.call.destination.key v.call.amount.toNat := by
   obtain ⟨a', found, success⟩ := executeTxn_success actual ok
   have same : a' = a := Except.ok.inj (found.symm.trans admitted)
@@ -82,9 +82,9 @@ theorem outcome (v : SingleOwnerCall b tx a ix o.feePayerLamports)
     {inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
       Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program v.call.mint inventory) :
     match o.error with
-    | some _ => (b.commit tx o).programAccounts v.call.program = b.programAccounts v.call.program
+    | some _ => (b.commitAccounts tx.numSignatures o).programAccounts v.call.program = b.programAccounts v.call.program
     | none => o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
-        Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commit tx o).programAccounts v.call.program)
+        Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program)
           v.call.program v.call.mint v.call.source.key v.call.destination.key v.call.amount.toNat := by
   cases err : o.error with
   | none => exact v.committed admitted actual err single live fuel enough supply
@@ -102,7 +102,7 @@ theorem preserves_supply (v : SingleOwnerCall b tx a ix o.feePayerLamports)
     {funds inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
       Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program v.call.mint funds)
     {mint : Pubkey} (old : Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program mint inventory) :
-    Ledger.SupplyAccounted ((b.commit tx o).programAccounts v.call.program) v.call.program mint
+    Ledger.SupplyAccounted ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program) v.call.program mint
       (AccountTable.insertKey (AccountTable.insertKey inventory v.call.source.key) v.call.destination.key) := by
   have result := v.outcome admitted actual single live fuel enough supply
   cases err : o.error with

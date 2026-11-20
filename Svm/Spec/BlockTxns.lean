@@ -17,14 +17,31 @@ not name (`SlotBank.commit_account`).
 
 namespace Svm
 
-/-- Execute the transactions of a block in order, each against the accounts
-the previous ones left. -/
-def executeBlockTxns (b : SlotBank) : List Txn → SlotBank × List TxnOutcome
-  | [] => (b, [])
-  | tx :: rest =>
+/-- Each transaction runs on the previous one's committed bank. The first
+inclusion error ends the block without a bank or a list of partial results. -/
+def executeBlockTxns (b : SlotBank) : List Txn → Except BlockError (SlotBank × List TxnOutcome)
+  | [] => .ok (b, [])
+  | tx :: rest => do
     let o := executeTxn b.toBank tx
-    let (b, os) := executeBlockTxns (b.commit tx o) rest
-    (b, o :: os)
+    let next ← b.commit tx o
+    let (last, os) ← executeBlockTxns next rest
+    return (last, o :: os)
+
+/-- Decompose a successful run without assuming that a failed step has a bank. -/
+theorem executeBlockTxns_cons_ok {b last : SlotBank} {tx : Txn} {rest : List Txn} {os : List TxnOutcome}
+    (h : executeBlockTxns b (tx :: rest) = .ok (last, os)) :
+    ∃ next tail, b.commit tx (executeTxn b.toBank tx) = .ok next ∧
+      executeBlockTxns next rest = .ok (last, tail) ∧ os = executeTxn b.toBank tx :: tail := by
+  cases hc : b.commit tx (executeTxn b.toBank tx) with
+  | error e => simp [executeBlockTxns, hc, bind, Except.bind] at h
+  | ok next =>
+    cases hr : executeBlockTxns next rest with
+    | error e => simp [executeBlockTxns, hc, hr, bind, Except.bind] at h
+    | ok p =>
+      obtain ⟨bank, tail⟩ := p
+      simp [executeBlockTxns, hc, hr, bind, Except.bind, pure, Except.pure] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨next, tail, rfl, hr, rfl⟩
 
 namespace SlotBank
 
@@ -103,16 +120,23 @@ theorem commitAccounts_account (b : SlotBank) (n : Nat) (o : TxnOutcome) (k : Pu
     · exact foldl_commitStep_account o k (fun i hi _ => hk (Array.mem_of_getElem? hi)) _ b
     · exact rollback_account b o k (fun h0 => hne 0 k h0 rfl) (fun n _ hn => hne n.index k hn rfl)
 
-/-- The same for `commit`, which also accounts for the transaction's cost. -/
+theorem commit_ok_not_rejected {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) : o.stage ≠ .rejected := by
+  intro h
+  simp [commit, h] at hc
+
+theorem commit_ok_accounts {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
+    (hc : b.commit tx o = .ok next) : next.account = (b.commitAccounts tx.numSignatures o).account := by
+  unfold commit at hc
+  split at hc <;> simp only [reduceCtorEq] at hc
+  split at hc <;> simp only [reduceCtorEq, Except.ok.injEq] at hc
+  subst next
+  split <;> rfl
+
+/-- The same for a successful `commit`. -/
 theorem commit_account (b : SlotBank) (tx : Txn) (o : TxnOutcome) (k : Pubkey)
-    (hk : k ∉ o.keys) : (b.commit tx o).account k = b.account k := by
-  unfold commit
-  split
-  · rfl
-  · simp only []
-    split
-    · split <;> exact commitAccounts_account b tx.numSignatures o k hk
-    · exact commitAccounts_account b tx.numSignatures o k hk
+    (hk : k ∉ o.keys) {next : SlotBank} (hc : b.commit tx o = .ok next) : next.account k = b.account k := by
+  rw [commit_ok_accounts hc, commitAccounts_account b tx.numSignatures o k hk]
 
 end SlotBank
 
@@ -210,16 +234,16 @@ end Stored
 
 /-- `executeBlockTxns` on a bank whose accounts are `w.lookup base`. -/
 def executeBlockTxnsFlat (base : Pubkey → Option Account) (w : Stored) (b : SlotBank) :
-    List Txn → SlotBank × List TxnOutcome
-  | [] => (b, [])
-  | tx :: rest =>
+    List Txn → Except BlockError (SlotBank × List TxnOutcome)
+  | [] => .ok (b, [])
+  | tx :: rest => do
     let o := executeTxn b.toBank tx
-    let b' := b.commit tx o
+    let b' ← b.commit tx o
     let w := o.keys.foldl (fun w k => w.insert k (b'.account k)) w
-    let (b'', os) := executeBlockTxnsFlat base w { b' with account := w.lookup base } rest
-    (b'', o :: os)
+    let (b'', os) ← executeBlockTxnsFlat base w { b' with account := w.lookup base } rest
+    return (b'', o :: os)
 
-def executeBlockTxnsFast (b : SlotBank) (txs : List Txn) : SlotBank × List TxnOutcome :=
+def executeBlockTxnsFast (b : SlotBank) (txs : List Txn) : Except BlockError (SlotBank × List TxnOutcome) :=
   executeBlockTxnsFlat b.account .empty b txs
 
 theorem executeBlockTxnsFlat_eq (base : Pubkey → Option Account) :
@@ -229,16 +253,21 @@ theorem executeBlockTxnsFlat_eq (base : Pubkey → Option Account) :
   | tx :: rest, w, b, hs, h => by
     simp only [executeBlockTxnsFlat, executeBlockTxns]
     let o := executeTxn b.toBank tx
-    let w' := o.keys.foldl (fun w k => w.insert k ((b.commit tx o).account k)) w
-    have hacc : w'.lookup base = (b.commit tx o).account := by
+    change (b.commit tx o >>= _) = (b.commit tx o >>= _)
+    cases hc : b.commit tx o
+    · rfl
+    rename_i next
+    simp only [bind, Except.bind]
+    let w' := o.keys.foldl (fun w k => w.insert k (next.account k)) w
+    have hacc : w'.lookup base = next.account := by
       funext k
       simp only [w', Stored.lookup, Stored.foldl_insert _ _ w hs]
       split
       · rfl
       · rename_i hk
-        rw [SlotBank.commit_account b tx o k hk, h]
+        rw [SlotBank.commit_account b tx o k hk hc, h]
         rfl
-    have hb : ({ b.commit tx o with account := w'.lookup base } : SlotBank) = b.commit tx o := by
+    have hb : ({ next with account := w'.lookup base } : SlotBank) = next := by
       rw [hacc]
     rw [executeBlockTxnsFlat_eq base rest w' _ (by rw [Stored.size_foldl_insert, hs]) rfl, hb]
 

@@ -181,8 +181,9 @@ a valid block built on a guarding bank every copy of the transaction ran
 on a durable nonce (`no_double_execution_outcomes`).  So a later copy of a
 committed transaction runs only if it is admitted on a durable nonce.
 The chain ends at the first slot of a new epoch, so nothing is claimed
-across an epoch boundary.  Hypotheses: the
-transaction's block fits its cost limits, and no block from its own on has
+across an epoch boundary. Only successful commits have successor banks:
+rejection and cost-limit failure end the block immediately. The replay
+theorem assumes no block from the transaction's own on has
 the transaction's blockhash as its hash (a hash collision otherwise).
 Blocks include their Alpenglow footers (`Block.footer`, applied by
 `executeBlock` between the transactions and the end of the slot); a footer
@@ -300,8 +301,8 @@ no later blockhash's durable nonce equals a spent one.  The gap and the
 steps to close it are written up at the top of
 `Svm/Proof/NonceSuccess.lean`.  No
 fixture exercises the status cache (Firedancer's harnesses run without
-one); `svm-test mainnet-dup` runs a real block with every transaction
-included twice and requires that no copy is executed (1552 copies in two
+one); `svm-test mainnet-dup` probes each transaction again against the
+bank immediately after its commit and requires every copy to be rejected (1552 copies in two
 blocks: 1394 rejected as already processed, 158 by their used nonce).
 Signatures are not verified: the first keys of a message are taken to have
 signed.
@@ -387,8 +388,11 @@ Feature arguments: a gate name enables it, `~name` enables it in half of the
 fixtures, `=mainnet` first replaces the fixture's set by the gates active on
 mainnet (`data/mainnet_features.json`), `=mainnet+` adds the pending ones.
 
-These are Firedancer-only oracles; being ordinary fixtures they can be run
-through Agave as well.  They found model bugs the public fixtures missed:
+The stored effects come from Firedancer. `scripts/check_generated.py` replays
+the original fixture inputs through both the Firedancer and Agave shared
+libraries, then checks each distinct set of effects with the Lean harness.
+Its per-suite report separates differing bytes, model mismatches, skipped
+cases, and validator failures. The generated suites found bugs the public fixtures missed:
 account updates were lost when writing a program's output back failed
 part-way, and the loader did not reject one account passed in two roles
 that it borrows at the same time.

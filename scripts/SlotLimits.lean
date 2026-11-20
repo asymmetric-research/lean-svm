@@ -59,7 +59,10 @@ def checkCase (v : Array Nat) : Bool := Id.run do
   let outcome : TxnOutcome := { stage := .executed, budget := { unitLimit := 1 } }
   for over in [:2] do
     let result := ({ bank with cost := { blockCost := blockLimit - 1 + over } }).commit tx outcome
-    if (!result.costExceeded) != (v[12 + over]! == 1) then return false
+    match result with
+    | .ok _ => if v[12 + over]! != 1 then return false
+    | .error .costLimit => if v[12 + over]! != 0 then return false
+    | .error _ => return false
   return true
 
 def main (args : List String) : IO UInt32 := do

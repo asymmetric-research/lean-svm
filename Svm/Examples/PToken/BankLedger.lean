@@ -68,15 +68,16 @@ abbrev BalancesAccounted (b : SlotBank) (quantities : Pubkey → Option U64) : P
 aliases, CPI, mapping mode or how far a program ran before failure. -/
 theorem failed_txn_accounts (bank : SlotBank) (tx : Txn)
     (failed : (executeTxn bank.toBank tx).error.isNone = false) :
-    (bank.commit tx (executeTxn bank.toBank tx)).programAccounts Pubkey.tokenProgram =
+    (bank.commitAccounts tx.numSignatures (executeTxn bank.toBank tx)).programAccounts Pubkey.tokenProgram =
       bank.programAccounts Pubkey.tokenProgram :=
   bank.failed_txn_preserves_program tx Pubkey.tokenProgram (by decide) failed
 
 theorem failed_txn_supply (bank : SlotBank) (tx : Txn) (mint : Pubkey) (inventory : Array Pubkey)
-    (failed : (executeTxn bank.toBank tx).error.isNone = false) :
-    SupplyAccounted ((bank.commit tx (executeTxn bank.toBank tx)).programAccounts Pubkey.tokenProgram)
+    (failed : (executeTxn bank.toBank tx).error.isNone = false)
+    {next : SlotBank} (hc : bank.commit tx (executeTxn bank.toBank tx) = .ok next) :
+    SupplyAccounted (next.programAccounts Pubkey.tokenProgram)
         Pubkey.tokenProgram mint inventory ↔
       SupplyAccounted (bank.programAccounts Pubkey.tokenProgram) Pubkey.tokenProgram mint inventory := by
-  rw [failed_txn_accounts bank tx failed]
+  rw [SlotBank.commit_ok_programAccounts hc, failed_txn_accounts bank tx failed]
 
 end Svm.Examples.PToken.Ledger

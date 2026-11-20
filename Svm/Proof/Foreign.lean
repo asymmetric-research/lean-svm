@@ -26,13 +26,13 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
     (ha : admitTxn b.toBank tx = .ok a)
     (i : Nat) (k : Pubkey) (hk : a.keys[i]? = some k) (hi : i ≠ 0)
     (hnonce : ∀ n, a.nonce = some n → n.index ≠ i) (hsys : k ≠ Pubkey.sysvarInstructions) :
-    (b.commit tx (executeTxn b.toBank tx)).account k = b.account k ∨
+    (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)).account k = b.account k ∨
     ∃ (env : ExecEnv) (t0 : TxnCtx) (cu fuel : Nat) (new : Account),
       env.features = b.features ∧ t0.keys = a.keys ∧ t0.accounts[i]? = some (b.get k) ∧
       (runInstructions env tx a.writable t0 cu 0 fuel).1.accounts[i]? = some new ∧
-      (b.commit tx (executeTxn b.toBank tx)).get k = if new.lamports = 0 then emptyAccount else new := by
+      (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)).get k = if new.lamports = 0 then emptyAccount else new := by
   by_cases hs : (executeTxn b.toBank tx).stage = .rejected
-  · left; rw [commit_rejected b tx hs]
+  · left; simp [commitAccounts, hs]
   by_cases herr : (executeTxn b.toBank tx).error = none
   · -- Succeeded: the account is what execution left, if it is writable.
     obtain ⟨a', ha', suc⟩ := executeTxn_success rfl herr
@@ -71,7 +71,7 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
     have inc := executeTxn_included ha rfl hs
     generalize executeTxn b.toBank tx = o at hs inc herr ⊢
     rcases inc.ending with ⟨hnoop, _, _, _⟩ | ⟨l, _, ⟨_, herr'⟩ | ⟨_, herr', _, _⟩⟩
-    · rw [commit_account_eq b tx o hs, commitAccounts_noop_account b _ o hnoop]
+    · rw [commitAccounts_noop_account b _ o hnoop]
     · -- The account is at position `i` only: not the fee payer's, not the nonce's.
       apply commit_failed_untouched b tx o k herr'
       · rw [inc.keys]
@@ -97,10 +97,13 @@ theorem commit_foreign (b : SlotBank) (tx : Txn) (a : Admitted)
     (i : Nat) (k : Pubkey) (hk : a.keys[i]? = some k) (hi : i ≠ 0)
     (hnonce : ∀ n, a.nonce = some n → n.index ≠ i)
     (hsys : k ≠ Pubkey.sysvarInstructions)
-    (hpos : (b.get k).lamports ≠ 0) (hown : (b.get k).owner ∉ a.keys) :
-    ((b.commit tx (executeTxn b.toBank tx)).get k).data = (b.get k).data ∧
-    ((b.commit tx (executeTxn b.toBank tx)).get k).owner = (b.get k).owner ∧
-    (b.get k).lamports ≤ ((b.commit tx (executeTxn b.toBank tx)).get k).lamports := by
+    (hpos : (b.get k).lamports ≠ 0) (hown : (b.get k).owner ∉ a.keys)
+    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next) :
+    (next.get k).data = (b.get k).data ∧ (next.get k).owner = (b.get k).owner ∧
+    (b.get k).lamports ≤ (next.get k).lamports := by
+  have post : next.get k = (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)).get k := by
+    simp only [get, commit_ok_accounts hc]
+  rw [post]
   rcases commit_get_cases b tx a ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, hf, hk0, hold, hnew, hget⟩
   · unfold get
     rw [h]
@@ -128,12 +131,15 @@ theorem commit_changed (b : SlotBank) (tx : Txn) (a : Admitted)
     (i : Nat) (k : Pubkey) (hk : a.keys[i]? = some k) (hi : i ≠ 0)
     (hnonce : ∀ n, a.nonce = some n → n.index ≠ i)
     (hsys : k ≠ Pubkey.sysvarInstructions) (hpos : (b.get k).lamports ≠ 0)
-    (hc : ((b.commit tx (executeTxn b.toBank tx)).get k).data ≠ (b.get k).data ∨
-          ((b.commit tx (executeTxn b.toBank tx)).get k).owner ≠ (b.get k).owner ∨
-          ((b.commit tx (executeTxn b.toBank tx)).get k).lamports < (b.get k).lamports) :
+    {next : SlotBank} (run : b.commit tx (executeTxn b.toBank tx) = .ok next)
+    (hc : (next.get k).data ≠ (b.get k).data ∨ (next.get k).owner ≠ (b.get k).owner ∨
+          (next.get k).lamports < (b.get k).lamports) :
     ∃ (t0 t' : TxnCtx) (cur : Account),
       t0.keys = a.keys ∧ t0.accounts[i]? = some (b.get k) ∧ StoreSteps t0 t' ∧
       t'.accounts[i]? = some cur ∧ t'.running = some cur.owner := by
+  have post : next.get k = (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)).get k := by
+    simp only [get, commit_ok_accounts run]
+  rw [post] at hc
   rcases commit_get_cases b tx a ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, hf, hk0, hold, hnew, hget⟩
   · exfalso
     unfold get at hc

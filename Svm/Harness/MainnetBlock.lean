@@ -200,7 +200,6 @@ def check (ctx side : ByteArray) (post : Option ByteArray := none) : Except Stri
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
   let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
   let mut errs : Array String := #[]
-  if !r.o.valid then errs := errs.push "the model rejects the block"
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
   if r.o.bank.capitalization ≠ s.capitalization then
@@ -311,7 +310,6 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
       pure { child with account := lookup, parentAccount := lookup
                         programLoader := programs.load setup.features }
   let r ← BlockTest.runSpec setup bank input (footer := s.footer)
-  if !r.o.valid then errs := errs.push "the model rejects the block"
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
   if r.o.bank.capitalization ≠ s.capitalization then
@@ -328,8 +326,8 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
   return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known, programs }
            errs, overlap, diverged }
 
-/-- Replay protection on a real block: run it with every transaction
-followed by a copy of itself.  A copy must not be executed: it is rejected
+/-- Probe a copy against each successive committed bank without inserting
+the copy into the real block. A copy must not be executed: it is rejected
 as already processed, or, for a transaction with a durable nonce, because
 its nonce has been used.  Returns the copies by outcome and the copies that
 were not rejected. -/
@@ -337,15 +335,19 @@ def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Arr
   let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
-  let setup := { setup with txns := setup.txns.foldl (fun acc x => (acc.push x).push x) #[]
-                            sigs := setup.sigs.foldl (fun acc x => (acc.push x).push x) #[] }
-  let r ← BlockTest.runSpec setup setup.bank input (footer := s.footer)
-  let results := r.o.results.toArray
+  let some prepared := setup.bank.prepare | throw (BlockTest.blockError .prepare)
+  let mut b := prepared
+  let mut over : BlockTest.Overrides := {}
   let mut counts : List (String × Nat) := []
   let mut bad : Array String := #[]
-  for i in [0:results.size / 2] do
-    let (some first, some copy) := (results[2 * i]?, results[2 * i + 1]?) | continue
-    if first.stage = TxnStage.rejected then continue
+  for (tx, i) in setup.txns.zipIdx do
+    let first := executeTxn b.toBank tx
+    if let some gap := first.unmodelled then throw s!"unmodelled: {gap}"
+    let next ← (b.commit tx first).mapError BlockTest.blockError
+    let (over', b') := BlockTest.rebase prepared.account over next first.keys
+    b := b'
+    over := over'
+    let copy := executeTxn b.toBank tx
     let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
       else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
     counts := match counts.find? (·.1 = what) with
@@ -382,7 +384,8 @@ def traceBlock (ctx side : ByteArray) (pre : Std.HashMap ByteArray (Array AcctSt
         some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size} owner {BlockTest.hex (got.owner.bytes.extract 0 8)}/{BlockTest.hex (a.owner.bytes.extract 0 8)}; {diffs.length} bytes differ, first off {off}: {BlockTest.hex (got.data.extract off (off + 32))} / {BlockTest.hex (data.extract off (off + 32))}; {(diffs.take 24).map fun j => (j, got.data.get! j, data.get! j)}"
       else none
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
-  let r ← BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)
+  let r ← (BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)).mapError
+    (Sum.elim id BlockTest.blockError)
   return r.trace
 
 end Svm.Harness.MainnetBlock

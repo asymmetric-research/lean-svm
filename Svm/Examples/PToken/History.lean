@@ -49,7 +49,7 @@ private theorem BalancesAccounted.of_view {b after : SlotBank} {quantities : Pub
 
 theorem CoveredTxn.preserves {b : SlotBank} {tx : Txn} {quantities : Pubkey → Option U64}
     (covered : CoveredTxn quantities b tx) (live : b.Live) (initial : BalancesAccounted b quantities) :
-    BalancesAccounted (b.commit tx (executeTxn b.toBank tx)) quantities := by
+    BalancesAccounted (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)) quantities := by
   cases covered with
   | failed err => exact initial.of_view (failed_txn_accounts b tx err)
   | batch calls admitted =>
@@ -82,10 +82,12 @@ theorem CoveredTxn.preserves {b : SlotBank} {tx : Txn} {quantities : Pubkey → 
 /-- The quantities are fixed once, at the initial bank. Execution derives
 the supply bound needed by each later transfer from the preceding commit. -/
 theorem executeBlockTxns_preserves {b : SlotBank} {txs : List Txn} {quantities : Pubkey → Option U64}
-    (covered : EveryTxn (CoveredTxn quantities) b txs) (live : b.Live) (initial : BalancesAccounted b quantities) :
-    BalancesAccounted (executeBlockTxns b txs).1 quantities := by
+    (covered : EveryTxn (CoveredTxn quantities) b txs) (live : b.Live) (initial : BalancesAccounted b quantities)
+    {last os} (run : executeBlockTxns b txs = .ok (last, os)) :
+    BalancesAccounted last quantities := by
   have result := covered.preserves (P := fun bank => bank.Live ∧ BalancesAccounted bank quantities) ⟨live, initial⟩
-    (fun bank tx h pre => ⟨pre.1.commit tx _, h.preserves pre.1 pre.2⟩)
+    (fun bank tx next h pre hc => ⟨pre.1.commit hc, (h.preserves pre.1 pre.2).of_view
+      (SlotBank.commit_ok_programAccounts hc _)⟩) run
   exact result.2
 
 end Svm.Examples.PToken.Ledger

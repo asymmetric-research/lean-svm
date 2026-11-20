@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Generate the Firedancer-only oracle fixtures the public test vectors lack
-# and run the model against them.
+# Generate fixtures with Firedancer and check their effects against both
+# validators and the model.
 #
-# usage: gen_oracles.sh <firedancer checkout> <test-vectors checkout> [out dir]
+# usage: AGAVE_SO=/path/to/libsolfuzz_agave.so gen_oracles.sh <firedancer checkout> <test-vectors checkout> [out dir]
 #
 # Takes a few hours.  Run it under a memory cap, for example
 #   systemd-run --user --scope -p MemoryMax=10G scripts/gen_oracles.sh ...
@@ -27,6 +27,9 @@ set -euo pipefail
 FD="$(cd "${1:?usage: gen_oracles.sh <firedancer> <test-vectors> [out]}" && pwd)"
 TV="$(cd "${2:?}" && pwd)"
 OUT="${3:-$HOME/.cache/svm-lean/generated}"
+agave=$(realpath "${AGAVE_SO:?set AGAVE_SO to the solfuzz-agave conformance library}")
+fd_so="$FD/$(make -s -C "$FD" --no-print-directory CC=clang objdir)/lib/libfd_exec_sol_compat.so"
+[[ -r "$agave" && -r "$fd_so" ]]
 here="$(cd "$(dirname "$0")/.." && pwd)"
 VAS=virtual_address_space_adjustments
 TXN_TEMPLATE=0020f0a611cb3456c2101c3fab7faa48b51ecfc7_420478.fix
@@ -98,20 +101,10 @@ $blk "$OUT/genblock2" 3000 2 ~custom_commission_collector ~relax_post_exec_min_b
 $blk "$OUT/genblock3" 1500 3 ~custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
 $blk "$OUT/genblock4" 1500 4 custom_commission_collector ~relax_post_exec_min_balance_check ~block_revenue_sharing
 t="$here/.lake/build/bin/svm-test"
-for d in genvote genvote2 genvote3 genvote4 genvote-mainnet; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
-for d in gentxn gentxn2; do "$t" txn "$OUT/$d" 2>&1 | tail -1; done
-"$t" syscall "$OUT/gencurve" 2>&1 | tail -1
-for d in gencurve-p256 gencurve-p256-2 gencurve-p256-3; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
-"$t" syscall "$OUT/gen-big-mod-exp" 2>&1 | tail -1
-for d in genblock genblock2 genblock3 genblock4; do "$t" block "$OUT/$d" 2>&1 | tail -1; done
 # Second slots: the model's state after each public block becomes the input
 # of a following block, which Firedancer executes.
 "$t" blockdump "$TV/block/fixtures" "$OUT/post-block"
 python3 "$here/tools/fd_oracle/gen_chain.py" "$FD" "$TV/block/fixtures" "$OUT/post-block" "$OUT/genchain" 1
-"$t" block "$OUT/genchain" 2>&1 | tail -1
 "$t" chain "$TV/block/fixtures" "$OUT/genchain" 2>&1 | tail -1
-for d in cpi-vas cpi-vas-dm gencpi-legacy gencpi-vas gencpi-vasdm gencpi-mainnet gencpi-mainnetp mainnet-syscall; do "$t" syscall "$OUT/$d" 2>&1 | tail -1; done
-for d in vmprog-vas vmprog-vas-dm genprog-legacy genprog-vas genprog-vasdm genloader \
-    genprog-mainnet genprog-mainnetp genloader-mainnet mainnet-vm-programs mainnet-system \
-    mainnet-bpf-loader-v3 mainnet-compute-budget mainnet-unknown mainnet-bpf-loader \
-    mainnet-bpf-loader-v2 mainnet-bpf-loader-v4; do "$t" instrfx "$OUT/$d" 2>&1 | tail -1; done
+python3 "$here/scripts/check_generated.py" "$OUT" "$fd_so" "$agave" \
+  "${REPORT_DIR:-${OUT%/}-report-$(date -u +%Y%m%dT%H%M%SZ)}"

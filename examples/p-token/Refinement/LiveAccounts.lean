@@ -74,7 +74,7 @@ theorem committed_live {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : Tx
     t.programKey? instr = some program → env.bpfTarget? (t.topLevelContext instr 0) instr = some (ready, false) →
     Call env (t.bpfTopLevel instr 0) instr op →
     a.keys[i]? = some left → a.keys[j]? = some right → a.writable[i]? = some true → a.writable[j]? = some true →
-    ∃ (l r : Account), (b.commit tx o).account left = some l ∧ (b.commit tx o).account right = some r ∧
+    ∃ (l r : Account), (b.commitAccounts tx.numSignatures o).account left = some l ∧ (b.commitAccounts tx.numSignatures o).account right = some r ∧
       l.lamports = (openingAccount b left).lamports ∧ r.lamports = (openingAccount b right).lamports ∧
       AccountedEffect op (right = left) (loadLE (openingAccount b left).data offsets.1 8)
         (loadLE (openingAccount b right).data offsets.2 8)

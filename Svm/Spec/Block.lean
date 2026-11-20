@@ -40,6 +40,14 @@ structure FeeRateGovernor where
   maxLamportsPerSignature : Nat
   burnPercent : Nat
 
+inductive BlockError where
+  | rejected
+  | costLimit
+  | prepare
+  | footer
+  | finalize
+  deriving Repr, DecidableEq
+
 /-- A bank: the state of the chain in one slot. -/
 structure SlotBank where
   features : FeatureSet
@@ -75,9 +83,6 @@ structure SlotBank where
   leaderStakes : Array VoteStake := #[]
   /-- Cost of the transactions of this slot. -/
   cost : CostTracker := {}
-  /-- A transaction did not fit in the block's cost limits: the block is
-  invalid. -/
-  costExceeded : Bool := false
   /-- The status cache: the transactions processed on this fork, by the
   blockhash they name, for the blockhashes still in the queue. -/
   processed : List (ByteArray × List Txn) := []
@@ -285,21 +290,20 @@ def commitAccounts (b : SlotBank) (numSignatures : Nat) (o : TxnOutcome) : SlotB
              executionFees := b.executionFees + o.signatureFee
              priorityFees := b.priorityFees + o.priorityFee }
 
-/-- Firedancer `fd_runtime_commit_txn` with its cost accounting: a
-transaction that is included must also fit in the block. -/
-def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : SlotBank :=
-  if o.stage = .rejected then b
+/-- Inclusion is atomic: only an includable outcome that fits in the slot
+has a successor bank. An included instruction failure still pays fees. -/
+def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : Except BlockError SlotBank :=
+  if o.stage = .rejected then .error .rejected
   else
-    let b := b.commitAccounts tx.numSignatures o
     let writable := (List.range o.keys.size).filterMap fun i =>
       if o.writable.getD i false then o.keys[i]? else none
     match b.cost.tryAdd b.features b.slotParams writable (txnCost b.features tx o) with
     | some cost =>
       -- A transaction with a durable nonce is not recorded: its nonce
       -- cannot be used again.
-      let b := { b with cost }
-      if o.nonce.isNone then b.recordProcessed tx else b
-    | none => { b with costExceeded := true }
+      let b := { b.commitAccounts tx.numSignatures o with cost }
+      .ok (if o.nonce.isNone then b.recordProcessed tx else b)
+    | none => .error .costLimit
 
 /-! ## Finalize -/
 

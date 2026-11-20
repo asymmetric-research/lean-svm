@@ -28,7 +28,7 @@ theorem SingleSelfCall.outcome {b : SlotBank} {tx : Txn} {a : Admitted} {o : Txn
     (actual : executeTxn b.toBank tx = o) (single : tx.instrs = #[ix]) (live : b.Live)
     (fuel : heapCost a.budget.heapSize + SelfPath.units v.call.amount ≤ a.budget.unitLimit)
     (enough : v.call.amount ≤ v.call.balance) :
-    (∀ program, program ≠ Pubkey.systemProgram → (b.commit tx o).programAccounts program = b.programAccounts program) ∧
+    (∀ program, program ≠ Pubkey.systemProgram → (b.commitAccounts tx.numSignatures o).programAccounts program = b.programAccounts program) ∧
     (o.error = none → o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-SelfPath.units v.call.amount) := by
   cases err : o.error with
   | some e =>

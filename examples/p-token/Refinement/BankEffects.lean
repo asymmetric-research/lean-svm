@@ -31,9 +31,9 @@ theorem stored_argument {b : SlotBank} {a : Admitted} {tx : Txn} {o : TxnOutcome
     let t := (a.instructionContext tx o.feePayerLamports).bpfTopLevel instr 0
     SerializedInput t sr instr → Effects op sr.buffer out amount →
     (∀ i x, t.instrAccount? instr i = some x → x.data.size ≤ maxPermittedDataLength) →
-    BoundedSlots instr → ∀ i, i < instr.accounts.size → BankArgument b (b.commit tx o) a tx ix t sr.buffer out i →
+    BoundedSlots instr → ∀ i, i < instr.accounts.size → BankArgument b (b.commitAccounts tx.numSignatures o) a tx ix t sr.buffer out i →
     ∀ key, a.keys[slotAt instr i]? = some key → a.writable[slotAt instr i]? = some true →
-    ∃ now, StoredArgument b (b.commit tx o) key sr.buffer out (ProofVM.Abi.account sr.buffer i) now ∧
+    ∃ now, StoredArgument b (b.commitAccounts tx.numSignatures o) key sr.buffer out (ProofVM.Abi.account sr.buffer i) now ∧
       (op.dataOnly sr.buffer → now.lamports =
         (if slotAt instr i = 0 then o.feePayerLamports else (openingAccount b key).lamports) % 2^64) ∧
       (slotAt instr i ≠ slotAt instr 0 → slotAt instr i ≠ slotAt instr op.lastEndpoint →
@@ -145,7 +145,7 @@ theorem committed_balances {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o 
     ∀ left right, a.keys[i]? = some left → a.keys[j]? = some right →
     a.writable[i]? = some true → a.writable[j]? = some true →
     offsets.1+8 ≤ (openingAccount b left).data.size → offsets.2+8 ≤ (openingAccount b right).data.size →
-    ∃ (l r : Account), (b.commit tx o).account left = l.stored? ∧ (b.commit tx o).account right = r.stored? ∧
+    ∃ (l r : Account), (b.commitAccounts tx.numSignatures o).account left = l.stored? ∧ (b.commitAccounts tx.numSignatures o).account right = r.stored? ∧
       BalanceEffect op (right = left) (loadLE (openingAccount b left).data offsets.1 8) (loadLE (openingAccount b right).data offsets.2 8)
         (loadLE l.data offsets.1 8) (loadLE r.data offsets.2 8) (loadLE ix.data 1 8) := by
   intro t env instr i j offsets prog selected call left right atL atR writeL writeR fitsL fitsR
@@ -178,7 +178,7 @@ theorem committed_frame {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : T
     Call env (t.bpfTopLevel instr 0) instr op → ∀ key,
     a.keys[0]? ≠ some key → a.keys[slotAt instr 0]? ≠ some key →
     a.keys[slotAt instr op.lastEndpoint]? ≠ some key → (openingAccount b key).lamports < 2^64 →
-    (b.commit tx o).account key = b.account key := by
+    (b.commitAccounts tx.numSignatures o).account key = b.account key := by
   intro t env instr prog selected call key notPayer notFirst notLast word
   obtain ⟨sr, last, _, _, layout, effects, bank, bounded, args⟩ := committed ran ok modeled admitted single prog selected call
   by_cases loaded : key ∈ a.keys

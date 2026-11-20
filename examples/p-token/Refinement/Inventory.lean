@@ -94,7 +94,7 @@ theorem committed_accounted {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o
     t.programKey? instr = some program → env.bpfTarget? (t.topLevelContext instr 0) instr = some (ready, false) →
     Call env (t.bpfTopLevel instr 0) instr op →
     a.keys[i]? = some left → a.keys[j]? = some right → a.writable[i]? = some true → a.writable[j]? = some true →
-    ∃ (l r : Account), (b.commit tx o).account left = l.stored? ∧ (b.commit tx o).account right = r.stored? ∧
+    ∃ (l r : Account), (b.commitAccounts tx.numSignatures o).account left = l.stored? ∧ (b.commitAccounts tx.numSignatures o).account right = r.stored? ∧
       AccountedEffect op (right = left) (loadLE (openingAccount b left).data offsets.1 8)
         (loadLE (openingAccount b right).data offsets.2 8)
         (loadLE l.data offsets.1 8) (loadLE r.data offsets.2 8) (loadLE ix.data 1 8) := by

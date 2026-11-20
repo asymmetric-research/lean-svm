@@ -316,11 +316,12 @@ the independent rollback theorem. [Checker and soundness theorem](../Svm/Example
 
 For a successful receipt, a proof of the net balance equation for a chosen
 `mint` and `address` takes four lines. Here `accepted` is the positive checker
-result, `live` and `initial` describe the starting bank, and `ok` says the
-actual transaction returned no error.
+result, `live` and `initial` describe the starting bank, `committed` names
+the bank returned by `SlotBank.commit`, and `ok` says the transaction
+returned no instruction error.
 
 ```lean
-have effects := checkTransferBatch_sound accepted live initial
+have effects := checkTransferBatch_sound accepted live initial committed
 dsimp only at effects
 rw [ok] at effects
 exact effects.balance mint address
@@ -330,7 +331,9 @@ exact effects.balance mint address
 
 `Ledger.executeBlockTxns_preserves` follows the real `executeBlockTxns`
 loop for any finite list. Each transaction runs against the bank produced by
-its predecessors. The list can mix the covered transfer batches, individual self-transfers or distinct-account
+its predecessors. The conclusion is about the bank of a successful block
+run; a rejected transaction or a cost-limit failure yields no final inventory.
+The list can mix the covered transfer batches, individual self-transfers or distinct-account
 transfers, and **any transaction that errors**, including a
 failure after earlier instructions have written accounts.
 
@@ -349,8 +352,9 @@ finalization and successful transactions with other instruction classes remain o
 
 ### Every failed transaction
 
-`Ledger.failed_txn_accounts` covers the real `executeTxn` followed by
-`SlotBank.commit`. For **any** transaction returning an error, the complete
+`Ledger.failed_txn_accounts` describes the account effects of `executeTxn`;
+`SlotBank.commit_ok_programAccounts` transfers them to the bank returned by
+a successful `SlotBank.commit`. For **any included** transaction returning an error, the complete
 set of token-program-owned accounts is identical at every bank address.
 This includes account existence, bytes, owner, executable flag and lamports.
 The theorem permits any instruction, account aliases, CPI or mapping mode.

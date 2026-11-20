@@ -66,8 +66,9 @@ def run (ctx side : ByteArray) : IO String := do
     let (r, e) ← timed fun _ => executeTxn bank tx
     let b0 := b
     let over0 := over
-    let ((over', b'), c) ← timed fun _ =>
-      BlockTest.rebase base over0 (b0.commit tx r) r.keys
+    let (res, c) ← timed fun _ =>
+      (b0.commit tx r).map fun next => BlockTest.rebase base over0 next r.keys
+    let (over', b') ← IO.ofExcept (res.mapError BlockTest.blockError)
     b := b'
     over := over'
     execNs := execNs + e
