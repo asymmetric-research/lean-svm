@@ -236,7 +236,7 @@ theorem bpf_of_topLevel_ok {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {cu 
   simp only [dispatched] at ok ⊢
   change _ ∧ _ = body.txn.accounts
   cases result : body.result with
-  | error e =>
+  | gap _ | error _ =>
     simp [result] at ok
   | ok u =>
     have accounts : body.txn.pop.1.accounts = body.txn.accounts := by

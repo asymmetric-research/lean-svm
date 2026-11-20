@@ -46,12 +46,12 @@ flavour: the seed slice, each seed, then the program id. -/
 def translatePdaInputs (seedsVaddr seedsCnt programIdVaddr : Nat) :
     SysM (Array ByteArray × ByteArray) := do
   let l ← sliceLd seedsVaddr 8 (satMul seedsCnt 16)
-  if seedsCnt > pdaSeedsMax then throw .syscall
+  if seedsCnt > pdaSeedsMax then fail .syscall
   let vecs ← readSlice l (seedsCnt * 16)
   let mut seeds : Array ByteArray := #[]
   for i in [0:seedsCnt] do
     let sz := u64At vecs (16 * i + 8)
-    if sz > pdaSeedMemMax then throw .syscall
+    if sz > pdaSeedMemMax then fail .syscall
     let sl ← sliceLd (u64At vecs (16 * i)) 1 sz
     seeds := seeds.push (← readSlice sl sz)
   let pl ← ld programIdVaddr 1 32
@@ -65,7 +65,7 @@ def createProgramAddress : Syscall := fun seedsVaddr seedsCnt pidVaddr out _ => 
   | none => setR0 1
   | some addr =>
     let [a] ← translateMut [{ vaddr := out, align := 1, sz := 32, isSlice := true }]
-      | throw .syscall
+      | fail .syscall
     writeSlice a addr
     setR0 0
 
@@ -81,7 +81,7 @@ def tryFindProgramAddress : Syscall := fun seedsVaddr seedsCnt pidVaddr out bump
       let [some b, a] ← translateMut
           [{ vaddr := bumpVaddr, align := 1, sz := 1, isSlice := false },
            { vaddr := out, align := 1, sz := 32, isSlice := true }]
-        | throw .syscall
+        | fail .syscall
       writeSlice a addr
       writeBytes b (ByteArray.mk #[bump])
       setR0 0

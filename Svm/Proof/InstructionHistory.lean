@@ -15,7 +15,7 @@ def EveryInstruction (env : ExecEnv) (tx : Txn) (writable : Array Bool)
     | none => True
     | some ix =>
       let out := executeTopLevel env t (tx.instrInfo writable ix) cu i
-      condition t cu i ix ∧ (out.unmodelled = none → out.result = .ok () →
+      condition t cu i ix ∧ (out.result = .ok () →
         EveryInstruction env tx writable condition out.txn out.cu (i+1) fuel)
 
 /-- Construct coverage from executable checks of individual instruction
@@ -34,18 +34,14 @@ def EveryInstruction.check? (env : ExecEnv) (tx : Txn) (writable : Array Bool)
       if last : fuel = 0 then
         return ⟨by subst fuel; simp [EveryInstruction, slot, current]⟩
       let out := executeTopLevel env t (tx.instrInfo writable ix) cu i
-      match gap : out.unmodelled, result : out.result with
-      | none, .ok () =>
+      match result : out.result with
+      | .ok () =>
         let ⟨rest⟩ ← EveryInstruction.check? env tx writable certify out.txn out.cu (i+1) fuel
-        return ⟨by simpa only [EveryInstruction, slot] using And.intro current (fun _ _ => rest)⟩
-      | some _, _ =>
+        return ⟨by simpa only [EveryInstruction, slot] using And.intro current (fun _ => rest)⟩
+      | .gap _ | .error _ =>
         return ⟨by
           simp only [EveryInstruction, slot]
-          exact ⟨current, fun h => by change out.unmodelled = none at h; rw [gap] at h; contradiction⟩⟩
-      | none, .error _ =>
-        return ⟨by
-          simp only [EveryInstruction, slot]
-          exact ⟨current, fun _ h => by change out.result = .ok () at h; rw [result] at h; contradiction⟩⟩
+          exact ⟨current, fun h => by change out.result = .ok () at h; rw [result] at h; contradiction⟩⟩
 
 /-- Extract an input property from each covered instruction at its own starting state. -/
 theorem EveryInstruction.imp {env : ExecEnv} {tx : Txn} {writable : Array Bool}
@@ -60,7 +56,7 @@ theorem EveryInstruction.imp {env : ExecEnv} {tx : Txn} {writable : Array Bool}
     | none => simp [EveryInstruction, slot]
     | some ix =>
       simp only [EveryInstruction, slot] at covered ⊢
-      exact ⟨implies _ _ _ _ covered.1, fun gap ok => ih (covered.2 gap ok)⟩
+      exact ⟨implies _ _ _ _ covered.1, fun ok => ih (covered.2 ok)⟩
 
 /-- If each covered instruction returns successfully and preserves the
 invariant, the actual loop finishes with it and reports neither an error nor
@@ -71,19 +67,19 @@ theorem EveryInstruction.preserves {env : ExecEnv} {tx : Txn} {writable : Array 
     (covered : EveryInstruction env tx writable condition t cu i fuel) (pre : P i t cu)
     (step : ∀ t cu i ix, tx.instrs[i]? = some ix → condition t cu i ix → P i t cu →
       let out := executeTopLevel env t (tx.instrInfo writable ix) cu i
-      out.unmodelled = none ∧ out.result = .ok () ∧ P (i+1) out.txn out.cu) :
+      out.result = .ok () ∧ P (i+1) out.txn out.cu) :
     let result := runInstructions env tx writable t cu i fuel
-    P (i+fuel) result.1 result.2.1 ∧ result.2.2.1 = none ∧ result.2.2.2 = none := by
+    P (i+fuel) result.txn result.cuLeft ∧ result.status = .ok () := by
   induction fuel generalizing t cu i with
-  | zero => exact ⟨pre, rfl, rfl⟩
+  | zero => exact ⟨pre, rfl⟩
   | succ fuel ih =>
     have room : i < tx.instrs.size := by omega
     let ix := tx.instrs[i]
     have slot : tx.instrs[i]? = some ix := by simp [ix, room]
     simp only [EveryInstruction, slot] at covered
-    obtain ⟨gap, ok, post⟩ := step t cu i ix slot covered.1 pre
-    simp only [runInstructions, slot, gap, ok]
+    obtain ⟨ok, post⟩ := step t cu i ix slot covered.1 pre
+    simp only [runInstructions, slot, ok]
     exact (show i + (fuel + 1) = (i+1) + fuel by omega) ▸
-      ih (by omega) (covered.2 gap ok) post
+      ih (by omega) (covered.2 ok) post
 
 end Svm

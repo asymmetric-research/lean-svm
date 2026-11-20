@@ -22,7 +22,7 @@ def secp256k1RecoverCost : Nat := 25000
 def secp256k1Recover : Syscall := fun hashAddr recoveryId sigAddr resultAddr _ => do
   charge secp256k1RecoverCost
   let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 64, isSlice := true }]
-    | throw .syscall
+    | fail .syscall
   let hash ← readBytes (← ld hashAddr 1 32) 32
   let sig ← readBytes (← ld sigAddr 1 64) 64
   if recoveryId ≥ 4 then setR0 2

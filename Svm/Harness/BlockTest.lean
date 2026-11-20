@@ -88,7 +88,6 @@ def setupCtxWith {α : Type} (input : Pb.Msg) (ownParent : Bool)
   let some queue := bankm.subs 1 | throw "bad blockhash queue"
   let some frg := bankm.sub 3 | throw "bad fee rate governor"
   let some txms := input.subs 1 | throw "bad txns"
-  let (txns, extra) ← readTxns txms
   let epochStakes ← readEpochStakes bankm
   -- The stakes of two epochs ago; only V4 vote states carry a collector
   -- and a block revenue commission.
@@ -123,12 +122,7 @@ def setupCtxWith {α : Type} (input : Pb.Msg) (ownParent : Bool)
       hardForks := if ownParent then [] else
         ((store Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map (loadLE ·.data 0 8) }
   if bank.lthash.size ≠ LtHash.size || bank.parentBankHash.size ≠ 32 then throw "bad parent hashes"
-  if bank.slot = 0 then throw "unmodelled: genesis slot"
-  if bank.epoch ≠ bank.parentEpoch then throw "unmodelled: new epoch"
-  if EpochSchedule.epochOf epochSchedule (bank.slot + 1) ≠ bank.epoch then
-    throw "unmodelled: feature activation before a new epoch"
-  if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
-    throw "unmodelled: partitioned epoch rewards"
+  let (txns, extra) ← readTxns txms
   return ({ bank, programs, txns, sigs := txms.map fun m => (m.bytesAll 4).getD 0 .empty, poh := bankm.bytes 10
             keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }, extra)
 
@@ -160,24 +154,23 @@ per-transaction `probe`; a dumped mainnet block runs through `runSpec`. -/
 def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool := true)
     (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
-    Except (String ⊕ BlockError) Run := do
+    Except (String ⊕ Halt BlockError) Run := do
   let { txns, sigs, poh, keys, leaderStakes, epochSchedule, .. } := setup
   -- The harness makes the bank its own parent, so lookup tables are read as
   -- the previous transaction left them, not as of the end of the parent
   -- slot.  The block is therefore run step by step here
   -- (`executeBlock` composes the same steps with a fixed parent state).
-  let some prepared := bank.prepare
-    | throw (.inr .prepare)
+  let prepared ← bank.prepareBlock.mapError Sum.inr
   let base := prepared.account
   let (b, results, trace, _) ← (txns.zipIdx).foldlM
       (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Stored.empty))
       fun (b, rs, tr, over) (tx, i) => do
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
-    let r := Exec.executeTxn setup.programs (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
+    let bank := if ownParent then { b.toBank with parentAccount := b.account } else b.toBank
+    let r ← (Exec.executeTxn setup.programs bank tx).mapError (Sum.inr ∘ Halt.gap)
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
-    if let some gap := r.unmodelled then throw (.inl s!"unmodelled: {gap}")
-    let next ← (b.commit tx r).mapError Sum.inr
+    let next ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
     let (over, b) := over.rebase base next r.keys
     -- Lamports are conserved by every included transaction
     -- (`Svm/Proof/Conservation.lean`).
@@ -195,26 +188,22 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
         else tr
       | none => tr
     return (b, rs.push r, tr, over)
-  let b ← match footer with
-    | none => pure b
-    | some f => match Alpenglow.apply b f with
-      | .error gap => throw (.inl s!"unmodelled: {gap}")
-      | .ok none => throw (.inr .footer)
-      | .ok (some b) => pure b
+  let some b ← (b.applyFooter footer).mapError (Sum.inr ∘ Halt.gap)
+    | throw (.inr (.failed .footer))
   let some (b, bankHash) := b.finalize poh
-    | throw (.inr .finalize)
+    | throw (.inr (.failed .finalize))
   return { out, o := { bank := b, bankHash, results := results.toList }
            keys, leaderStakes, epochSchedule, trace }
 
-def blockError : BlockError → String
-  | .rejected => "invalid block: rejected transaction"
-  | .costLimit => "invalid block: transaction exceeds slot cost limits"
-  | .prepare => "unmodelled: block not executable (malformed sysvars)"
-  | .footer => "unmodelled: block not executable (no clock for the footer)"
-  | .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
+def blockError : Halt BlockError → String
+  | .gap g => s!"unmodelled: {g}"
+  | .failed .rejected => "invalid block: rejected transaction"
+  | .failed .costLimit => "invalid block: transaction exceeds slot cost limits"
+  | .failed .prepare => "unmodelled: block not executable (malformed sysvars)"
+  | .failed .footer => "unmodelled: block not executable (no clock for the footer)"
+  | .failed .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
 
 def fromOutcome (setup : Setup) (out : Pb.Msg) (o : BlockOutcome) : Except String Run := do
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
   let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
   return { out, o, keys := setup.keys, leaderStakes := setup.leaderStakes
            epochSchedule := setup.epochSchedule, trace }
@@ -227,7 +216,7 @@ def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Fo
 
 def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
-    Except (String ⊕ BlockError) Run := do
+    Except (String ⊕ Halt BlockError) Run := do
   let setup ← (setupCtx input ownParent).mapError Sum.inl
   runBank setup setup.bank out ownParent footer probe
 
@@ -246,7 +235,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let (input, out) ← fixture bytes
   let r ← match runCtx input out with
     | .ok r => pure (some r)
-    | .error (.inr .rejected) | .error (.inr .costLimit) => pure none
+    | .error (.inr (.failed .rejected)) | .error (.inr (.failed .costLimit)) => pure none
     | .error e => throw (e.elim id blockError)
   let some { o, leaderStakes, epochSchedule, .. } := r
     | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
@@ -325,14 +314,11 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
   let result := Exec.executeBlocks cache { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
   let os? ← match result with
-    | .error .rejected | .error .costLimit => pure none
+    | .error (.failed .rejected) | .error (.failed .costLimit) => pure none
     | .error e => throw (blockError e)
     | .ok os => pure (some os)
   let some os := os? | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
   let some o := os.head? | throw "no outcome"
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
-  if EpochSchedule.epochOf r.epochSchedule (bankm.nat 4 + 1) ≠ o.bank.epoch then
-    throw "unmodelled: feature activation before a new epoch"
   let mut errs : Array String := #[]
   if out.bool 1 then return #["model accepted a block expected to fail"]
   if o.bank.capitalization ≠ out.nat 2 then

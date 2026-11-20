@@ -11,29 +11,33 @@ namespace Svm
 
 /-- Each transaction runs on the previous one's committed bank. The first
 inclusion error ends the block without a bank or a list of partial results. -/
-def executeBlockTxns (b : SlotBank) : List Txn → Except BlockError (SlotBank × List TxnOutcome)
+def executeBlockTxns (b : SlotBank) : List Txn → BlockResult (SlotBank × List TxnOutcome)
   | [] => .ok (b, [])
   | tx :: rest => do
-    let o := executeTxn b.toBank tx
-    let next ← b.commit tx o
+    let o ← (executeTxn b.toBank tx).mapError .gap
+    let next ← (b.commit tx o).mapError .failed
     let (last, os) ← executeBlockTxns next rest
     return (last, o :: os)
 
 /-- Decompose a successful run without assuming that a failed step has a bank. -/
 theorem executeBlockTxns_cons_ok {b last : SlotBank} {tx : Txn} {rest : List Txn} {os : List TxnOutcome}
     (h : executeBlockTxns b (tx :: rest) = .ok (last, os)) :
-    ∃ next tail, b.commit tx (executeTxn b.toBank tx) = .ok next ∧
-      executeBlockTxns next rest = .ok (last, tail) ∧ os = executeTxn b.toBank tx :: tail := by
-  cases hc : b.commit tx (executeTxn b.toBank tx) with
-  | error e => simp [executeBlockTxns, hc, bind, Except.bind] at h
-  | ok next =>
-    cases hr : executeBlockTxns next rest with
-    | error e => simp [executeBlockTxns, hc, hr, bind, Except.bind] at h
-    | ok p =>
-      obtain ⟨bank, tail⟩ := p
-      simp [executeBlockTxns, hc, hr, bind, Except.bind, pure, Except.pure] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨next, tail, rfl, hr, rfl⟩
+    ∃ o next tail, executeTxn b.toBank tx = .ok o ∧ b.commit tx o = .ok next ∧
+      executeBlockTxns next rest = .ok (last, tail) ∧ os = o :: tail := by
+  cases he : executeTxn b.toBank tx with
+  | error g => simp [executeBlockTxns, he, Except.mapError, bind, Except.bind] at h
+  | ok o =>
+    simp only [executeBlockTxns, he, Except.mapError, bind, Except.bind] at h
+    cases hc : b.commit tx o with
+    | error e => simp [hc] at h
+    | ok next =>
+      cases hr : executeBlockTxns next rest with
+      | error e => simp [hc, hr] at h
+      | ok p =>
+        obtain ⟨bank, tail⟩ := p
+        simp [hc, hr, pure, Except.pure] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨o, next, tail, rfl, hc, hr, rfl⟩
 
 namespace SlotBank
 

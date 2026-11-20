@@ -57,6 +57,6 @@ theorem Program.run_exit_observe {σ α : Type} {p : Program} {h : SyscallHandle
       split at ok
       · rename_i s'' e' handler
         exact (ih _ _ ok).trans (keeps _ _ _ _ _ (callsOnly_step calls step_) handler)
-      · contradiction
+      all_goals contradiction
 
 end Svm

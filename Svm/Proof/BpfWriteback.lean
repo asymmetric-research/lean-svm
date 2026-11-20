@@ -44,6 +44,9 @@ theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : 
     · simp [bpfExecute, serialized, fee, heap] at ok
     cases ran : run rp.program (syscallHandler env.features rp.program.memCfg invoke)
         (start env t instr rp sr cu) (context env t instr sr deprecated) with
+    | gap _ last ctx =>
+      unfold start context at ran
+      simp [bpfExecute, serialized, fee, heap, ran] at ok
     | fault f last ctx =>
       unfold start context at ran
       simp only [bpfExecute, serialized, fee, heap, ite_false, ran, Id.run, pure, bind] at ok
@@ -60,7 +63,7 @@ theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : 
         refine ⟨sr, last, ctx, serialized, ran, zero, ?_⟩
         rw [eq]
         simp only [bpfReturn, status, ne_eq, eq_self, not_true_eq_false, ite_false, Id.run, pure] at ok ⊢
-        exact Prod.ext ok rfl
+        exact Prod.ext (Completion.ofExcept_ok.mp ok) rfl
       · simp [bpfReturn, status] at ok
 
 /-- A successful main-executor call using the flat aligned ABI returns exactly

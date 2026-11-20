@@ -10,8 +10,8 @@ private def bank : SlotBank :=
     blockhashQueue := #[], feeRateGovernor := ⟨0, 0, 0, 0, 0⟩, lamportsPerSignature := 0,
     capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
 
-private def check (packets : List ByteArray) (want : WireBlockError) : IO Unit := do
-  match executeWireBlock bank ⟨packets, .empty, none⟩ with
+private def check (packets : List ByteArray) (want : WireBlockError) (b : SlotBank := bank) : IO Unit := do
+  match executeWireBlock b ⟨packets, .empty, none⟩ with
   | .ok _ => throw (IO.userError "unexpected successor bank")
   | .error e => unless e == want do throw (IO.userError s!"expected {repr want}, got {repr e}")
 
@@ -21,4 +21,11 @@ def main (args : List String) : IO Unit := do
   check [first, second] (.execution .prepare)
   check [first, bad, .empty] (.admission ⟨1, .invalidSignature⟩)
   check [first, second, .empty] (.admission ⟨2, .malformedPacket⟩)
-  IO.println "Wire block: typed first-error indices and post-admission execution error checked"
+  let genesis := {bank with slot := 0}
+  check [first, second] (.gap .genesis) genesis
+  check [first, bad] (.admission ⟨1, .invalidSignature⟩) genesis
+  let scheduled := {bank with epochSchedule := SlotBank.le 8 32 ++ SlotBank.zeros 25}
+  check [first] (.gap .newEpoch) {scheduled with slot := 32, parentSlot := 31}
+  check [first] (.gap .epochActivation) {scheduled with slot := 31, parentSlot := 30}
+  check [first] (.gap .partitionedRewards) (bank.setSysvar Pubkey.sysvarEpochRewards ((SlotBank.zeros 80).push 1))
+  IO.println "Wire block: indexed admission failures, execution errors and all four coverage gaps checked"

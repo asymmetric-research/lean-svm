@@ -50,16 +50,14 @@ def run (ctx side wire : ByteArray) : IO String := do
   let txns ← IO.ofExcept admitted
   let (parsed, parseNs) ← timed fun _ =>
     (do
-      let s ← MainnetBlock.parseSide side
+      let s ← MainnetBlock.replaySide side
       let setup ← MainnetBlock.withBls s (← BlockTest.setupCtx input false (fun _ => pure txns))
-      -- Look an account up so that building the table is counted here.
-      if (setup.bank.account Pubkey.sysvarClock).isNone then throw "no clock"
       pure (setup, s) : Except String (BlockTest.Setup × MainnetBlock.Side))
   let (setup, s) ← match parsed with
     | .ok x => pure x
     | .error e => throw (IO.userError e)
-  let (prepared?, prepareNs) ← timed fun _ => setup.bank.prepare
-  let some prepared := prepared? | throw (IO.userError "block not executable")
+  let (prepared, prepareNs) ← timed fun _ => setup.bank.prepareBlock
+  let prepared ← IO.ofExcept (prepared.mapError BlockTest.blockError)
   let mut b := prepared
   let base := prepared.account
   let mut over := Stored.empty
@@ -69,11 +67,12 @@ def run (ctx side wire : ByteArray) : IO String := do
   for tx in setup.txns, sig in setup.sigs do
     let bank := b.toBank
     let (r, e) ← timed fun _ => Exec.executeTxn setup.programs bank tx
+    let r ← IO.ofExcept (r.mapError fun g => BlockTest.blockError (.gap g))
     let b0 := b
     let over0 := over
     let (res, c) ← timed fun _ =>
       (b0.commit tx r).map fun next => over0.rebase base next r.keys
-    let (over', b') ← IO.ofExcept (res.mapError BlockTest.blockError)
+    let (over', b') ← IO.ofExcept (res.mapError (BlockTest.blockError ∘ Halt.failed))
     b := b'
     over := over'
     execNs := execNs + e
@@ -88,14 +87,11 @@ def run (ctx side wire : ByteArray) : IO String := do
        s!"\"programs\": {jsonList ((programs tx).map jsonStr)}"] ++ "}"
   let bTxns := b
   let (afterFooter, footerNs) ← timed fun _ =>
-    match s.footer with
-    | none => some bTxns
-    | some f => match Alpenglow.apply bTxns f with
-      | .ok (some x) => if x.lthash.size = 0 then some x else some x
-      | _ => none
-  let some afterFooter := afterFooter | throw (IO.userError "footer not applicable")
+    bTxns.applyFooter s.footer
+  let afterFooter ← IO.ofExcept (afterFooter.mapError fun g => BlockTest.blockError (.gap g))
+  let some afterFooter := afterFooter | throw (IO.userError (BlockTest.blockError (.failed .footer)))
   let (fin, finalizeNs) ← timed fun _ => afterFooter.finalize setup.poh
-  let some (_, bankHash) := fin | throw (IO.userError "block not finalizable")
+  let some (_, bankHash) := fin | throw (IO.userError (BlockTest.blockError (.failed .finalize)))
   let parseNs := parseNs + decodeNs
   let total := parseNs + verifyNs + prepareNs + execNs + commitNs + footerNs + finalizeNs
   return "{" ++ ", ".intercalate

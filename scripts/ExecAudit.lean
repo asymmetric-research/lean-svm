@@ -9,7 +9,7 @@ open Lean in
 run_cmd do
   let env ← getEnv
   let rules := (Compiler.CSimp.ext.getState env).map
-  let proofs := rules.fold (init := #[``Svm.Exec.executeBlock_eq, ``Svm.Exec.executeVerifiedBlock_eq,
+  let proofs := rules.fold (init := #[``Svm.Exec.executeTxn_eq, ``Svm.Exec.executeBlocks_eq, ``Svm.Exec.executeBlock_eq, ``Svm.Exec.executeVerifiedBlock_eq,
       ``Svm.Exec.wireBlock_eq_verified, ``Svm.Exec.ProgramCache.lookup_eq])
     fun names src rule => if `Svm |>.isPrefixOf src then names.push rule.thmName else names
   for name in proofs do

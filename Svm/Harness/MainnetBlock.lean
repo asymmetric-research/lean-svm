@@ -145,6 +145,12 @@ def parseSide (bytes : ByteArray) : Except String Side := do
   return { slot, bankHash, lthash, capitalization, footer := some footer, plan := some plan, post
            validators := table.map fun (vote, node, stake, bls, ok, _) => (vote, node, stake, bls, ok) }
 
+/-- Dump replay currently requires the footer sidecar inputs. -/
+def replaySide (bytes : ByteArray) : Except String Side := do
+  let s ← parseSide bytes
+  if s.footer.isNone then throw "unmodelled: block without footer"
+  return s
+
 /-- Give the stakes of the block context the BLS keys of the sidecar (the
 context does not carry them), after checking that both describe the same
 validators. -/
@@ -213,9 +219,8 @@ private def runChecked (setup : BlockTest.Setup) (a : SignedDump.Admitted) (bank
 /-- Run the model on a dumped block and compare with what Firedancer computed. -/
 private def checkUsing (run : Side → Pb.Msg → Except String BlockTest.Run)
     (ctx side : ByteArray) (post : Option ByteArray) : Except String (Array String) := do
-  let s ← parseSide side
+  let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  if s.footer.isNone then throw "unmodelled: block without footer"
   let r ← run s input
   let mut errs : Array String := #[]
   if r.o.bankHash ≠ s.bankHash then
@@ -299,9 +304,8 @@ def sameAccount (a b : Account) : Bool :=
 
 /-- Run the next dumped block on the chain (`none`: this is the first). -/
 def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
-  let s ← parseSide side
+  let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  if s.footer.isNone then throw "unmodelled: block without footer"
   let (setup, admitted) ← checkedSetup s input wire
   let mut errs : Array String := #[]
   let mut overlap := 0
@@ -356,22 +360,21 @@ as already processed, or, for a transaction with a durable nonce, because
 its nonce has been used.  Returns the copies by outcome and the copies that
 were not rejected. -/
 def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) × Array String) := do
-  let s ← parseSide side
+  let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
-  let some prepared := setup.bank.prepare | throw (BlockTest.blockError .prepare)
+  let prepared ← setup.bank.prepareBlock.mapError BlockTest.blockError
   let mut b := prepared
   let mut over := Stored.empty
   let mut counts : List (String × Nat) := []
   let mut bad : Array String := #[]
   for (tx, i) in setup.txns.zipIdx do
-    let first := Exec.executeTxn setup.programs b.toBank tx
-    if let some gap := first.unmodelled then throw s!"unmodelled: {gap}"
-    let next ← (b.commit tx first).mapError BlockTest.blockError
+    let first ← (Exec.executeTxn setup.programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
+    let next ← (b.commit tx first).mapError (BlockTest.blockError ∘ Halt.failed)
     let (over', b') := over.rebase prepared.account next first.keys
     b := b'
     over := over'
-    let copy := Exec.executeTxn setup.programs b.toBank tx
+    let copy ← (Exec.executeTxn setup.programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
     let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
       else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
     counts := match counts.find? (·.1 = what) with
@@ -392,7 +395,7 @@ def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState
 accounts with the pre-state Firedancer recorded for that transaction. -/
 def traceBlock (ctx side wire : ByteArray) (pre : Std.HashMap ByteArray (Array AcctState)) :
     Except String (Array String) := do
-  let s ← parseSide side
+  let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let probe (i : Nat) (sig : ByteArray) (b : SlotBank) : Array String :=
     match pre[sig]? with

@@ -44,16 +44,16 @@ end SlotBank
 /-- The status cache check: a transaction the bank has processed gets past
 rejection only if it was admitted with a durable nonce. -/
 theorem executeTxn_alreadyProcessed (bank : Bank) (tx : Txn)
-    (hp : bank.alreadyProcessed tx = true) (hs : (executeTxn bank tx).stage ≠ .rejected) :
+    (hp : bank.alreadyProcessed tx = true) {o : TxnOutcome} (run : executeTxn bank tx = .ok o) (hs : o.stage ≠ .rejected) :
     ∃ a, admitTxn bank tx = .ok a ∧ a.nonce.isSome = true := by
-  unfold executeTxn at hs
+  unfold executeTxn at run
   cases h : admitTxn bank tx with
-  | error o => simp [h] at hs
+  | error r => simp [h] at run; subst o; contradiction
   | ok a =>
     refine ⟨a, rfl, ?_⟩
-    simp only [h, hp, Bool.and_true] at hs
+    simp only [h, hp, Bool.and_true] at run
     cases hn : a.nonce with
-    | none => simp [hn] at hs
+    | none => simp [hn] at run; subst o; contradiction
     | some n => rfl
 
 namespace SlotBank
@@ -83,9 +83,9 @@ theorem commit_isProcessed {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
 /-- Replay protection: on a bank that has processed `tx`, executing `tx`
 again is rejected unless `tx` was admitted with a durable nonce. -/
 theorem replay_rejected (b : SlotBank) (tx : Txn) (hp : b.isProcessed tx = true)
-    (hs : (executeTxn b.toBank tx).stage ≠ .rejected) :
+    {o : TxnOutcome} (run : executeTxn b.toBank tx = .ok o) (hs : o.stage ≠ .rejected) :
     ∃ a, admitTxn b.toBank tx = .ok a ∧ a.nonce.isSome = true :=
-  executeTxn_alreadyProcessed b.toBank tx hp hs
+  executeTxn_alreadyProcessed b.toBank tx hp run hs
 
 end SlotBank
 

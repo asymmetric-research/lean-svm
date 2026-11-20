@@ -112,8 +112,6 @@ structure TxnOutcome where
   feePayerLamports : Nat := 0
   nonce : Option NonceInfo := none
   returnData : ReturnData := {}
-  /-- The first modelling gap reached, if any. -/
-  unmodelled : Option String := none
 
 /-- An account that does not exist. -/
 def emptyAccount : Account :=
@@ -310,19 +308,26 @@ def Txn.instrInfo (tx : Txn) (writable : Array Bool) (ix : CompiledInstr) : Inst
       { indexInTxn := idx, indexInCaller := idx, isWritable := writable.getD idx false
         isSigner := tx.isSigner idx } }
 
+/-- Scratch state and metering at the point the instruction loop stopped.
+Only a modelled status can be turned into a transaction outcome. -/
+structure InstructionRun where
+  txn : TxnCtx
+  cuLeft : Nat
+  status : Completion (Nat × InstrError)
+
 /-- Firedancer `fd_execute_txn`: run the instructions in order. -/
 def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnCtx) (cu : Nat) :
-    (i : Nat) → (fuel : Nat) → TxnCtx × Nat × Option (Nat × InstrError) × Option String
-  | _, 0 => (t, cu, none, none)
+    (i : Nat) → (fuel : Nat) → InstructionRun
+  | _, 0 => ⟨t, cu, .ok ()⟩
   | i, fuel + 1 =>
     match tx.instrs[i]? with
-    | none => (t, cu, none, none)
+    | none => ⟨t, cu, .ok ()⟩
     | some ix =>
       let o := executeTopLevel env t (tx.instrInfo writable ix) cu i
-      match o.unmodelled, o.result with
-      | some gap, _ => (o.txn, o.cu, none, some gap)
-      | none, .error e => (o.txn, o.cu, some (i, e), none)
-      | none, .ok () => runInstructions env tx writable o.txn o.cu (i + 1) fuel
+      match o.result with
+      | .gap g => ⟨o.txn, o.cu, .gap g⟩
+      | .error e => ⟨o.txn, o.cu, .error (i, e)⟩
+      | .ok () => runInstructions env tx writable o.txn o.cu (i + 1) fuel
 
 /-- A transaction that may be included: what the checks up to its age
 established. -/
@@ -399,7 +404,7 @@ def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account
     alpenglowMigrationSlot := Vote.migrationSlot bank.account }
 
 /-- An admitted transaction pays its fee, loads its accounts and runs. -/
-def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
+def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutcome :=
   let rent := a.rent
   let keys := a.keys
   let writable := a.writable
@@ -415,9 +420,9 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
             (min (signatureFee + priorityFee) (2 ^ 64 - 1)) else .error .accountNotFound) with
   | .error e =>
     if bank.features.active .relax_fee_payer_constraint && nonce.isNone then
-      { base with stage := .noop, error := some e, computeUnitsLeft := 0
-                  loadedAccountsDataSize := budget.loadedAccountsDataSizeLimit }
-    else { base with error := some e }
+      .ok { base with stage := .noop, error := some e, computeUnitsLeft := 0
+                      loadedAccountsDataSize := budget.loadedAccountsDataSizeLimit }
+    else .ok { base with error := some e }
   | .ok feePayerLamports =>
     let paid : TxnOutcome := { base with signatureFee, priorityFee, feePayerLamports, nonce }
     -- Loading.
@@ -434,35 +439,34 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=
         else feePayer.data.size + (match nonce with
           | some n => if n.index ≠ 0 then (before[n.index]?.map (·.data.size)).getD 0 else 0
           | none => 0)
-      { paid with stage := .feesOnly, error := some e, loadedAccountsDataSize := size }
+      .ok { paid with stage := .feesOnly, error := some e, loadedAccountsDataSize := size }
     | .ok _ =>
       -- Execution.
       let env := a.executionEnv bank start.accounts
       let res := runInstructions env tx writable start budget.unitLimit 0 tx.instrs.size
       let ran : TxnOutcome :=
-        { paid with stage := .executed, after := res.1.accounts, computeUnitsLeft := res.2.1
-                    loadedAccountsDataSize := load.1, returnData := res.1.returnData
-                    unmodelled := res.2.2.2 }
-      match res.2.2.1 with
-      | some (i, e) => { ran with error := some (.instructionError i e) }
-      | none =>
-        match checkAfter bank rent keys writable before res.1.accounts feePayerLamports with
-        | .error e => { ran with error := some e }
-        | .ok () => ran
+        { paid with stage := .executed, after := res.txn.accounts, computeUnitsLeft := res.cuLeft
+                    loadedAccountsDataSize := load.1, returnData := res.txn.returnData }
+      match res.status with
+      | .gap g => .error g
+      | .error (i, e) => .ok { ran with error := some (.instructionError i e) }
+      | .ok () =>
+        match checkAfter bank rent keys writable before res.txn.accounts feePayerLamports with
+        | .error e => .ok { ran with error := some e }
+        | .ok () => .ok ran
 
 /-- Firedancer `fd_runtime_prepare_and_execute_txn`. -/
-def executeTxn (bank : Bank) (tx : Txn) : TxnOutcome :=
+def executeTxn (bank : Bank) (tx : Txn) : Except Gap TxnOutcome :=
   match admitTxn bank tx with
-  | .error o => { o with stage := .rejected }
+  | .error o => .ok { o with stage := .rejected }
   | .ok a =>
     -- Status cache (Firedancer `fd_executor_check_status_cache`).
     if a.nonce.isNone && bank.alreadyProcessed tx then
-      { a.base with stage := .rejected, error := some .alreadyProcessed }
-    else
+      .ok { a.base with stage := .rejected, error := some .alreadyProcessed }
+    else do
       -- The outcome is about the accounts admission established, and
       -- carries the nonce found there unless the transaction is rejected.
-      let o := executeAdmitted bank tx a
-      { o with keys := a.keys, before := a.before
-               nonce := if o.stage = .rejected then none else a.nonce }
+      let o ← executeAdmitted bank tx a
+      return { o with keys := a.keys, before := a.before, nonce := if o.stage = .rejected then none else a.nonce }
 
 end Svm

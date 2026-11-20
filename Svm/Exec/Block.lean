@@ -123,11 +123,11 @@ theorem Stored.rebase_eq {b next : SlotBank} {tx : Txn} {o : TxnOutcome} (hc : b
 
 /-- `executeBlockTxns` on a bank whose accounts are `w.lookup base`. -/
 def executeBlockTxnsFlat (cache : Exec.ProgramCache) (base : Pubkey → Option Account) (w : Stored) (b : SlotBank) :
-    List Txn → Except BlockError (SlotBank × List TxnOutcome)
+    List Txn → BlockResult (SlotBank × List TxnOutcome)
   | [] => .ok (b, [])
   | tx :: rest => do
-    let o := Exec.executeTxn cache b.toBank tx
-    let b' ← b.commit tx o
+    let o ← (Exec.executeTxn cache b.toBank tx).mapError .gap
+    let b' ← (b.commit tx o).mapError .failed
     let (w, b') := w.rebase base b' o.keys
     let (b'', os) ← executeBlockTxnsFlat cache base w b' rest
     return (b'', o :: os)
@@ -138,15 +138,17 @@ theorem executeBlockTxnsFlat_eq (cache : Exec.ProgramCache) (base : Pubkey → O
   | [], _, _, _, _ => rfl
   | tx :: rest, w, b, hs, h => by
     simp only [executeBlockTxnsFlat, executeBlockTxns, Exec.executeTxn_eq]
-    let o := executeTxn b.toBank tx
-    change (b.commit tx o >>= _) = (b.commit tx o >>= _)
-    cases hc : b.commit tx o
-    · rfl
-    rename_i next
-    simp only [bind, Except.bind]
-    let pair := w.rebase base next o.keys
-    rw [executeBlockTxnsFlat_eq cache base rest pair.1 pair.2 (by simp only [pair, Stored.rebase, Stored.size_foldl_insert, hs]) rfl,
-      Stored.rebase_eq hc base w hs h]
+    cases he : executeTxn b.toBank tx with
+    | error g => rfl
+    | ok o =>
+      change ((b.commit tx o).mapError Halt.failed >>= _) = ((b.commit tx o).mapError Halt.failed >>= _)
+      cases hc : b.commit tx o
+      · rfl
+      rename_i next
+      simp only [Except.mapError, bind, Except.bind]
+      let pair := w.rebase base next o.keys
+      rw [executeBlockTxnsFlat_eq cache base rest pair.1 pair.2 (by simp only [pair, Stored.rebase, Stored.size_foldl_insert, hs]) rfl,
+        Stored.rebase_eq hc base w hs h]
 
 namespace Exec
 
@@ -182,7 +184,7 @@ No assumption about its origin or the cache is needed for the equality. -/
 theorem wireBlock_eq_verified {rs} (c : ProgramCache) (bank : SlotBank) (vs : Wire.VerifiedPackets rs)
     (hash : ByteArray) (footer : Option Footer) :
     Svm.executeWireBlock bank ⟨rs, hash, footer⟩ =
-      (Exec.executeVerifiedBlock c bank vs hash footer).mapError .execution := by
+      (Exec.executeVerifiedBlock c bank vs hash footer).mapError .ofExecution := by
   rw [executeVerifiedBlock_eq]
   exact Svm.executeWireBlock_of_verified (vs.verifyPackets_eq 0)
 
@@ -193,14 +195,11 @@ def blockFast (b : SlotBank) := Exec.executeBlock ⟨b.features, {}⟩ b
   simp only [blockFast, executeBlock_eq]
 
 def executeBlocks (cache : ProgramCache) (b : SlotBank) (bankHash : ByteArray) :
-    List (Nat × Block) → Except BlockError (List BlockOutcome)
+    List (Nat × Block) → BlockResult (List BlockOutcome)
   | [] => .ok []
   | (slot, blk) :: rest => do
     let c := b.child bankHash slot
-    if c.epoch ≠ c.parentEpoch then
-      return [{ bank := c, bankHash, results := [], unmodelled := some "new epoch" }]
     let o ← Exec.executeBlock cache c blk
-    if o.unmodelled.isSome then return [o]
     let os ← executeBlocks cache o.bank o.bankHash rest
     return o :: os
 

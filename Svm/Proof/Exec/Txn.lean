@@ -17,7 +17,7 @@ theorem runInstructions_keeps (env : ExecEnv) (hG : AccountInv (SystemWrite (Sys
     (hm : MemSafe G env.features) (tx : Txn)
     (writable : Array Bool) (S : List InstrFrame) :
     ∀ (fuel : Nat) (t : TxnCtx) (cu i : Nat), Framed G S t →
-      Framed G S (runInstructions env tx writable t cu i fuel).1 := by
+      Framed G S (runInstructions env tx writable t cu i fuel).txn := by
   intro fuel
   induction fuel with
   | zero => intro t cu i h; unfold runInstructions; exact h
@@ -43,18 +43,19 @@ theorem size_inv (W : StoreRule) (n : Nat) : AccountInv W (fun t => t.accounts.s
 
 /-- Execution returns as many accounts as it was given. -/
 theorem runInstructions_size (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnCtx)
-    (cu i fuel : Nat) : (runInstructions env tx writable t cu i fuel).1.accounts.size = t.accounts.size :=
+    (cu i fuel : Nat) : (runInstructions env tx writable t cu i fuel).txn.accounts.size = t.accounts.size :=
   (runInstructions_keeps env (size_inv _ t.accounts.size) (Or.inr (size_anyStore _)) tx writable t.stack
     fuel t cu i ⟨rfl, rfl⟩).1
 
 /-- A transaction that ran has as many accounts after as before. -/
 theorem executeAdmitted_after_size (bank : Bank) (tx : Txn) (a : Admitted)
     (hbase : a.base.stage = .rejected) :
-    (executeAdmitted bank tx a).stage = .executed →
-      (executeAdmitted bank tx a).after.size = a.before.size := by
-  unfold executeAdmitted
-  simp only []
-  repeat' split
+    ∀ {o}, executeAdmitted bank tx a = .ok o → o.stage = .executed → o.after.size = a.before.size := by
+  intro o run
+  unfold executeAdmitted at run
+  simp only [] at run
+  repeat' split at run
+  all_goals cases run
   all_goals first
     | (intro hs; simp [hbase] at hs; done)
     | (intro _; simp [runInstructions_size, Admitted.instructionContext])
@@ -82,7 +83,7 @@ Assumes that `virtual_address_space_adjustments` is not active. -/
 theorem runInstructions_steps (env : ExecEnv)
     (hv : env.features.active .virtual_address_space_adjustments = false) (tx : Txn)
     (writable : Array Bool) (t : TxnCtx) (cu i fuel : Nat) :
-    StoreSteps t (runInstructions env tx writable t cu i fuel).1 :=
+    StoreSteps t (runInstructions env tx writable t cu i fuel).txn :=
   (runInstructions_keeps env (storeSteps_inv _ t) (Or.inl hv) tx writable t.stack fuel t cu i
     ⟨.refl, rfl⟩).1
 
@@ -173,7 +174,7 @@ memory and the statement needs a property of the VM. -/
 theorem runInstructions_foreign (env : ExecEnv)
     (hv : env.features.active .virtual_address_space_adjustments = false) (tx : Txn)
     (writable : Array Bool) (t : TxnCtx) (cu i fuel : Nat) :
-    ForeignKept t (runInstructions env tx writable t cu i fuel).1 :=
+    ForeignKept t (runInstructions env tx writable t cu i fuel).txn :=
   (runInstructions_keeps env (foreignKept_inv _ t) (Or.inl hv) tx writable t.stack fuel t cu i
     ⟨⟨rfl, rfl, fun _ _ _ ho hn _ _ => by rw [ho] at hn; cases hn; exact ⟨rfl, rfl, Nat.le_refl _⟩⟩,
       rfl⟩).1

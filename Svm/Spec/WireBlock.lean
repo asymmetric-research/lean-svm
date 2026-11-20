@@ -59,7 +59,12 @@ structure WireBlock where
 inductive WireBlockError where
   | admission (failure : Wire.AdmissionError)
   | execution (failure : BlockError)
+  | gap (reason : Gap)
   deriving DecidableEq, Repr
+
+def WireBlockError.ofExecution : Halt BlockError → WireBlockError
+  | .failed e => .execution e
+  | .gap g => .gap g
 
 def executeVerifiedBlock {rs} (bank : SlotBank) (vs : Wire.VerifiedPackets rs)
     (blockhash : ByteArray) (footer : Option Footer) :=
@@ -67,13 +72,13 @@ def executeVerifiedBlock {rs} (bank : SlotBank) (vs : Wire.VerifiedPackets rs)
 
 def executeWireBlock (bank : SlotBank) (blk : WireBlock) : Except WireBlockError BlockOutcome := do
   let vs ← (Wire.verifyPackets blk.packets).mapError .admission
-  (executeVerifiedBlock bank vs blk.blockhash blk.footer).mapError .execution
+  (executeVerifiedBlock bank vs blk.blockhash blk.footer).mapError .ofExecution
 
 /-- Admission and execution may be performed in two phases (e.g. to compare
 the authenticated messages to a dump), without a second signature check. -/
 theorem executeWireBlock_of_verified {bank blk vs} (h : Wire.verifyPackets blk.packets = .ok vs) :
     executeWireBlock bank blk =
-      (executeVerifiedBlock bank vs blk.blockhash blk.footer).mapError .execution := by
+      (executeVerifiedBlock bank vs blk.blockhash blk.footer).mapError .ofExecution := by
   simp [executeWireBlock, h, Except.mapError, bind, Except.bind]
 
 /-- Success is execution of exactly the authenticated projection. At each

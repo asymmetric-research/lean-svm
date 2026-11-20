@@ -124,7 +124,7 @@ inductive Opened where
   | state (a : Account) (s : VoteState)
   /-- The account is no initialized vote account; the signer is skipped. -/
   | skip
-  | gap (what : String)
+  | gap (what : Gap)
 
 /-- Firedancer `vote_account_open`. -/
 def openVote (b : SlotBank) (key : Pubkey) : Opened :=
@@ -132,14 +132,14 @@ def openVote (b : SlotBank) (key : Pubkey) : Opened :=
   | none => .skip
   | some a =>
     if a.owner ≠ Pubkey.voteProgram then .skip
-    else if a.data.size = Vote.stateV5Size then .gap "V5 vote state in a footer"
+    else if a.data.size = Vote.stateV5Size then .gap .footerVoteV5
     else if a.data.size ≠ Vote.stateV4Size then
-      if a.data.size = 3731 || a.data.size = 3762 then .gap "legacy vote state in a footer" else .skip
+      if a.data.size = 3731 || a.data.size = 3762 then .gap .footerLegacyVote else .skip
     else match Vote.decode key a.data with
       | some (.current s) => .state a s
       | some .uninitialized | none => .skip
-      | some (.legacy _) => .gap "legacy vote state in a footer"
-      | some .v5 => .gap "V5 vote state in a footer"
+      | some (.legacy _) => .gap .footerLegacyVote
+      | some .v5 => .gap .footerVoteV5
 
 /-- Firedancer `vote_account_store`. -/
 def storeVote (b : SlotBank) (key : Pubkey) (a : Account) (s : VoteState) : SlotBank :=
@@ -179,7 +179,7 @@ def applyClock (b : SlotBank) (f : Footer) : Option SlotBank := do
 /-- Firedancer `fd_alpenglow_rewards_apply`: every signer's vote account
 but the leader's, then the leader's, which also collects its share of each
 reward. -/
-def applyRewards (b : SlotBank) (f : FooterPlan) : Except String SlotBank := do
+def applyRewards (b : SlotBank) (f : FooterPlan) : Except Gap SlotBank := do
   let epoch := b.epoch
   let rewardSigners := (f.reward.map (·.signers)).getD []
   let finalSigners := (f.final.map (·.signers)).getD []
@@ -280,14 +280,14 @@ def signersOf (validators : Array VoteStake) (ranks : List Nat) : List (Pubkey �
 
 /-- Firedancer `fd_alpenglow_rewards_plan`.  `none`: the footer is invalid.
 An error names a modelling gap. -/
-def plan (b : SlotBank) (f : Footer) : Except String (Option FooterPlan) := do
-  let some leader := b.leader | throw "no leader for the footer"
+def plan (b : SlotBank) (f : Footer) : Except Gap (Option FooterPlan) := do
+  let some leader := b.leader | throw .footerLeader
   -- The validator set of the epoch is the one its leader schedule is drawn
   -- from.
   let validators := ranked b.leaderStakes
   let sameEpoch (c : Cert) : Bool := EpochSchedule.epochOf b.epochSchedule c.slot = b.epoch
   if (f.final.map sameEpoch) == some false then
-    throw "finalization certificate for a slot of an earlier epoch"
+    throw .footerFinalEpoch
   let reward ← match f.reward with
     | none => pure (some none)
     | some c =>
@@ -299,7 +299,7 @@ def plan (b : SlotBank) (f : Footer) : Except String (Option FooterPlan) := do
           | none => pure none
           | some (maxReward, slotsPerEpoch) =>
             if !sameEpoch c then
-              throw "reward certificate for a slot of an earlier epoch"
+              throw .footerRewardEpoch
             let totalStake := b.leaderStakes.foldl (· + ·.stake) 0
             if totalStake = 0 then pure none
             else pure (some (some
@@ -316,7 +316,7 @@ def plan (b : SlotBank) (f : Footer) : Except String (Option FooterPlan) := do
 /-- Firedancer `apply_footer` without certificate verification.  An error
 names a modelling gap; `none` is a footer the bank cannot apply (no usable
 clock, or an invalid reward certificate). -/
-def apply (b : SlotBank) (f : Footer) : Except String (Option SlotBank) := do
+def apply (b : SlotBank) (f : Footer) : Except Gap (Option SlotBank) := do
   match applyClock b f with
   | none => return none
   | some b =>

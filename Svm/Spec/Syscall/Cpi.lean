@@ -88,7 +88,7 @@ end CpiAbi
 def pubkeyOf (b : ByteArray) : SysM Pubkey :=
   match Pubkey.ofBytes? b with
   | some k => pure k
-  | none => throw .syscall
+  | none => fail .syscall
 
 def readPubkey (l : Loc) : SysM Pubkey := do pubkeyOf (← readBytes l 32)
 
@@ -101,7 +101,7 @@ def storeU64 (l : Loc) (v : Nat) : SysM Unit := do
 def liftTxn (f : TxnCtx → Except InstrError TxnCtx) : SysM Unit := do
   match f (← getCtx).txn with
   | .ok t => modifyCtx fun c => { c with txn := t }
-  | .error e => throw (.instr e)
+  | .error e => fail (.instr e)
 
 /-! ## The instruction to invoke -/
 
@@ -119,8 +119,8 @@ def translateInstruction (abi : CpiAbi) (va : Nat) : SysM CpiInstr := do
     | .rust => pubkeyOf (raw.extract 48 80)
   let metasLoc ← sliceLd metasAddr abi.metaAlign (satMul metasCnt abi.metaSize)
   let dataLoc ← sliceLd dataAddr 1 dataLen
-  if metasCnt > maxInstrAccounts then throw .syscall
-  if dataLen > maxCpiInstrDataLen then throw .syscall
+  if metasCnt > maxInstrAccounts then fail .syscall
+  if dataLen > maxCpiInstrDataLen then fail .syscall
   charge (satAdd (dataLen / cpiBytesPerUnit)
     (satMul metasCnt accountMetaByteSize / cpiBytesPerUnit))
   let rawMetas ← readSlice metasLoc (metasCnt * abi.metaSize)
@@ -131,7 +131,7 @@ def translateInstruction (abi : CpiAbi) (va : Nat) : SysM CpiInstr := do
     let (isWritable, isSigner) : UInt8 × UInt8 := match abi with
       | .c => (rawMetas.get! (off + 8), rawMetas.get! (off + 9))
       | .rust => (rawMetas.get! (off + 33), rawMetas.get! (off + 32))
-    if isSigner > 1 || isWritable > 1 then throw (.instr .invalidArgument)
+    if isSigner > 1 || isWritable > 1 then fail (.instr .invalidArgument)
     let key ← match abi with
       | .c => do readPubkey (← ld (u64At rawMetas off) 1 32)
       | .rust => pubkeyOf (rawMetas.extract off (off + 32))
@@ -144,22 +144,22 @@ invalid seed list is an error. -/
 def translateSigners (seedsVa cnt : Nat) (callerProgram : Pubkey) : SysM (Array ByteArray) := do
   if cnt = 0 then return #[]
   let l ← sliceLd seedsVa 8 (satMul cnt 16)
-  if cnt > maxCpiSigners then throw .syscall
+  if cnt > maxCpiSigners then fail .syscall
   let lists ← readSlice l (cnt * 16)
   let mut signers : Array ByteArray := #[]
   for i in [0:cnt] do
     let seedsCnt := u64At lists (16 * i + 8)
     let sl ← sliceLd (u64At lists (16 * i)) 8 (satMul seedsCnt 16)
-    if seedsCnt > pdaSeedsMax then throw (.instr .maxSeedLengthExceeded)
+    if seedsCnt > pdaSeedsMax then fail (.instr .maxSeedLengthExceeded)
     let vecs ← readSlice sl (seedsCnt * 16)
     let mut seeds : Array ByteArray := #[]
     for j in [0:seedsCnt] do
       let sz := u64At vecs (16 * j + 8)
       seeds := seeds.push (← readSlice (← sliceLd (u64At vecs (16 * j)) 1 sz) sz)
-    if seeds.any (·.size > pdaSeedMemMax) then throw .syscall
+    if seeds.any (·.size > pdaSeedMemMax) then fail .syscall
     match derivePda callerProgram.bytes seeds none with
     | some addr => signers := signers.push addr
-    | none => throw .syscall
+    | none => fail .syscall
   return signers
 
 /-- Firedancer `fd_vm_syscall_cpi_check_authorized_program`: loaders and
@@ -239,32 +239,32 @@ def translateCallerAccount (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
   let ownerAddr := match abi with
     | .c => u64At rawInfos (base + 32)
     | .rust => u64At rawInfos (base + 24)
-  if u64At rawInfos base ≠ m.vmKeyAddr then throw .syscall
-  if ownerAddr ≠ m.vmOwnerAddr then throw .syscall
+  if u64At rawInfos base ≠ m.vmKeyAddr then fail .syscall
+  if ownerAddr ≠ m.vmOwnerAddr then fail .syscall
   let lamportsVaddr ← match abi with
     | .c => pure (u64At rawInfos (base + 8))
     | .rust => do
       let cell := refCellPayload (u64At rawInfos (base + 8))
       let v ← loadU64 (← ld cell 8 8)
       -- The cell itself must not live in the input region.
-      if cell ≥ inputStart then throw .syscall
+      if cell ≥ inputStart then fail .syscall
       pure v
-  if lamportsVaddr ≠ m.vmLamportsAddr then throw .syscall
+  if lamportsVaddr ≠ m.vmLamportsAddr then fail .syscall
   let lamports ← st lamportsVaddr 8 8
   let owner ← st ownerAddr 1 32
   let (dataVaddr, lenVaddr) ← match abi with
     | .c => pure (u64At rawInfos (base + 24), infosVa + base + 16)
     | .rust => do
       let cell := refCellPayload (u64At rawInfos (base + 16))
-      if cell ≥ inputStart then throw .syscall
+      if cell ≥ inputStart then fail .syscall
       let slice ← readBytes (← ld cell 8 16) 16
       pure (u64At slice 0, satAdd cell 8)
-  if dataVaddr ≠ m.vmDataAddr then throw .syscall
-  if lenVaddr ≥ inputStart then throw .syscall
+  if dataVaddr ≠ m.vmDataAddr then fail .syscall
+  if lenVaddr ≥ inputStart then fail .syscall
   let len ← st lenVaddr 1 8
   let claimed ← loadU64 len
   let reserved := reservedFor ctx.isDeprecated m.originalDataLen
-  if claimed > reserved then throw (.instr .invalidRealloc)
+  if claimed > reserved then fail (.instr .invalidRealloc)
   let vas := ctx.features.active .virtual_address_space_adjustments
   let (data, serializedLen) ←
     if vas && ctx.features.active .account_data_direct_mapping then pure (none, 0)
@@ -289,13 +289,13 @@ def translateAccounts (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
     let a := callee.accounts[i]!
     if callee.accounts.findIdx? (·.indexInTxn == a.indexInTxn) ≠ some i then continue
     let t := (← getCtx).txn
-    let some acct := t.accounts[a.indexInTxn]? | throw (.instr .missingAccount)
+    let some acct := t.accounts[a.indexInTxn]? | fail (.instr .missingAccount)
     if acct.executable then
       -- Executable accounts cannot change; only their size is billed.
       charge (acct.data.size / cpiBytesPerUnit)
       continue
     let key := (t.keys[a.indexInTxn]?.map (·.bytes)).getD ByteArray.empty
-    let some j := infoKeys.findIdx? (· = key) | throw (.instr .missingAccount)
+    let some j := infoKeys.findIdx? (· = key) | fail (.instr .missingAccount)
     out := out.push (← translateCallerAccount abi infosVa rawInfos j a.indexInCaller a.isWritable)
   return out
 
@@ -311,7 +311,7 @@ def updateCalleeAccount (ca : CallerAccount) : SysM Bool := do
   let i := ca.indexInCaller
   let vas := ctx.features.active .virtual_address_space_adjustments
   let direct := ctx.features.active .account_data_direct_mapping
-  let some (_, acct) := ctx.txn.instrAcct? caller i | throw (.instr .missingAccount)
+  let some (_, acct) := ctx.txn.instrAcct? caller i | fail (.instr .missingAccount)
   let mut refresh := false
   let lamports ← loadU64 ca.lamports
   if acct.lamports ≠ lamports then liftTxn (·.setLamports caller i lamports)
@@ -332,7 +332,7 @@ def updateCalleeAccount (ca : CallerAccount) : SysM Bool := do
     | .ok () => liftTxn (·.setDataFromSlice caller i bytes)
     | .error e =>
       -- The caller cannot change the data: it must not have.
-      if acct.data ≠ bytes then throw (.instr e)
+      if acct.data ≠ bytes then fail (.instr e)
   let owner ← readPubkey ca.owner
   if acct.owner ≠ owner then
     liftTxn (·.setOwner caller i owner)
@@ -345,20 +345,20 @@ into the caller's copy. -/
 def updateCallerAccount (ca : CallerAccount) : SysM Unit := do
   let ctx ← getCtx
   let some (_, acct) := ctx.txn.instrAcct? ctx.instr ca.indexInCaller
-    | throw (.instr .missingAccount)
+    | fail (.instr .missingAccount)
   let vas := ctx.features.active .virtual_address_space_adjustments
   let direct := vas && ctx.features.active .account_data_direct_mapping
   storeU64 ca.lamports acct.lamports
   writeBytes ca.owner acct.owner.bytes
   let prev ← loadU64 ca.len
   let post := acct.data.size
-  if post > reservedFor ctx.isDeprecated ca.origDataLen then throw (.instr .invalidRealloc)
+  if post > reservedFor ctx.isDeprecated ca.origDataLen then fail (.instr .invalidRealloc)
   let mut data := ca.data
   let mut serializedLen := ca.serializedLen
   if prev ≠ post then
     if !direct then
       if post < prev then
-        if serializedLen < post then throw (.instr .accountDataTooSmall)
+        if serializedLen < post then fail (.instr .accountDataTooSmall)
         zeroSerialized data post serializedLen
       if vas then
         let _ ← sliceSt inputRegionStart.toNat 1 1
@@ -369,7 +369,7 @@ def updateCallerAccount (ca : CallerAccount) : SysM Unit := do
     -- The length the loader serialized just before the data.
     storeU64 (← st (ca.vmDataAddr - 8) 8 8) post
   if !direct then
-    if serializedLen ≠ post then throw (.instr .accountDataTooSmall)
+    if serializedLen ≠ post then fail (.instr .accountDataTooSmall)
     writeSerialized data acct.data
 
 /-- Firedancer `fd_vm_cpi_update_caller_account_region`: with
@@ -380,7 +380,7 @@ def updateCallerRegion (ca : CallerAccount) : SysM Unit := do
   if reservedFor ctx.isDeprecated ca.origDataLen = 0 then return
   let some ri := ctx.accMetas[ca.indexInCaller]?.bind (·.regionIdx) | return
   let some (_, acct) := ctx.txn.instrAcct? ctx.instr ca.indexInCaller
-    | throw (.instr .missingAccount)
+    | fail (.instr .missingAccount)
   let writable := (ctx.txn.canDataBeChanged ctx.instr ca.indexInCaller).isOk
   let direct := ctx.features.active .account_data_direct_mapping
   let n := acct.data.size
@@ -398,18 +398,18 @@ def invokeSignedCore (abi : CpiAbi) (invoke : Invoker)
   charge invokeUnits
   let ci ← translateInstruction abi instrVa
   let ctx ← getCtx
-  let some callerProgram := ctx.txn.programKey? ctx.instr | throw (.instr .unsupportedProgramId)
+  let some callerProgram := ctx.txn.programKey? ctx.instr | fail (.instr .unsupportedProgramId)
   let signers ← translateSigners seedsVa seedsCnt callerProgram
-  if !authorizedProgram ci.programId ci.data then throw .syscall
+  if !authorizedProgram ci.programId ci.data then fail .syscall
   let callee ← match prepareInstruction ctx.txn ctx.instr ci signers with
     | .ok callee => pure callee
-    | .error e => throw (.instr e)
+    | .error e => fail (.instr e)
   -- Account infos must lie outside the input region, where the caller's
   -- copies of the accounts are.
   let infosSz := satMul infoCnt abi.infoSize
-  if satAdd infosVa infosSz ≥ inputRegionStart.toNat then throw .syscall
+  if satAdd infosVa infosSz ≥ inputRegionStart.toNat then fail .syscall
   let infosLoc ← sliceLd infosVa 8 infosSz
-  if infoCnt > maxCpiAccountInfos then throw .syscall
+  if infoCnt > maxCpiAccountInfos then fail .syscall
   charge (satMul infoCnt accountInfoByteSize / cpiBytesPerUnit)
   let rawInfos ← readSlice infosLoc infosSz
   let mut infoKeys : Array ByteArray := #[]
@@ -426,9 +426,11 @@ def invokeSignedCore (abi : CpiAbi) (invoke : Invoker)
     trace := s.ctx.txn.trace.push { instr := callee, stackHeight := s.ctx.txn.stackHeight + 1 } }
   let o := invoke t callee s.vm.cu
   set { s with vm := { s.vm with cu := o.cu }
-               ctx := { s.ctx with txn := o.txn, unmodelled := o.unmodelled <|> s.ctx.unmodelled } }
-  if o.unmodelled.isSome then throw .syscall
-  if let .error e := o.result then throw (.instr e)
+               ctx := { s.ctx with txn := o.txn } }
+  match o.result with
+  | .gap g => throw (.gap g)
+  | .error e => fail (.instr e)
+  | .ok () => pure ()
   setR0 0
   for ca in accounts do
     if ca.writable then updateCallerAccount ca
@@ -453,7 +455,9 @@ def invokeSigned (abi : CpiAbi) (invoke : Invoker) : Syscall :=
             txn := pullAccounts s.ctx.regions s.ctx.instr s.ctx.txn s.vm.mem } }
     sync false
     try invokeSignedCore abi invoke instrVa infosVa infoCnt seedsVa seedsCnt
-    catch e => sync true; throw e
+    catch
+      | .gap g => throw (.gap g)
+      | .failed e => sync true; fail e
     sync true
 
 end Svm.Sys

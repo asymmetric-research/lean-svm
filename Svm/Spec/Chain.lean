@@ -26,27 +26,24 @@ structure BlockOutcome where
   bank : SlotBank
   bankHash : ByteArray
   results : List TxnOutcome
-  /-- The first modelling gap reached, if any. -/
-  unmodelled : Option String := none
 
 /-- The block's footer, if it has one (Firedancer `apply_footer`).  An error
 names a modelling gap; `none` is a footer the bank cannot apply. -/
-def SlotBank.applyFooter (b : SlotBank) : Option Footer → Except String (Option SlotBank)
+def SlotBank.applyFooter (b : SlotBank) : Option Footer → Except Gap (Option SlotBank)
   | none => .ok (some b)
   | some f => Alpenglow.apply b f
 
 /-- Process one block. An invalid transaction list has no bank or hash.
 A footer the model does not define reports a gap before finalization. -/
-def executeBlock (b : SlotBank) (blk : Block) : Except BlockError BlockOutcome := do
-  let some b := b.prepare | throw .prepare
+def executeBlock (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
+  let b ← b.prepareBlock
   let (b, results) ← executeBlockTxns b blk.txns
-  let gap := results.findSome? (·.unmodelled)
   match b.applyFooter blk.footer with
-  | .error footerGap => return { bank := b, bankHash := .empty, results, unmodelled := gap <|> some footerGap }
-  | .ok none => throw .footer
+  | .error g => throw (.gap g)
+  | .ok none => throw (.failed .footer)
   | .ok (some b) =>
-    let some (b, bankHash) := b.finalize blk.blockhash | throw .finalize
-    return { bank := b, bankHash, results, unmodelled := gap }
+    let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
+    return { bank := b, bankHash, results }
 
 /-- The bank of a later slot of the same epoch, built on a finished bank:
 it sees the finished bank's accounts as its parent state and starts with
@@ -62,14 +59,11 @@ previous one left.  `b` is the finished bank the first block builds on and
 `bankHash` its bank hash. An invalid block propagates its error. A modelling
 gap ends the chain. Slots that start a new epoch are a modelling gap. -/
 def executeBlocks (b : SlotBank) (bankHash : ByteArray) :
-    List (Nat × Block) → Except BlockError (List BlockOutcome)
+    List (Nat × Block) → BlockResult (List BlockOutcome)
   | [] => .ok []
   | (slot, blk) :: rest => do
     let c := b.child bankHash slot
-    if c.epoch ≠ c.parentEpoch then
-      return [{ bank := c, bankHash, results := [], unmodelled := some "new epoch" }]
     let o ← executeBlock c blk
-    if o.unmodelled.isSome then return [o]
     let os ← executeBlocks o.bank o.bankHash rest
     return o :: os
 

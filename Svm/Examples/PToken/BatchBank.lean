@@ -57,7 +57,7 @@ private theorem Running.next {env : ExecEnv} {t : TxnCtx} {index cu : Nat} {ix :
     (initial : BalancesAccounted b quantities) (atIndex : orders[index]? = some order)
     (covered : CoveredTransfer quantities env tx a t index ix order) :
     let out := executeTopLevel env t (tx.instrInfo a.writable ix) cu index
-    out.unmodelled = none ∧ out.result = .ok () ∧ Running b a orders (index+1) out.txn out.cu := by
+    out.result = .ok () ∧ Running b a orders (index+1) out.txn out.cu := by
   obtain ⟨bound, named⟩ := List.getElem?_eq_some_iff.mp atIndex
   have remaining := pre.units
   rw [List.drop_eq_getElem_cons bound, named] at remaining
@@ -65,7 +65,7 @@ private theorem Running.next {env : ExecEnv} {t : TxnCtx} {index cu : Nat} {ix :
   have fuel : order.charge env.heapSize ≤ cu := by rw [heap]; omega
   have ran := covered.execute admitted pre.keys pre.stack (pre.trace ▸ Nat.lt_of_lt_of_le bound room) pre.resize
     cu fuel (pre.effects.accounted initial)
-  refine ⟨ran.modeled, ran.ok, ⟨(congrArg TxnCtx.keys ran.context).trans pre.keys,
+  refine ⟨ran.ok, ⟨(congrArg TxnCtx.keys ran.context).trans pre.keys,
     congrArg TxnCtx.stack ran.context, ?_, ?_, ?_, ?_⟩⟩
   · have tr := congrArg (fun ctx : TxnCtx => ctx.trace.size) ran.context
     simpa only [TxnCtx.beginTopLevel, Array.size_push, pre.trace] using tr
@@ -78,9 +78,9 @@ private theorem Running.next {env : ExecEnv} {t : TxnCtx} {index cu : Nat} {ix :
 No per-instruction overflow bound, intermediate inventory or claimed execution
 outcome is an input. -/
 theorem committed (batch : TransferBatchCall b tx a o.feePayerLamports quantities orders)
-    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o) (ok : o.error = none)
+    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (live : b.Live) (initial : BalancesAccounted b quantities) :
-    o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
+    o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
     TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram) := by
   obtain ⟨a', found, success⟩ := executeTxn_success actual ok
   obtain rfl := Except.ok.inj (found.symm.trans admitted)
@@ -95,29 +95,28 @@ theorem committed (batch : TransferBatchCall b tx a o.feePayerLamports quantitie
   have result := batch.instructions.preserves (P := Running b a' orders) (by simp) atStart
     (fun _ _ _ _ _ ⟨_, slot, covered⟩ pre => pre.next admitted rfl batch.traceRoom initial slot covered)
   let final := a'.execution b.toBank tx o.feePayerLamports
-  change Running b a' orders (0 + tx.instrs.size) final.1 final.2.1 ∧ _ ∧ final.2.2.2 = none at result
+  change Running b a' orders (0 + tx.instrs.size) final.txn final.cuLeft ∧ final.status = .ok () at result
   simp only [Nat.zero_add, ← batch.length] at result
   have effects : TransferBatch (b.programAccounts Pubkey.tokenProgram) orders (a'.programView b Pubkey.tokenProgram o.after) := by
     rw [success.after]
     simpa only [List.take_length] using result.1.effects
   have committedView := success.commitView admitted ok (effects.live (live.programAccounts _))
-  refine ⟨success.modeled.trans result.2.2, success.units.trans ?_, committedView ▸ effects⟩
+  refine ⟨success.units.trans ?_, committedView ▸ effects⟩
   simpa only [List.drop_length, TransferOrder.totalCharge, List.map_nil, List.sum_nil, Nat.zero_add] using result.1.units
 
 /-- A failure at any point, including post-execution rent checks, rolls
 back the whole batch. Success exposes the committed ordered effects. -/
 theorem outcome (batch : TransferBatchCall b tx a o.feePayerLamports quantities orders)
-    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o)
+    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = .ok o)
     (live : b.Live) (initial : BalancesAccounted b quantities) :
     match o.error with
     | some _ => (b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram
-    | none => o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
+    | none => o.computeUnitsLeft = a.budget.unitLimit - TransferOrder.totalCharge a.budget.heapSize orders ∧
         TransferBatch (b.programAccounts Pubkey.tokenProgram) orders ((b.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram) := by
   cases err : o.error with
   | none => exact batch.committed admitted actual err live initial
   | some e =>
-    subst o
-    exact failed_txn_accounts b tx (by simp [err])
+    exact failed_txn_accounts b tx actual (by simp [err])
 
 end TransferBatchCall
 end Svm.Examples.PToken

@@ -162,7 +162,7 @@ theorem dispatch_advance {old : ByteArray} (invoke : Invoker) (env : ExecEnv) (t
     simp only [hc] at hok ⊢
     generalize hr : StateT.run (ExceptT.run (System.execute _ instr.data)) _ = r at hok ⊢
     obtain ⟨res, s'⟩ := r
-    have hres : res = .ok () := hok
+    have hres : res = .ok () := Completion.ofExcept_ok.mp hok
     subst hres
     exact (System.execute_advance_ok _ hdsz htag
       (Q := fun s' => ∃ ia, instr.accounts[0]? = some ia ∧
@@ -234,31 +234,27 @@ theorem runInstructions_nonce {old : ByteArray} (env : ExecEnv) (tx : Txn) (writ
     (hidx : t0.keys[idx]? ≠ some Pubkey.sysvarInstructions)
     (hnx : System.durableNonce env.lastBlockhash.1 ≠ old)
     (hsz : (System.durableNonce env.lastBlockhash.1).size = 32)
-    (hok : (runInstructions env tx writable t0 cu 0 (fuel + 1)).2.2.1 = none)
-    (hmod : (runInstructions env tx writable t0 cu 0 (fuel + 1)).2.2.2 = none) :
-    ∀ acct, (runInstructions env tx writable t0 cu 0 (fuel + 1)).1.accounts[idx]? = some acct →
+    (hok : (runInstructions env tx writable t0 cu 0 (fuel + 1)).status = .ok ()) :
+    ∀ acct, (runInstructions env tx writable t0 cu 0 (fuel + 1)).txn.accounts[idx]? = some acct →
       NonceGone old acct := by
-  unfold runInstructions at hok hmod ⊢
-  simp only [hix] at hok hmod ⊢
+  unfold runInstructions at hok ⊢
+  simp only [hix] at hok ⊢
   have hprogIdx : (tx.instrInfo writable ix).programIdx = ix.programIdx := rfl
   have hdata : (tx.instrInfo writable ix).data = ix.data := rfl
   have hia : ∀ ia, (tx.instrInfo writable ix).accounts[0]? = some ia → ia.indexInTxn = idx := by
     intro ia h
     simp only [Txn.instrInfo, Array.getElem?_map, hacc, Option.map_some, Option.some.injEq] at h
     rw [← h]
-  generalize hinstr : tx.instrInfo writable ix = instr at hok hmod hprogIdx hdata hia ⊢
-  generalize ho : executeTopLevel env t0 instr cu 0 = o at hok hmod ⊢
+  generalize hinstr : tx.instrInfo writable ix = instr at hok hprogIdx hdata hia ⊢
+  generalize ho : executeTopLevel env t0 instr cu 0 = o at hok ⊢
   -- The keys and the native system program survive the first instruction.
   have hsys : Framed (PinnedSystem t0.keys) [] o.txn := by
     rw [← ho]
     exact executeTopLevel_keeps env (PinnedSystem.inv hnat) (Or.inl hv) [] t0 instr cu 0 ⟨⟨rfl, hsn⟩, hstack⟩
-  cases hu : o.unmodelled with
-  | some gap => simp [hu] at hmod
-  | none =>
   cases hres : o.result with
-  | error e => simp [hu, hres] at hok
+  | error e | gap e => simp [hres] at hok
   | ok u =>
-    simp only [hu, hres] at hok hmod ⊢
+    simp only [hres] at hok ⊢
     -- The first instruction succeeded: it advanced the nonce.
     have hadv : ∀ acct, o.txn.accounts[idx]? = some acct → NonceGone old acct := by
       have h5 : maxInstructionStackDepth - (t0.beginTopLevel instr 0).stack.length = 4 + 1 := by

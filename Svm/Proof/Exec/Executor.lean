@@ -27,12 +27,12 @@ variable {W : StoreRule} {nx : ByteArray} {P : TxnCtx → Prop}
 /-- The environment a syscall leaves. -/
 def SyscallResult.env {σ : Type} : SyscallResult σ → σ
   | .ok _ env => env
-  | .error _ _ env => env
+  | .error _ _ env | .gap _ _ env => env
 
 /-- The environment a run leaves. -/
 def Outcome.env {σ : Type} : Outcome σ → σ
   | .exit _ env => env
-  | .fault _ _ env => env
+  | .fault _ _ env | .gap _ _ env => env
 
 /-- The VM loop keeps a property of its environment that every syscall
 keeps. -/
@@ -55,7 +55,8 @@ theorem runFuel_env {σ : Type} {Q : σ → Prop} (p : Program) (h : SyscallHand
       · rename_i s'' env' he
         rw [he] at this
         exact ih _ _ this
-      · rename_i f s'' env' he
+      all_goals
+        rename_i f s'' env' he
         rw [he] at this
         exact this
 
@@ -75,7 +76,7 @@ theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running 
   · exact h
   · rename_i name _
     split
-    · exact ⟨hP.frame ctx.txn _ rfl rfl rfl h.1, h.2⟩
+    · exact h
     · rename_i sc hsc
       have hmem : (name, sc) ∈ Sys.table invoke := by
         unfold Sys.byName? at hsc

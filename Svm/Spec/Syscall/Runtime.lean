@@ -22,17 +22,17 @@ translate the output. -/
 def sysvarOut (out align sz cost : Nat) (isSlice : Bool := false) : SysM (Option Loc) := do
   charge cost
   let ctx ← getCtx
-  if ctx.isDeprecated then throw .syscall
+  if ctx.isDeprecated then fail .syscall
   if ctx.features.active .syscall_parameter_address_restrictions ∧ out ≥ inputRegionStart.toNat then
-    throw .syscall
-  let [l] ← translateMut [{ vaddr := out, align, sz, isSlice }] | throw .syscall
+    fail .syscall
+  let [l] ← translateMut [{ vaddr := out, align, sz, isSlice }] | fail .syscall
   return l
 
 /-- `sol_get_clock_sysvar`: the 40-byte bincode image is also the VM
 layout. -/
 def getClock : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 40 (sysvarBaseCost + 40)
-  let some c := (← getCtx).sysvars.clock | throw (.instr .unsupportedSysvar)
+  let some c := (← getCtx).sysvars.clock | fail (.instr .unsupportedSysvar)
   writeSlice l (c.extract 0 40)
   setR0 0
 
@@ -40,7 +40,7 @@ def getClock : Syscall := fun out _ _ _ _ => do
 40-byte VM struct. -/
 def getEpochSchedule : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 40 (sysvarBaseCost + 40)
-  let some b := (← getCtx).sysvars.epochSchedule | throw (.instr .unsupportedSysvar)
+  let some b := (← getCtx).sysvars.epochSchedule | fail (.instr .unsupportedSysvar)
   writeSlice l (b.extract 0 16 ++ b.extract 16 17 ++ zeros 7 ++ b.extract 17 33)
   setR0 0
 
@@ -48,14 +48,14 @@ def getEpochSchedule : Syscall := fun out _ _ _ _ => do
 struct. -/
 def getRent : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 24 (sysvarBaseCost + 24)
-  let some b := (← getCtx).sysvars.rent | throw (.instr .unsupportedSysvar)
+  let some b := (← getCtx).sysvars.rent | fail (.instr .unsupportedSysvar)
   writeSlice l (b.extract 0 17 ++ zeros 7)
   setR0 0
 
 /-- `sol_get_last_restart_slot`. -/
 def getLastRestartSlot : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 8 (sysvarBaseCost + 8)
-  let some b := (← getCtx).sysvars.lastRestartSlot | throw (.instr .unsupportedSysvar)
+  let some b := (← getCtx).sysvars.lastRestartSlot | fail (.instr .unsupportedSysvar)
   writeSlice l (b.extract 0 8)
   setR0 0
 
@@ -65,11 +65,11 @@ def getLastRestartSlot : Syscall := fun out _ _ _ _ => do
 def getEpochRewards : Syscall := fun out _ _ _ _ => do
   charge (sysvarBaseCost + 96)
   let ctx ← getCtx
-  if ctx.isDeprecated then throw .syscall
+  if ctx.isDeprecated then fail .syscall
   if ctx.features.active .syscall_parameter_address_restrictions ∧ out ≥ inputRegionStart.toNat then
-    throw .syscall
+    fail .syscall
   let l ← st out 16 96
-  let some b := ctx.sysvars.epochRewards | throw (.instr .unsupportedSysvar)
+  let some b := ctx.sysvars.epochRewards | fail (.instr .unsupportedSysvar)
   writeBytes l (b.extract 0 81 ++ zeros 15)
   setR0 0
 
@@ -82,11 +82,9 @@ def getEpochStake : Syscall := fun vaddr _ _ _ _ => do
     else do
       charge (memOpBaseCost + syscallBaseCost)
       let l ← ld vaddr 1 32
-      let some k := Pubkey.ofBytes? (← readBytes l 32) | throw .syscall
+      let some k := Pubkey.ofBytes? (← readBytes l 32) | fail .syscall
       pure (some k)
-  let some stake := (← getCtx).epochStakes.get? key | do
-    modifyCtx fun c => { c with unmodelled := some "sol_get_epoch_stake: missing epoch stake data" }
-    throw .syscall
+  let some stake := (← getCtx).epochStakes.get? key | throw (.gap .epochStake)
   setR0 stake
 
 /-- `sol_get_sysvar`: copy `sz` bytes at `offset` of a sysvar's account
@@ -97,7 +95,7 @@ def getSysvar : Syscall := fun idVaddr out offset sz _ => do
     (isSlice := true)
   let idLoc ← ld idVaddr 1 32
   let id ← readBytes idLoc 32
-  if offset + sz > u64Max then throw (.instr .arithmeticOverflow)
+  if offset + sz > u64Max then fail (.instr .arithmeticOverflow)
   let sv := (← getCtx).sysvars
   let data? : Option ByteArray :=
     if id = Pubkey.sysvarClock.bytes then sv.clock
@@ -149,7 +147,7 @@ def getProcessedSiblingInstruction : Syscall :=
     | none => setR0 0
     | some instr =>
       let header : Query := { vaddr := headerVaddr, align := 8, sz := 16, isSlice := false }
-      let [some h] ← translateMut [header] | throw .syscall
+      let [some h] ← translateMut [header] | fail .syscall
       let raw ← readBytes h 16
       let dataLen := u64At raw 0
       let accountsLen := u64At raw 8
@@ -159,14 +157,14 @@ def getProcessedSiblingInstruction : Syscall :=
              { vaddr := dataVaddr, align := 1, sz := dataLen, isSlice := true },
              { vaddr := accountsVaddr, align := 1, sz := satMul accountsLen 34, isSlice := true },
              header]
-          | throw .syscall
-        let some programId := t.programKey? instr | throw (.instr .missingAccount)
+          | fail .syscall
+        let some programId := t.programKey? instr | fail (.instr .missingAccount)
         writeBytes p programId.bytes
         writeSlice d instr.data
         -- Rust `AccountMeta`: key, is_signer, is_writable.
         let mut metas := ByteArray.empty
         for ia in instr.accounts do
-          let some key := t.keys[ia.indexInTxn]? | throw (.instr .missingAccount)
+          let some key := t.keys[ia.indexInTxn]? | fail (.instr .missingAccount)
           let flag (b : Bool) : UInt8 := if b then 1 else 0
           metas := metas ++ key.bytes ++ ByteArray.mk #[flag ia.isSigner, flag ia.isWritable]
         writeSlice a metas
@@ -187,7 +185,7 @@ def getReturnData : Syscall := fun vaddr sz pidVaddr _ _ => do
     let [d, some p] ← translateMut
         [{ vaddr := vaddr, align := 1, sz := length, isSlice := true },
          { vaddr := pidVaddr, align := 1, sz := 32, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice d (rd.data.extract 0 length)
     writeBytes p rd.programId.bytes
   setR0 rd.data.size
@@ -195,11 +193,11 @@ def getReturnData : Syscall := fun vaddr sz pidVaddr _ _ => do
 /-- `sol_set_return_data`. -/
 def setReturnData : Syscall := fun src sz _ _ _ => do
   charge (satAdd syscallBaseCost (sz / cpiBytesPerUnit))
-  if sz > returnDataMax then throw .syscall
+  if sz > returnDataMax then fail .syscall
   let l ← sliceLd src 1 sz
   let data ← readSlice l sz
   let ctx ← getCtx
-  let some programId := ctx.txn.programKey? ctx.instr | throw (.instr .missingAccount)
+  let some programId := ctx.txn.programKey? ctx.instr | fail (.instr .missingAccount)
   modifyCtx fun c => { c with txn := { c.txn with returnData := { programId, data } } }
   setR0 0
 

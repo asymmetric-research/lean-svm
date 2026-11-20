@@ -19,12 +19,12 @@ namespace Svm.Sys
 def poseidonMaxVals : Nat := 12
 
 def poseidon : Syscall := fun params endianness valsAddr valsLen resultAddr => do
-  if params ≠ 0 then throw .syscall
-  if endianness > 1 then throw .syscall
-  if valsLen > poseidonMaxVals then throw .syscall
+  if params ≠ 0 then fail .syscall
+  if endianness > 1 then fail .syscall
+  if valsLen > poseidonMaxVals then fail .syscall
   charge (satAdd (satMul (satMul valsLen valsLen) 61) 542)
   let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 32, isSlice := true }]
-    | throw .syscall
+    | fail .syscall
   if valsLen = 0 then setR0 1
   else
     let vecs ← readBytes (← ld valsAddr 8 (valsLen * 16)) (valsLen * 16)

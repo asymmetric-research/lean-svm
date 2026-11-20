@@ -246,12 +246,12 @@ theorem execute (invoke : Invoker) (env : ExecEnv) (rp : ReadyProgram) (cu : Nat
     (enough : call.amount ≤ call.sourceBalance) {supply : U64} {rest : Nat}
     (inv : SupplyInvariant call.sourceBalance call.destBalance supply rest) :
     let result := bpfExecute invoke env t instr cu rp false
-    result.result = .ok () ∧ result.cu = cu-heapCost env.heapSize-76 ∧ result.unmodelled = none ∧
+    result.result = .ok () ∧ result.cu = cu-heapCost env.heapSize-76 ∧
       ∃ sr out, serializeParameters AlignedInput.flatCfg t instr false = .ok sr ∧ call.Effect sr out result.txn := by
   obtain ⟨sr, ok, _⟩ := AlignedInput.serialize_three instr call.source call.destination call.authority
     call.accounts call.keyLimit call.programKey
   apply bpfExecute_of_exits invoke env t instr rp false cu 76 (flat ▸ ok) heap fuel
-    (fun result => result.result = .ok () ∧ result.cu = _ ∧ result.unmodelled = none ∧
+    (fun result => result.result = .ok () ∧ result.cu = _ ∧
       ∃ sr out, serializeParameters AlignedInput.flatCfg t instr false = .ok sr ∧ call.Effect sr out result.txn)
   intro mem r2 input delta
   obtain ⟨last, final, exit, zero, wrote, effect⟩ := call.entrypoint ok code _ r2 mem input
@@ -259,7 +259,7 @@ theorem execute (invoke : Invoker) (env : ExecEnv) (rp : ReadyProgram) (cu : Nat
   rw [delta] at effect
   refine ⟨last, exit, ?_⟩
   rw [flat, bpfReturn_ok _ zero wrote]
-  exact ⟨rfl, rfl, rfl, sr, _, ok, effect⟩
+  exact ⟨rfl, rfl, sr, _, ok, effect⟩
 
 end OwnerTransfer
 end Svm.Examples.PToken

@@ -23,12 +23,12 @@ private def query (bank : SlotBank) (key : Option UInt8) : InstrOutcome := Id.ru
 
 private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : IO Unit := do
   let o := query bank key
-  let ok := match want, o.unmodelled, o.result with
-    | none, some "sol_get_epoch_stake: missing epoch stake data", .error .programFailedToComplete => true
-    | some 0, none, .ok () => true
-    | some n, none, .error (.custom k) => k.toNat == n && n != 0
-    | _, _, _ => false
-  unless ok do throw (IO.userError s!"key {key}, expected {want}, got {repr o.result}, gap {o.unmodelled}")
+  let ok := match want, o.result with
+    | none, .gap .epochStake => true
+    | some 0, .ok () => true
+    | some n, .error (.custom k) => k.toNat == n && n != 0
+    | _, _ => false
+  unless ok do throw (IO.userError s!"key {key}, expected {want}, got {repr o.result}")
 
 def main : IO Unit := do
   -- PrevVoteAccount protobuf: address (field 1), stake (field 3).

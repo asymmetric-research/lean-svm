@@ -29,7 +29,7 @@ structural recursion on the number of stack slots still free
 
 The model is partial: some builtin programs, loader management
 instructions, precompiles and syscalls are not defined yet.  Reaching one
-is reported in `InstrOutcome.unmodelled`, never silently approximated.
+stops execution with a modelling gap, not a protocol fault.
 -/
 
 namespace Svm
@@ -117,12 +117,13 @@ def syscallHandler (f : FeatureSet) (memCfg : MemCfg) (invoke : Invoker) :
     | none => .error (.syscallError .syscall) s ctx
     | some name =>
       match Sys.byName? invoke name with
-      | none => .error (.syscallError .syscall) s { ctx with unmodelled := some s!"syscall {name}" }
+      | none => .gap (.syscall name) s ctx
       | some sc =>
         let (res, st) := Sys.invoke sc { vm := s, ctx, memCfg }
         match res with
         | .ok () => .ok st.vm st.ctx
-        | .error e => .error (.syscallError e) st.vm st.ctx
+        | .error (.failed e) => .error (.syscallError e) st.vm st.ctx
+        | .error (.gap g) => .gap g st.vm st.ctx
 
 /-- With `virtual_address_space_adjustments`, an access violation inside an
 account's data region becomes an account error (Firedancer `bpf_execute`). -/
@@ -156,7 +157,7 @@ def SerializeCfg.ofFeatures (f : FeatureSet) : SerializeCfg :=
   if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
   let buf := sr.bufferAfter s.mem.input
   let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
-  return { txn := t, cu, result }
+  return { txn := t, cu, result := .ofExcept result }
 
 /-- Firedancer `bpf_execute`: serialize, run the VM, interpret the result and
 deserialize. -/
@@ -187,10 +188,9 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
       epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   match run p (syscallHandler f p.memCfg invoke) s ctx with
   | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
+  | .gap g s' _ => return { txn := t, cu := s'.cu, result := .gap g }
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
-    if let some gap := ctx'.unmodelled then
-      return { txn := t, cu := s'.cu, result := .error .programFailedToComplete, unmodelled := gap }
     let isSyscallErr := match flt with | .syscallError _ => true | _ => false
     let cu := if f.active .deplete_cu_meter_on_vm_failure && !isSyscallErr then 0 else s'.cu
     let av : Option (Nat × Nat × Bool) := match flt with
@@ -252,7 +252,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       | .ok cu =>
         let lenv : LoaderV3.Env := { features := env.features, sysvars := env.sysvars, invoke }
         let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
-        return { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
+        return { txn := s.txn, cu := s.cu, result := .ofHost result }
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits
       else if programKey = Pubkey.bpfLoaderDeprecated then deprecatedLoaderUnits else 0
     match consumeCu cu cost with
@@ -271,7 +271,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
   match t.programKey? instr, t.accounts[instr.programIdx]? with
   | some key, some prog =>
     if precompiles.contains key then
-      { txn := t, cu, result := Precompile.execute key t instr.data }
+      { txn := t, cu, result := .ofExcept (Precompile.execute key t instr.data) }
     else
       -- A builtin is named by its own key, a BPF program by its loader.
       let lookup := if prog.owner = Pubkey.nativeLoader then some key
@@ -295,7 +295,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
               { sysvars := env.sysvars, lastBlockhash := env.lastBlockhash
                 allowPrefund := env.features.active .create_account_allow_prefund }
             let (res, (t'', _)) := (System.execute senv instr.data).run.run (t', instr)
-            { txn := t'', cu, result := res }
+            { txn := t'', cu, result := .ofExcept res }
         else if k = Pubkey.voteProgram then
           -- Every Firedancer entry point sets the bank's rent from the rent
           -- sysvar.
@@ -304,9 +304,9 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
               bankRent := env.sysvars.rent.getD (ByteArray.mk (Array.replicate 17 0))
               alpenglowMigrated := env.alpenglowMigrationSlot.isSome }
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
-          { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
+          { txn := s.txn, cu := s.cu, result := .ofHost result }
         else if k = Pubkey.zkElGamalProofProgram then
-          { unsupported with unmodelled := some "zk elgamal proof program" }
+          { txn := t, cu, result := .gap .zkElGamal }
         else unsupported
   | _, _ => unsupported
 

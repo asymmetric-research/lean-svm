@@ -40,6 +40,12 @@ To generate cases and compare the sBPF core against Firedancer's VM:
 The toolchain is pinned in `lean-toolchain`.
 The Firedancer commit the model corresponds to is in `PINS`.
 
+### Execution results
+
+`executeTxn` returns `Except Gap TxnOutcome`. A modelled instruction failure still produces an outcome: the bank can roll back its writes and charge its fee. A `Gap` means the model lacks semantics or inputs; there is no outcome to commit.
+
+`executeBlock` and `executeBlocks` return `BlockResult`: success, a `BlockError`, or the first `Gap`. Only success carries a successor bank and hash. Checked wire execution also distinguishes packet admission errors by index. Spec replay, cached execution and the benchmark use `SlotBank.prepareBlock` for the same slot-coverage checks.
+
 ## License
 
 This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only). See [LICENSE](LICENSE) for the full text.

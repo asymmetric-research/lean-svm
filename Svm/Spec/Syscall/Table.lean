@@ -73,7 +73,7 @@ def byName? (invoke : Invoker) (name : String) : Option Syscall :=
   ((table invoke).find? (·.1 == name)).map (·.2)
 
 /-- Run a syscall on the argument registers of the current VM state. -/
-def invoke (sc : Syscall) (s : SysState) : Except SyscallErr Unit × SysState :=
+def invoke (sc : Syscall) (s : SysState) : Except (Halt SyscallErr) Unit × SysState :=
   let r (i : Reg) : Nat := (s.vm.getReg i).toNat
   (sc (r 1) (r 2) (r 3) (r 4) (r 5)).run.run s
 

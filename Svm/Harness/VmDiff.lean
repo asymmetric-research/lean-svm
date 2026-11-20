@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Exec
 import Svm.Spec
 
@@ -74,6 +75,7 @@ def runCase (line : String) : Except String String := do
   | .error _ => pure "vfy"
   | .ok () =>
     match run p noSyscalls s () with
+    | .gap g _ _ => throw s!"unmodelled: {g}"
     | .fault _ s' _ => pure s!"fault {hex s'.cu}"
     | .exit s' _ =>
       let regs := (List.range 11).map fun i => hex (s'.reg.toArray.getD i 0).toNat

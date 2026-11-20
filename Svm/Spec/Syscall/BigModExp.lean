@@ -42,13 +42,13 @@ def bigModExp : Syscall := fun paramsAddr resultAddr _ _ _ => do
   let baseLen := u64At params 8
   let expLen := u64At params 24
   let modLen := u64At params 40
-  if baseLen > 512 || expLen > 512 || modLen > 512 then throw .syscall
+  if baseLen > 512 || expLen > 512 || modLen > 512 then fail .syscall
   let exp ← readSlice (← sliceLd (u64At params 16) 1 expLen) expLen
   charge (BigModExp.operationCost exp baseLen modLen)
   let base ← readSlice (← sliceLd (u64At params 0) 1 baseLen) baseLen
   let modulus ← readSlice (← sliceLd (u64At params 32) 1 modLen) modLen
   let m := loadLE modulus 0 modLen
-  if m ≤ 1 || m % 2 = 0 then throw .syscall
+  if m ≤ 1 || m % 2 = 0 then fail .syscall
   let out ← st resultAddr 1 modLen
   let result := Crypto.powMod (loadLE base 0 baseLen) (loadLE exp 0 expLen) m
   writeBytes out (ByteArray.mk ((Array.range modLen).map fun i =>

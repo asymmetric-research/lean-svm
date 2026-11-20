@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Harness.InstrCtx
 import Svm.Harness.FdHash
 
@@ -26,14 +27,14 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let env ← fctx.toEnv
   let execEnv ← fctx.execEnv
   let o := executeTopLevel execEnv env.txn env.instr env.cu 0
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
   let mut errs : Array String := #[]
-  let (code, custom) := match o.result with
-    | .ok () => (0, 0)
+  let (code, custom) ← match o.result with
+    | .gap g => throw s!"unmodelled: {g}"
+    | .ok () => pure (0, 0)
     | .error (.custom c) =>
       -- The harness does not report a precompile's custom error code.
-      (InstrError.code (.custom c), if precompiles.contains fctx.programId then 0 else c.toNat)
-    | .error e => (e.code, 0)
+      pure (InstrError.code (.custom c), if precompiles.contains fctx.programId then 0 else c.toNat)
+    | .error e => pure (e.code, 0)
   if code ≠ out.nat 1 then
     errs := errs.push s!"result {code} ({repr o.result}), expected {out.nat 1}"
   if custom ≠ out.nat 2 then errs := errs.push s!"custom error {custom}, expected {out.nat 2}"

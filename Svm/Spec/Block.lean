@@ -49,6 +49,9 @@ inductive BlockError where
   | finalize
   deriving Repr, DecidableEq
 
+/-- A block cannot produce a bank on either a modelling gap or a block error. -/
+abbrev BlockResult := Except (Halt BlockError)
+
 /-- A bank: the state of the chain in one slot. -/
 structure SlotBank where
   features : FeatureSet
@@ -223,6 +226,21 @@ def prepare (b : SlotBank) : Option SlotBank := do
   let b ← b.deriveFeeRate.updateClock
   let b ← b.updateSlotHashes
   return b.updateLastRestartSlot
+
+/-- Scope of single-slot execution; a gap here is not a ledger rejection. -/
+def coverageGap (b : SlotBank) : Option Gap :=
+  if b.slot = 0 then some .genesis
+  else if b.epoch ≠ b.parentEpoch then some .newEpoch
+  else if EpochSchedule.epochOf b.epochSchedule (b.slot + 1) ≠ b.epoch then some .epochActivation
+  else if ((b.account Pubkey.sysvarEpochRewards).map fun a =>
+      a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then some .partitionedRewards
+  else none
+
+/-- Shared start of spec execution, checked replay and step-by-step diagnostics. -/
+def prepareBlock (b : SlotBank) : BlockResult SlotBank := do
+  if let some g := b.coverageGap then throw (.gap g)
+  let some prepared := b.prepare | throw (.failed .prepare)
+  return prepared
 
 /-! ## Transactions -/
 

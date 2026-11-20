@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Harness.InstrCtx
 import Svm.Harness.FdHash
 
@@ -84,12 +85,13 @@ def check (bytes : ByteArray) : Except String (Array String) := do
     { features := env.features, txn, instr := env.instr, isDeprecated := env.isDeprecated
       sysvars, epochStakes := execEnv.epochStakes, accMetas := sr.metas, regions := sr.regions }
   let (sysRes, s) := Sys.invoke sc { vm, ctx, memCfg }
-  if let some gap := s.ctx.unmodelled then throw s!"unmodelled: {gap}"
   -- The harness pops the instruction afterwards; an unbalanced instruction
   -- is reported if the syscall itself succeeded.
-  let res : Except SyscallErr Unit := match sysRes, s.ctx.txn.pop.2 with
-    | .ok (), .error e => .error (.instr e)
-    | r, _ => r
+  let res : Except SyscallErr Unit ← match sysRes, s.ctx.txn.pop.2 with
+    | .ok (), .error e => pure (.error (.instr e))
+    | .ok (), _ => pure (.ok ())
+    | .error (.failed e), _ => pure (.error e)
+    | .error (.gap g), _ => throw s!"unmodelled: {g}"
   -- Compare.
   let mut errs : Array String := #[]
   let expErr := out.nat 1 != 0

@@ -51,12 +51,12 @@ theorem commit_receipt (v : SingleOwnerCall b tx a ix o.feePayerLamports) (succe
 successful transaction. The two balances fit because their physical bank
 keys belong to a mint with a complete 64-bit accounting. -/
 theorem committed (v : SingleOwnerCall b tx a ix o.feePayerLamports)
-    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o) (ok : o.error = none)
+    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (single : tx.instrs = #[ix]) (live : b.Live)
     (fuel : heapCost a.budget.heapSize + v.units ≤ a.budget.unitLimit) (enough : v.call.amount ≤ v.call.sourceBalance)
     {inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
       Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program v.call.mint inventory) :
-    o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
+    o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
     Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program)
       v.call.program v.call.mint v.call.source.key v.call.destination.key v.call.amount.toNat := by
   obtain ⟨a', found, success⟩ := executeTxn_success actual ok
@@ -69,34 +69,33 @@ theorem committed (v : SingleOwnerCall b tx a ix o.feePayerLamports)
       v.call.sourceToken.tokenAccount.mintOf, v.call.destToken.tokenAccount.mintOf, ite_true] using bound
   have top := v.run a.budget.unitLimit rfl (by decide : 0 < maxInstructionTraceLength) fuel
     (by decide : (0 : Int) ≤ maxAccountDataAllocsPerTxn) enough pair
-  obtain ⟨post, cost, gap⟩ := a.execution_single b.toBank tx o.feePayerLamports ix single
-  exact ⟨success.modeled.trans (gap.trans top.modeled), success.units.trans (cost.trans top.cost),
+  obtain ⟨post, cost⟩ := a.execution_single b.toBank tx o.feePayerLamports ix single
+  exact ⟨success.units.trans (cost.trans top.cost),
     v.commit_receipt success admitted ok live (by rw [success.after, post]; exact top.accounts)⟩
 
 /-- Both possible bank outcomes of the covered transaction. An error at any
 stage preserves the entire program-owned map. Success commits the transfer. -/
 theorem outcome (v : SingleOwnerCall b tx a ix o.feePayerLamports)
-    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o)
+    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = .ok o)
     (single : tx.instrs = #[ix]) (live : b.Live)
     (fuel : heapCost a.budget.heapSize + v.units ≤ a.budget.unitLimit) (enough : v.call.amount ≤ v.call.sourceBalance)
     {inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
       Ledger.SupplyAccounted (b.programAccounts v.call.program) v.call.program v.call.mint inventory) :
     match o.error with
     | some _ => (b.commitAccounts tx.numSignatures o).programAccounts v.call.program = b.programAccounts v.call.program
-    | none => o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
+    | none => o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-v.units ∧
         Ledger.TransferEffect (b.programAccounts v.call.program) ((b.commitAccounts tx.numSignatures o).programAccounts v.call.program)
           v.call.program v.call.mint v.call.source.key v.call.destination.key v.call.amount.toNat := by
   cases err : o.error with
   | none => exact v.committed admitted actual err single live fuel enough supply
   | some e =>
-    subst o
-    exact b.failed_txn_preserves_program tx v.call.program (v.token ▸ (by decide)) (by simp [err])
+    exact b.failed_txn_preserves_program tx v.call.program actual (v.token ▸ (by decide)) (by simp [err])
 
 /-- Bank-wide preservation for any mint with an accounting before execution,
 including failures and post-execution rent checks. A new holder is included
 even if its prior balance was zero. -/
 theorem preserves_supply (v : SingleOwnerCall b tx a ix o.feePayerLamports)
-    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = o)
+    (admitted : admitTxn b.toBank tx = .ok a) (actual : executeTxn b.toBank tx = .ok o)
     (single : tx.instrs = #[ix]) (live : b.Live)
     (fuel : heapCost a.budget.heapSize + v.units ≤ a.budget.unitLimit) (enough : v.call.amount ≤ v.call.sourceBalance)
     {funds inventory : Array Pubkey} (supply : v.call.amount ≠ 0 →
@@ -108,7 +107,7 @@ theorem preserves_supply (v : SingleOwnerCall b tx a ix o.feePayerLamports)
   cases err : o.error with
   | none =>
     rw [err] at result
-    exact result.2.2.supply old
+    exact result.2.supply old
   | some e =>
     rw [err] at result
     rw [result]

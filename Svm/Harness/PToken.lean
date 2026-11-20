@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Exec
 import Svm.Spec.Mainnet
 
@@ -73,7 +74,7 @@ def rentData : ByteArray :=
 def accountEq (a b : Account) : Bool :=
   a.lamports == b.lamports && a.data == b.data && a.owner == b.owner && a.executable == b.executable
 
-def resultEq : Except InstrError Unit → Except InstrError Unit → Bool
+def resultEq : Completion InstrError → Except InstrError Unit → Bool
   | .ok (), .ok () => true
   | .error a, .error b => decide (a = b)
   | _, _ => false
@@ -92,10 +93,10 @@ def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run d
   let env : ExecEnv := { features := features mode, sysvars := { rent := some rentData }, epochStakes := .unavailable, slot := 469268065 }
   let o := executeTopLevel env t instr c.cu 0
   let mut errs := #[]
-  if let some gap := o.unmodelled then errs := errs.push s!"UNMODELLED: {gap}"
+  if let .gap g := o.result then return #[s!"UNMODELLED: {g}"]
   if !resultEq o.result c.expected then
     errs := errs.push s!"result {repr o.result}, expected {repr c.expected}"
-  if c.expected.isOk && o.result.isOk then
+  if c.expected.isOk && (o.result == .ok ()) then
     for (i, expected) in c.after do
       if !accountEq o.txn.accounts[i]! expected then
         let a := o.txn.accounts[i]!
@@ -265,6 +266,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
     | .syscall key s' =>
       match syscallHandler f p.memCfg (executeInstr env) key s' ctx with
       | .ok s'' ctx' => s := { s'' with cu := min s''.cu s'.cu }; ctx := ctx'
+      | .gap g _ _ => throw (IO.userError s!"unmodelled: {g}")
       | .error f _ _ => throw (IO.userError s!"syscall fault {repr f}")
   throw (IO.userError "trace exhausted")
 

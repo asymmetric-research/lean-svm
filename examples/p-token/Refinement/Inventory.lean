@@ -82,7 +82,7 @@ theorem inventory_effect {op : FundsInstruction} {b : SlotBank} {program mint le
 particular the caller supplies no pairwise overflow or holder/supply bound. -/
 theorem committed_accounted {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {program mint left right : Pubkey} {inventory : Array Pubkey}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
     (inv : SupplyAccounted b.account program mint inventory) (roles : Tracks b program mint left right op) :
     let t := a.instructionContext tx o.feePayerLamports
@@ -101,7 +101,7 @@ theorem committed_accounted {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o
   intro t env instr i j offsets prog selected call atL atR writeL writeR
   obtain ⟨fitsL, fitsR, exactEffect⟩ := inventory_effect inv roles
   obtain ⟨l, r, leftAt, rightAt, change⟩ :=
-    committed_balances ran ok modeled admitted single prog selected call left right atL atR writeL writeR fitsL fitsR
+    committed_balances ran ok admitted single prog selected call left right atL atR writeL writeR fitsL fitsR
   exact ⟨l, r, leftAt, rightAt, exactEffect _ _ _ change⟩
 
 end Svm.Examples.PToken.Pinned

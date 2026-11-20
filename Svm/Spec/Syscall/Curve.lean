@@ -70,7 +70,7 @@ def ristretto : Group :=
 def curveGroup (curveId : Nat) : SysM Group := do
   if curveId = curveEdwards then return edwards
   if curveId = curveRistretto then return ristretto
-  throw .syscall
+  fail .syscall
 
 /-! ## secp256r1
 
@@ -80,7 +80,7 @@ secp256r1 ids are invalid like unknown ones. -/
 def isP256 (curveId : Nat) : Bool := curveId < 256 && curveId % 128 = curveSecp256r1
 
 def p256Enabled : SysM Unit := do
-  if !(← getCtx).features.active .secp256r1_syscall_enabled then throw .syscall
+  if !(← getCtx).features.active .secp256r1_syscall_enabled then fail .syscall
 
 /-- Store a 64-byte secp256r1 result and set r0 = 0, or set r0 = 1 if the
 inputs were invalid. -/
@@ -88,7 +88,7 @@ def p256Result (resultAddr : Nat) : Option ByteArray → SysM Unit
   | none => setR0 1
   | some bytes => do
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 64, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice out bytes
     setR0 0
 
@@ -96,7 +96,7 @@ def p256Result (resultAddr : Nat) : Option ByteArray → SysM Unit
 multiply a point (right) by a scalar (left). -/
 def p256GroupOp (curveId op leftAddr rightAddr resultAddr : Nat) : SysM Unit := do
   p256Enabled
-  if op > 2 then throw .syscall
+  if op > 2 then fail .syscall
   charge (if op = 2 then 9000 else 520)
   let leftSz := if op = 2 then 32 else 64
   let left ← readBytes (← ld leftAddr 1 leftSz) leftSz
@@ -143,7 +143,7 @@ def blsGroupOp (curveId op leftAddr rightAddr resultAddr : Nat) : SysM Unit := d
   let be := curveId ≥ 128
   let isG1 := curveId % 128 = curveBlsG1
   let ptSz := if isG1 then 96 else 192
-  if op > 2 then throw .syscall
+  if op > 2 then fail .syscall
   let cost := if isG1 then (if op = 0 then 128 else if op = 1 then 129 else 4627)
     else (if op = 0 then 203 else if op = 1 then 204 else 8255)
   charge cost
@@ -173,7 +173,7 @@ def blsGroupOp (curveId op leftAddr rightAddr resultAddr : Nat) : SysM Unit := d
   | none => setR0 1
   | some bytes =>
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := ptSz, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice out bytes
     setR0 0
 
@@ -191,7 +191,7 @@ def curveGroupOp : Syscall := fun curveId op leftAddr rightAddr resultAddr => do
     | 0 => pure g.costs.add
     | 1 => pure g.costs.sub
     | 2 => pure g.costs.mul
-    | _ => throw .syscall
+    | _ => fail .syscall
   charge cost
   let left ← readBytes (← ld leftAddr 1 32) 32
   let right ← readBytes (← ld rightAddr 1 32) 32
@@ -207,7 +207,7 @@ def curveGroupOp : Syscall := fun curveId op leftAddr rightAddr resultAddr => do
   | none => setR0 1
   | some r =>
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 32, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice out (g.encode r)
     setR0 0
 
@@ -217,7 +217,7 @@ def msmMaxPoints : Nat := 512
 /-- `sol_curve_multiscalar_mul`: the sum of the points multiplied by their
 scalars. -/
 def curveMultiscalarMul : Syscall := fun curveId scalarsAddr pointsAddr len resultAddr => do
-  if len > msmMaxPoints then throw .syscall
+  if len > msmMaxPoints then fail .syscall
   if isP256 curveId then
     p256Enabled
     charge (satAdd 9000 (satMul 3800 (len - 1)))
@@ -249,7 +249,7 @@ def curveMultiscalarMul : Syscall := fun curveId scalarsAddr pointsAddr len resu
     | none => setR0 1
     | some r =>
       let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 32, isSlice := false }]
-        | throw .syscall
+        | fail .syscall
       writeSlice out (g.encode r)
       setR0 0
 
@@ -264,7 +264,7 @@ def curveDecompress : Syscall := fun curveId pointAddr resultAddr _ _ => do
     return
   if !isBlsGroup curveId then
     let _ ← curveGroup curveId
-    throw .syscall
+    fail .syscall
   let be := curveId ≥ 128
   let isG1 := curveId % 128 = curveBlsG1
   charge (if isG1 then 2100 else 3050)
@@ -274,7 +274,7 @@ def curveDecompress : Syscall := fun curveId pointAddr resultAddr _ _ => do
   | none => setR0 1
   | some res =>
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 2 * inSz, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice out res
     setR0 0
 
@@ -284,7 +284,7 @@ def curveBls : Nat := 4
 /-- `sol_curve_pairing_map`: the product of the pairings of up to 8 pairs
 of BLS12-381 points, as an element of the target group (576 bytes). -/
 def curvePairingMap : Syscall := fun curveId numPairs g1Addr g2Addr resultAddr => do
-  if !(curveId < 256 && curveId % 128 = curveBls) then throw .syscall
+  if !(curveId < 256 && curveId % 128 = curveBls) then fail .syscall
   let be := curveId ≥ 128
   charge (satAdd 25445 (satMul 13023 (numPairs - 1)))
   let g1s ← readSlice (← sliceLd g1Addr 1 (satMul 96 numPairs)) (satMul 96 numPairs)
@@ -293,7 +293,7 @@ def curvePairingMap : Syscall := fun curveId numPairs g1Addr g2Addr resultAddr =
   | none => setR0 1
   | some res =>
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 576, isSlice := false }]
-      | throw .syscall
+      | fail .syscall
     writeSlice out res
     setR0 0
 

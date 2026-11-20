@@ -199,7 +199,7 @@ def bnSyscall (cost outSz : Nat) (f : ByteArray → Option ByteArray) (inputAddr
     SysM Unit := do
   charge cost
   let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := outSz, isSlice := true }]
-    | throw .syscall
+    | fail .syscall
   let input ← readSlice (← sliceLd inputAddr 1 inputSz) inputSz
   match f input with
   | some bytes =>
@@ -211,7 +211,7 @@ def bnSyscall (cost outSz : Nat) (f : ByteArray → Option ByteArray) (inputAddr
 3 pairing check, 4 add and 6 multiply in `G2`; bit 7 selects little
 endian. -/
 def altBn128GroupOp : Syscall := fun op inputAddr inputSz resultAddr _ => do
-  if op ≥ 256 then throw .syscall
+  if op ≥ 256 then fail .syscall
   let be := op < 128
   match op % 128 with
   | 0 => bnSyscall 334 64 (Bn.g1Add · be) inputAddr inputSz resultAddr
@@ -221,7 +221,7 @@ def altBn128GroupOp : Syscall := fun op inputAddr inputSz resultAddr _ => do
   | 3 =>
     let cost := satAdd (satAdd (36364 + hashBaseCostBn + 32) (satMul 12121 (inputSz / 192 - 1))) inputSz
     bnSyscall cost 32 (Bn.pairing · be) inputAddr inputSz resultAddr
-  | _ => throw .syscall
+  | _ => fail .syscall
 where
   /-- `FD_VM_SHA256_BASE_COST`, part of the pairing cost. -/
   hashBaseCostBn : Nat := 85
@@ -229,13 +229,13 @@ where
 /-- `sol_alt_bn128_compression`.  Operations: 0 compress and 1 decompress
 in `G1`, 2 and 3 in `G2`; bit 7 selects little endian. -/
 def altBn128Compression : Syscall := fun op inputAddr inputSz resultAddr _ => do
-  if op ≥ 256 then throw .syscall
+  if op ≥ 256 then fail .syscall
   let be := op < 128
   match op % 128 with
   | 0 => bnSyscall (30 + syscallBaseCost) 32 (Bn.g1Compress · be) inputAddr inputSz resultAddr
   | 1 => bnSyscall (398 + syscallBaseCost) 64 (Bn.g1Decompress · be) inputAddr inputSz resultAddr
   | 2 => bnSyscall (86 + syscallBaseCost) 64 (Bn.g2Compress · be) inputAddr inputSz resultAddr
   | 3 => bnSyscall (13610 + syscallBaseCost) 128 (Bn.g2Decompress · be) inputAddr inputSz resultAddr
-  | _ => throw .syscall
+  | _ => fail .syscall
 
 end Svm.Sys

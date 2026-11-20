@@ -18,6 +18,7 @@ This file grows with the model.  Today it covers a bare VM run.
 namespace Svm.Conformance
 
 inductive Status where
+  | gap (reason : Gap)
   | ok
   | fault
   | verifyFail
@@ -39,6 +40,7 @@ def observe {σ : Type} (p : Program) (h : SyscallHandler σ) (s : VmState) (env
   | .ok () =>
     match run p h s env with
     | .exit s' _ => { status := .ok, r0 := s'.getReg 0, cu := s'.cu }
+    | .gap g _ _ => { status := .gap g, r0 := 0, cu := 0 }
     | .fault _ s' _ => { status := .fault, r0 := 0, cu := s'.cu }
 
 end Svm.Conformance

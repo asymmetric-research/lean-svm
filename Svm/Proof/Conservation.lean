@@ -142,7 +142,7 @@ Hypotheses, each about a corner the runtime leaves open:
 That execution returns as many accounts as it was given is proved, for
 every program (`executeAdmitted_after_size`). -/
 theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcome)
-    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = o)
+    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = .ok o)
     {next : SlotBank} (hc : b.commit tx o = .ok next)
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
     (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
@@ -153,7 +153,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
   have inc := executeTxn_included ha ho (commit_ok_not_rejected hc)
   have hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size := by
     intro hst _
-    rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) (inc.stage ▸ hst), fa.before]
+    rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) inc.run (inc.stage ▸ hst), fa.before]
     simp
   -- What the accounts held before.
   have hsize : a.before.size = a.keys.size := by rw [fa.before]; simp

@@ -126,7 +126,7 @@ private theorem bounded_at_commit {b : SlotBank} {tx : Txn} {a : Admitted} {ix :
 
 theorem committed {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {key : Pubkey}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix]) :
     let t := a.instructionContext tx o.feePayerLamports
     let env := a.executionEnv b.toBank t.accounts
@@ -144,7 +144,7 @@ theorem committed {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutc
           BankArgument b (b.commitAccounts tx.numSignatures o) a tx ix (t.bpfTopLevel instr 0) sr.buffer (op.output sr.buffer) i := by
   intro t env instr prog selected call
   obtain ⟨sr, last, ctx, ret, bank⟩ :=
-    BpfRun.committed_slots ran ok modeled admitted single call.flat prog selected
+    BpfRun.committed_slots ran ok admitted single call.flat prog selected
   have effect := returned_effect call ret
   have layout := serialized call.flat ret.serialized call.accounts call.length
   have host : ctx.txn.accounts = (t.bpfTopLevel instr 0).accounts :=

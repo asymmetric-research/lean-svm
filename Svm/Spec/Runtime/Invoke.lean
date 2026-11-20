@@ -1,4 +1,5 @@
 import Svm.Spec.Runtime.Borrowed
+import Svm.Spec.Gap
 
 /-!
 # Instruction stack and the invocation interface
@@ -26,10 +27,7 @@ structure InstrOutcome where
   txn : TxnCtx
   /-- Compute units left. -/
   cu : Nat
-  result : Except InstrError Unit
-  /-- The first modelling gap reached, if any; `result` is then not
-  meaningful. -/
-  unmodelled : Option String := none
+  result : Completion InstrError
 
 /-- Executes an instruction on top of the current instruction stack with
 the given compute units.  This is how a program invokes another one: the

@@ -263,7 +263,7 @@ committing it stores the advanced nonce.  `o` is the outcome of the
 transaction.  `hsize` is the length of a SHA-256 digest, which is not
 proved here. -/
 theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (key : Pubkey)
-    (o : TxnOutcome) (ho : executeTxn b.toBank tx = o)
+    (o : TxnOutcome) (ho : executeTxn b.toBank tx = .ok o)
     (ha : admitTxn b.toBank tx = .ok a) (hn : a.nonce = some n)
     (hkey : tx.staticKeys[n.index]? = some key)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)
@@ -291,7 +291,7 @@ theorem failed_nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : Non
 admitted on a nonce, has failed and been committed, the resulting bank does
 not admit `tx` on that nonce again. -/
 theorem nonce_not_reused_after_failure (b : SlotBank) (tx : Txn) (a a' : Admitted) (n : NonceInfo)
-    (key : Pubkey) (o : TxnOutcome) (ho : executeTxn b.toBank tx = o)
+    (key : Pubkey) (o : TxnOutcome) (ho : executeTxn b.toBank tx = .ok o)
     (ha : admitTxn b.toBank tx = .ok a) (hn : a.nonce = some n)
     (hkey : tx.staticKeys[n.index]? = some key)
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32)

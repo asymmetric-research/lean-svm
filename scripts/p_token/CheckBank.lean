@@ -32,9 +32,9 @@ private def transaction (amounts : Array Nat) (destination : Nat) : Txn :=
 private def check (bank : SlotBank) (amounts : Array Nat) (error : Option TxnError)
     (debit : Nat) (vmUnits : Option Nat) (destination : Nat := 2) : IO Unit := do
   let tx := transaction amounts destination
-  let outcome := executeTxn bank.toBank tx
-  unless outcome.stage == .executed && decide (outcome.error = error) && outcome.unmodelled.isNone do
-    throw (IO.userError s!"bank transfer {amounts}, stage {repr outcome.stage}, error {repr outcome.error}, gap {outcome.unmodelled}")
+  let outcome ← IO.ofExcept ((executeTxn bank.toBank tx).mapError toString)
+  unless outcome.stage == .executed && decide (outcome.error = error) do
+    throw (IO.userError s!"bank transfer {amounts}, stage {repr outcome.stage}, error {repr outcome.error}")
   if let some used := vmUnits then
     unless outcome.computeUnitsLeft + used == outcome.budget.unitLimit do
       throw (IO.userError s!"incorrect compute charge for {amounts}")
@@ -59,7 +59,7 @@ private def checkHistory (bank : SlotBank) : IO Unit := do
   let txs := [transaction #[4] 2, transaction #[1] 1, transaction #[8] 2, transaction #[2] 2]
   let (final, results) ← IO.ofExcept ((executeBlockTxns bank txs).mapError reprStr)
   let expected := [none, none, some (.instructionError 0 (.custom 1)), none]
-  unless decide (results.map (·.error) = expected) && results.all (fun o => o.unmodelled.isNone) do
+  unless decide (results.map (·.error) = expected) do
     throw (IO.userError s!"unexpected transaction sequence outcomes {repr (results.map (·.error))}")
   let tokens := final.programAccounts tokenId
   unless accountEq (final.get (key 1)) (account (tokenData 4)) &&
@@ -93,10 +93,10 @@ private def checkBatch (bank : SlotBank) (lateFailure : Bool) : IO Unit := do
        (checkTransferBatch bank tx (fun _ => none) expectedOrders).isSome ||
        (checkTransferBatch bank {tx with numSignatures := 1, numReadonlySigned := 0} tracked expectedOrders).isSome then
       throw (IO.userError "certified an incorrect recipient, amount, mint coverage or signer")
-  let out := executeTxn bank.toBank tx
+  let out ← IO.ofExcept ((executeTxn bank.toBank tx).mapError toString)
   let post ← IO.ofExcept ((bank.commit tx out).mapError reprStr)
   let expected := if lateFailure then some (.instructionError 5 (.custom 1)) else none
-  unless out.unmodelled.isNone && decide (out.error = expected) do
+  unless decide (out.error = expected) do
     throw (IO.userError s!"unexpected batch outcome {repr out.error}")
   unless lateFailure || out.computeUnitsLeft + 447 == out.budget.unitLimit do
     throw (IO.userError "incorrect batch compute charge")
@@ -123,9 +123,9 @@ def main : IO Unit := do
   checkBatch bank true
   checkHistory bank
   let tx := transaction #[4] 2
-  let .error .rejected := executeBlockTxns bank [tx, tx, transaction #[0] 2]
+  let .error (.failed .rejected) := executeBlockTxns bank [tx, tx, transaction #[0] 2]
     | throw (IO.userError "a replay in the middle must invalidate the whole block")
   let full := { bank with cost := { blockCost := 2^64 } }
-  let .error .costLimit := executeBlockTxns full [tx, tx]
+  let .error (.failed .costLimit) := executeBlockTxns full [tx, tx]
     | throw (IO.userError "the first cost failure must take precedence over the suffix")
   IO.println "8 bank transfer regressions and a four-transaction execution sequence passed"

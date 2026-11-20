@@ -28,7 +28,7 @@ def Frames {α : Type} (x : SysM α) : Prop :=
 theorem Frames.pure {α : Type} (a : α) : Frames (Pure.pure a : SysM α) :=
   fun s => ⟨⟨s.vm.toMachine.getReg 0, (Machine.setReg_getReg_self _ _).symm⟩, rfl⟩
 
-theorem Frames.throw {α : Type} (e : SyscallErr) : Frames (throw e : SysM α) :=
+theorem Frames.throw {α : Type} (e : Halt SyscallErr) : Frames (throw e : SysM α) :=
   fun s => ⟨⟨s.vm.toMachine.getReg 0, (Machine.setReg_getReg_self _ _).symm⟩, rfl⟩
 
 theorem Frames.bind {α β : Type} {x : SysM α} {f : α → SysM β} (hx : Frames x)
@@ -62,7 +62,7 @@ theorem Frames.charge (c : Nat) : Frames (charge c) := by
   intro s
   have e : (Sys.charge c).run.run s = ((if c > s.vm.cu then
       (do set { s with vm := { s.vm with cu := 0 } }
-          MonadExcept.throw (SyscallErr.instr .computationalBudgetExceeded))
+          Sys.fail (SyscallErr.instr .computationalBudgetExceeded))
     else set { s with vm := { s.vm with cu := s.vm.cu - c } } : SysM Unit).run.run s) := rfl
   rw [e]
   refine ⟨⟨s.vm.toMachine.getReg 0, ?_⟩, ?_⟩
@@ -146,7 +146,7 @@ theorem Frames.setReturnData (a b c d e : Nat) : Frames (setReturnData a b c d e
 def NeverOk {α : Type} (x : SysM α) : Prop :=
   ∀ s : SysState, ∃ e, (x.run.run s).1 = .error e
 
-theorem NeverOk.throw {α : Type} (e : SyscallErr) : NeverOk (MonadExcept.throw e : SysM α) :=
+theorem NeverOk.throw {α : Type} (e : Halt SyscallErr) : NeverOk (MonadExcept.throw e : SysM α) :=
   fun _ => ⟨e, rfl⟩
 
 theorem NeverOk.bind {α β : Type} {x : SysM α} {f : α → SysM β} (hf : ∀ a, NeverOk (f a)) :
@@ -181,7 +181,7 @@ theorem Post.pure {α : Type} {a : α} {s : SysState} {Q : α → SysState → P
   cases e
   exact h
 
-theorem Post.throw {α : Type} {e : SyscallErr} {s : SysState} {Q : α → SysState → Prop} :
+theorem Post.throw {α : Type} {e : Halt SyscallErr} {s : SysState} {Q : α → SysState → Prop} :
     Post (MonadExcept.throw e : SysM α) s Q := by
   intro a' s' h
   cases h
@@ -568,7 +568,7 @@ theorem syscallHandler_ok' {f : FeatureSet} {memCfg : MemCfg} {invoke : Invoker}
   generalize Sys.invoke sc { vm := s, ctx := env, memCfg } = r at h ⊢
   obtain ⟨res, st⟩ := r
   cases res with
-  | error e => cases h
+  | error e => cases e <;> cases h
   | ok u =>
     cases h
     exact ⟨rfl, rfl, rfl⟩
@@ -588,7 +588,7 @@ theorem syscallHandler_ok {f : FeatureSet} {memCfg : MemCfg} {invoke : Invoker} 
   generalize Sys.invoke sc { vm := s, ctx := env, memCfg } = r at h ⊢
   obtain ⟨res, st⟩ := r
   cases res with
-  | error e => cases h
+  | error e => cases e <;> cases h
   | ok u =>
     cases h
     exact ⟨rfl, rfl, rfl⟩

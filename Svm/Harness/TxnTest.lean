@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Harness.InstrCtx
 import Svm.Harness.FdHash
 
@@ -88,8 +89,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
       epochStakes := .known (bankm.nat 4) none
       blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2) }
   let tx ← parseTxn txm
-  let o := executeTxn bank tx
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
+  let o ← (executeTxn bank tx).mapError fun g => s!"unmodelled: {g}"
   -- Compare.
   let mut errs : Array String := #[]
   let executed : Bool := o.stage != .rejected

@@ -1,6 +1,7 @@
 import Svm.Spec.Sbpf.Decode
 import Svm.Spec.Sbpf.Alu
 import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Gap
 
 /-!
 # sBPF interpreter: small-step semantics
@@ -300,11 +301,12 @@ def step (p : Program) (s : VmState) : StepResult :=
       | none => .fault .unsupportedInstruction { s with cu }
       | some i => (exec p s.toMachine i).withCu s.toMachine cu
 
-/-- Result of a syscall: the new VM state and environment, or a fault with
-the state reached when it occurred (effects before the failure persist). -/
+/-- A host call resumes the VM, faults with its current meter and effects,
+or stops evaluation because its semantics are unavailable. -/
 inductive SyscallResult (σ : Type) where
   | ok (s : VmState) (env : σ)
   | error (f : Fault) (s : VmState) (env : σ)
+  | gap (reason : Gap) (s : VmState) (env : σ)
 
 /-- A syscall implementation, keyed by the `imm` of the call.  It acts on
 the state after the call instruction and on an environment `σ` (the
@@ -315,6 +317,7 @@ abbrev SyscallHandler (σ : Type) := U32 → VmState → σ → SyscallResult σ
 inductive Outcome (σ : Type) where
   | exit (s : VmState) (env : σ)
   | fault (f : Fault) (s : VmState) (env : σ)
+  | gap (reason : Gap) (s : VmState) (env : σ)
 
 /-- Run for at most `fuel` steps.  `run` supplies enough fuel that the
 out-of-fuel branch is unreachable. -/
@@ -330,6 +333,7 @@ def runFuel {σ : Type} (p : Program) (h : SyscallHandler σ) : Nat → VmState 
       -- Firedancer: `cu = fd_ulong_min( cu_req, cu )`.
       | .ok s'' env' => runFuel p h fuel { s'' with cu := min s''.cu s'.cu } env'
       | .error f s'' env' => .fault f { s'' with cu := min s''.cu s'.cu } env'
+      | .gap g s'' env' => .gap g { s'' with cu := min s''.cu s'.cu } env'
 
 /-- Run to completion.  Every step consumes a compute unit, so `cu + 1`
 steps suffice. -/

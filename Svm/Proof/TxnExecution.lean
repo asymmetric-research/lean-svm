@@ -55,8 +55,7 @@ theorem Admitted.execution_single (a : Admitted) (bank : Bank) (tx : Txn) (fee :
     (single : tx.instrs = #[ix]) :
     let start := a.instructionContext tx fee
     let out := executeTopLevel (a.executionEnv bank start.accounts) start (tx.instrInfo a.writable ix) a.budget.unitLimit 0
-    (a.execution bank tx fee).1 = out.txn ∧ (a.execution bank tx fee).2.1 = out.cu ∧
-      (a.execution bank tx fee).2.2.2 = out.unmodelled := by
+    (a.execution bank tx fee).txn = out.txn ∧ (a.execution bank tx fee).cuLeft = out.cu := by
   simp only [execution, single, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
     runInstructions, List.getElem?_toArray, List.getElem?_cons_zero]
   split <;> simp_all
@@ -64,14 +63,13 @@ theorem Admitted.execution_single (a : Admitted) (bank : Bank) (tx : Txn) (fee :
 /-- A successful, fully modeled single-instruction transaction has an actual
 successful instruction result. A modeling gap is a separate loop outcome. -/
 theorem Admitted.Successful.single_ok {a : Admitted} {bank : Bank} {tx : Txn} {o : TxnOutcome}
-    (h : a.Successful bank tx o) (modeled : o.unmodelled = none) {ix : CompiledInstr} (single : tx.instrs = #[ix]) :
+    (h : a.Successful bank tx o) {ix : CompiledInstr} (single : tx.instrs = #[ix]) :
     let t := a.instructionContext tx o.feePayerLamports
     (executeTopLevel (a.executionEnv bank t.accounts) t (tx.instrInfo a.writable ix) a.budget.unitLimit 0).result =
       .ok () := by
   have ok := h.noInstructionError
-  have gap := h.modeled.symm.trans modeled
   simp only [Admitted.execution, single, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add,
-    runInstructions, List.getElem?_toArray, List.getElem?_cons_zero] at ok gap
+    runInstructions, List.getElem?_toArray, List.getElem?_cons_zero] at ok
   split at ok <;> simp_all
 
 end Svm

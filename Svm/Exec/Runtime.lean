@@ -70,17 +70,17 @@ private def topLevel (c : ProgramCache) : Refinement Svm.executeTopLevel :=
   ⟨_, by delta Svm.executeTopLevel; rw [← (instr c).property]⟩
 
 private def instructions (cache : ProgramCache) (env : ExecEnv) (tx : Txn) (writable : Array Bool)
-    (t : TxnCtx) (cu : Nat) : (i fuel : Nat) → TxnCtx × Nat × Option (Nat × InstrError) × Option String
-  | _, 0 => (t, cu, none, none)
+    (t : TxnCtx) (cu : Nat) : (i : Nat) → (fuel : Nat) → InstructionRun
+  | _, 0 => ⟨t, cu, .ok ()⟩
   | i, fuel + 1 =>
     match tx.instrs[i]? with
-    | none => (t, cu, none, none)
+    | none => ⟨t, cu, .ok ()⟩
     | some ix =>
       let o := (topLevel cache).val env t (tx.instrInfo writable ix) cu i
-      match o.unmodelled, o.result with
-      | some gap, _ => (o.txn, o.cu, none, some gap)
-      | none, .error e => (o.txn, o.cu, some (i, e), none)
-      | none, .ok () => instructions cache env tx writable o.txn o.cu (i + 1) fuel
+      match o.result with
+      | .gap g => ⟨o.txn, o.cu, .gap g⟩
+      | .error e => ⟨o.txn, o.cu, .error (i, e)⟩
+      | .ok () => instructions cache env tx writable o.txn o.cu (i + 1) fuel
 
 private theorem instructions_eq (c : ProgramCache) : instructions c = Svm.runInstructions := by
   funext env tx w t cu i fuel
@@ -93,7 +93,7 @@ private theorem instructions_eq (c : ProgramCache) : instructions c = Svm.runIns
     | some ix =>
       dsimp only
       generalize Svm.executeTopLevel env t (tx.instrInfo w ix) cu i = o
-      cases o.unmodelled <;> cases o.result <;> first | rfl | apply ih
+      cases o.result <;> first | rfl | apply ih
 
 private def admitted (c : ProgramCache) : Refinement Svm.executeAdmitted :=
   ⟨_, by delta Svm.executeAdmitted; rw [← instructions_eq c]⟩

@@ -557,30 +557,28 @@ structure Env where
   /-- The Alpenglow genesis certificate exists. -/
   alpenglowMigrated : Bool
 
-/-- Accounts, compute units and the modelling-gap marker; they persist
-across a failure. -/
+/-- Accounts and compute units reached before success or failure. -/
 structure St where
   txn : TxnCtx
   cu : Nat
-  unmodelled : Option String := none
 
-abbrev M := ExceptT InstrError (StateM St)
+abbrev M := ExceptT (Halt InstrError) (StateM St)
+
+private abbrev fail {α} (e : InstrError) : M α := throw (.failed e)
 
 /-- A point the model does not cover. -/
-def gap (what : String) : M α := do
-  modify fun s => { s with unmodelled := some what }
-  throw .genericError
+def gap (what : Gap) : M α := throw (.gap what)
 
 def liftE (x : Except InstrError α) : M α :=
   match x with
   | .ok a => pure a
-  | .error e => throw e
+  | .error e => fail e
 
 def charge (n : Nat) : M Unit := do
   let s ← get
   if n > s.cu then
     set { s with cu := 0 }
-    throw .computationalBudgetExceeded
+    fail .computationalBudgetExceeded
   set { s with cu := s.cu - n }
 
 section
@@ -589,28 +587,28 @@ variable (instr : InstrInfo) (env : Env)
 def upd (f : TxnCtx → Except InstrError TxnCtx) : M Unit := do
   match f (← get).txn with
   | .ok t => modify fun s => { s with txn := t }
-  | .error e => throw e
+  | .error e => fail e
 
 def keyAt (i : Nat) : M Pubkey := do
-  let some ia := instr.accounts[i]? | throw .missingAccount
-  let some k := (← get).txn.keys[ia.indexInTxn]? | throw .missingAccount
+  let some ia := instr.accounts[i]? | fail .missingAccount
+  let some k := (← get).txn.keys[ia.indexInTxn]? | fail .missingAccount
   return k
 
 def acctAt (i : Nat) : M Account := do
-  let some (_, a) := (← get).txn.instrAcct? instr i | throw .missingAccount
+  let some (_, a) := (← get).txn.instrAcct? instr i | fail .missingAccount
   return a
 
 def requireAccts (n : Nat) : M Unit := do
-  if instr.accounts.size < n then throw .missingAccount
+  if instr.accounts.size < n then fail .missingAccount
 
 /-- Firedancer `fd_sysvar_instr_acct_check`: account `i` is the sysvar. -/
 def requireSysvarAcct (i : Nat) (k : Pubkey) : M Unit := do
-  if (← keyAt instr i) ≠ k then throw .invalidArgument
+  if (← keyAt instr i) ≠ k then fail .invalidArgument
 
 def sysvar (v : Option ByteArray) : M ByteArray :=
   match v with
   | some d => pure d
-  | none => throw .unsupportedSysvar
+  | none => fail .unsupportedSysvar
 
 /-- Keys of the instruction's signer accounts (Firedancer
 `fd_exec_instr_ctx_get_signers`). -/
@@ -620,7 +618,7 @@ def signers : M (List Pubkey) := do
     if ia.isSigner then t.keys[ia.indexInTxn]? else none
 
 def requireSigned (keys : List Pubkey) (k : Pubkey) : M Unit := do
-  if !keys.contains k then throw .missingRequiredSignature
+  if !keys.contains k then fail .missingRequiredSignature
 
 def clockSlot (clock : ByteArray) : Nat := loadLE clock 0 8
 def clockEpoch (clock : ByteArray) : Nat := loadLE clock 16 8
@@ -631,10 +629,10 @@ converted to V4. -/
 def loadState : M VoteState := do
   let key ← keyAt instr 0
   match decode key (← acctAt instr 0).data with
-  | none | some .uninitialized => throw .invalidAccountData
-  | some .v5 => gap "vote state v5"
+  | none | some .uninitialized => fail .invalidAccountData
+  | some .v5 => gap .voteV5
   | some (.legacy s) =>
-    if s.authorizedVoters.isEmpty then throw .uninitializedAccount else pure s
+    if s.authorizedVoters.isEmpty then fail .uninitializedAccount else pure s
   | some (.current s) => pure s
 
 /-- Firedancer `fd_vote_state_v4_set_vote_account_state`: write the state
@@ -647,12 +645,12 @@ def storeState (s : VoteState) : M Unit := do
     if rentExemptMinimum env.bankRent stateV4Size ≤ a.lamports then
       match (← get).txn.setDataLength instr 0 stateV4Size with
       | .ok t => modify fun st => { st with txn := t }
-      | .error _ => throw .accountNotRentExempt
-    else throw .accountNotRentExempt
+      | .error _ => fail .accountNotRentExempt
+    else fail .accountNotRentExempt
   liftE ((← get).txn.canDataBeChanged instr 0)
-  let some (idx, a) := (← get).txn.instrAcct? instr 0 | throw .missingAccount
+  let some (idx, a) := (← get).txn.instrAcct? instr 0 | fail .missingAccount
   let enc := s.encode
-  if enc.size > a.data.size then throw .accountDataTooSmall
+  if enc.size > a.data.size then fail .accountDataTooSmall
   let written : Account := { a with data := enc.copySlice 0 a.data 0 enc.size }
   modify fun st => { st with txn := st.txn.setAccount idx written }
 
@@ -664,9 +662,9 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
   match kind with
   | .voter =>
     -- With a BLS key registered, the voter can only change together with it.
-    if s.blsPubkey.isSome then throw .invalidInstructionData
+    if s.blsPubkey.isSome then fail .invalidInstructionData
     let target := clockLeaderScheduleEpoch clock + 1
-    if target ≥ 2 ^ 64 then throw .invalidAccountData
+    if target ≥ 2 ^ 64 then fail .invalidAccountData
     let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
       (keys.contains s.authorizedWithdrawer) keys)
     storeState instr env s
@@ -679,9 +677,9 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
     charge proofOfPossessionUnits
     let key ← keyAt instr 0
     if !Crypto.Bls12381.proofOfPossessionVerify ("ALPENGLOW".toUTF8 ++ key.bytes ++ blsKey) proof blsKey then
-      throw .invalidArgument
+      fail .invalidArgument
     let target := clockLeaderScheduleEpoch clock + 1
-    if target ≥ 2 ^ 64 then throw .invalidAccountData
+    if target ≥ 2 ^ 64 then fail .invalidAccountData
     let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
       (keys.contains s.authorizedWithdrawer) keys)
     storeState instr env { s with blsPubkey := some blsKey }
@@ -699,7 +697,7 @@ def authorizeWithSeed (authorized : Pubkey) (kind : Authorize) (owner : Pubkey)
   authorize instr env authorized kind keys clock
 
 def requireSignerAcct (i : Nat) : M Unit := do
-  if !TxnCtx.isSignerIdx instr i then throw .missingRequiredSignature
+  if !TxnCtx.isSignerIdx instr i then fail .missingRequiredSignature
 
 /-- The slot hashes and clock every vote needs, and the state with the
 epoch's voter checked against the signers. -/
@@ -728,24 +726,24 @@ def withdraw (lamports : Nat) : M Unit := do
   let s ← loadState instr
   requireSigned (← signers instr) s.authorizedWithdrawer
   let a ← acctAt instr 0
-  if lamports > a.lamports then throw .insufficientFunds
+  if lamports > a.lamports then fail .insufficientFunds
   let remaining := a.lamports - lamports
   if remaining = 0 then
-    if s.pendingDelegatorRewards > 0 then throw .insufficientFunds
+    if s.pendingDelegatorRewards > 0 then fail .insufficientFunds
     let active := (s.epochCredits.back?.map fun c => decide (clockEpoch clock - c.epoch < 2)).getD false
-    if active then throw (.custom errActiveVoteAccountClose)
+    if active then fail (.custom errActiveVoteAccountClose)
     -- Deinitialize: zero the whole account.
     liftE ((← get).txn.canDataBeChanged instr 0)
-    let some (idx, a) := (← get).txn.instrAcct? instr 0 | throw .missingAccount
+    let some (idx, a) := (← get).txn.instrAcct? instr 0 | fail .missingAccount
     let zeroed : Account := { a with data := ByteArray.mk (Array.replicate a.data.size 0) }
     modify fun st => { st with txn := st.txn.setAccount idx zeroed }
   else
     let minBalance := rentExemptMinimum rent a.data.size + s.pendingDelegatorRewards
-    if minBalance ≥ 2 ^ 64 then throw .arithmeticOverflow
-    if remaining < minBalance then throw .insufficientFunds
+    if minBalance ≥ 2 ^ 64 then fail .arithmeticOverflow
+    if remaining < minBalance then fail .insufficientFunds
   upd fun t => t.setLamports instr 0 (a.lamports - lamports)
   let dst ← acctAt instr 1
-  if dst.lamports + lamports ≥ 2 ^ 64 then throw .arithmeticOverflow
+  if dst.lamports + lamports ≥ 2 ^ 64 then fail .arithmeticOverflow
   upd fun t => t.setLamports instr 1 (dst.lamports + lamports)
 
 /-- Tower votes other than `TowerSync` are refused once
@@ -757,23 +755,23 @@ def rejectLegacyVotes : Bool :=
 def process : M Unit := do
   charge computeUnits
   let me ← acctAt instr 0
-  if me.owner ≠ Pubkey.voteProgram then throw .invalidAccountOwner
-  let some ix := decodeInstr instr.data | throw .invalidInstructionData
+  if me.owner ≠ Pubkey.voteProgram then fail .invalidAccountOwner
+  let some ix := decodeInstr instr.data | fail .invalidInstructionData
   match ix with
   | .initializeAccount node voter withdrawer commission =>
     requireSysvarAcct instr 1 Pubkey.sysvarRent
     let rent ← sysvar env.sysvars.rent
-    if me.lamports < rentExemptMinimum rent me.data.size then throw .insufficientFunds
+    if me.lamports < rentExemptMinimum rent me.data.size then fail .insufficientFunds
     requireSysvarAcct instr 2 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
-    if me.data.size ≠ stateV4Size then throw .invalidAccountData
+    if me.data.size ≠ stateV4Size then fail .invalidAccountData
     let key ← keyAt instr 0
     match decode key me.data with
-    | none => throw .invalidAccountData
+    | none => fail .invalidAccountData
     | some .uninitialized => pure ()
     | some (.legacy s) =>
-      if !s.authorizedVoters.isEmpty then throw .accountAlreadyInitialized
-    | some (.current _) | some .v5 => throw .accountAlreadyInitialized
+      if !s.authorizedVoters.isEmpty then fail .accountAlreadyInitialized
+    | some (.current _) | some .v5 => fail .accountAlreadyInitialized
     requireSigned (← signers instr) node
     storeState instr env
       { nodePubkey := node, authorizedWithdrawer := withdrawer
@@ -812,7 +810,7 @@ def process : M Unit := do
     requireSigned (← signers instr) s.authorizedWithdrawer
     storeState instr env { s with inflationRewardsCommissionBps := commission * 100 }
   | .vote slots hash timestamp =>
-    if rejectLegacyVotes env then throw .invalidInstructionData
+    if rejectLegacyVotes env then fail .invalidInstructionData
     requireSysvarAcct instr 1 Pubkey.sysvarSlotHashes
     let _ ← sysvar env.sysvars.slotHashes
     requireSysvarAcct instr 2 Pubkey.sysvarClock
@@ -823,10 +821,10 @@ def process : M Unit := do
       | none => pure s
     storeState instr env s
   | .updateVoteState u =>
-    if rejectLegacyVotes env then throw .invalidInstructionData
+    if rejectLegacyVotes env then fail .invalidInstructionData
     updateTower instr env u
   | .towerSync u =>
-    if env.alpenglowMigrated then throw .invalidInstructionData
+    if env.alpenglowMigrated then fail .invalidInstructionData
     updateTower instr env u
   | .withdraw lamports => withdraw instr env lamports
   | .authorizeChecked kind =>
@@ -836,16 +834,16 @@ def process : M Unit := do
     requireSysvarAcct instr 1 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
     authorize instr env voter kind (← signers instr) clock
-  | .initializeAccountV2 => throw .invalidInstructionData
+  | .initializeAccountV2 => fail .invalidInstructionData
   | .updateCommissionBps bps kind =>
-    if kind = 1 && !env.features.active .block_revenue_sharing then throw .invalidInstructionData
+    if kind = 1 && !env.features.active .block_revenue_sharing then fail .invalidInstructionData
     let s ← loadState instr
     requireSigned (← signers instr) s.authorizedWithdrawer
     storeState instr env
       (if kind = 1 then { s with blockRevenueCommissionBps := bps }
        else { s with inflationRewardsCommissionBps := bps })
   | .updateCommissionCollector kind =>
-    if !env.features.active .custom_commission_collector then throw .invalidInstructionData
+    if !env.features.active .custom_commission_collector then fail .invalidInstructionData
     requireAccts instr 3
     let collectorKey ← keyAt instr 1
     let key ← keyAt instr 0
@@ -856,16 +854,16 @@ def process : M Unit := do
     -- writable system account.
     if collectorKey ≠ key then
       let c ← acctAt instr 1
-      if c.owner ≠ Pubkey.systemProgram then throw .invalidAccountOwner
-      if c.lamports < rentExemptMinimum rent c.data.size then throw .insufficientFunds
-      if !TxnCtx.isWritableIdx instr 1 then throw .invalidArgument
+      if c.owner ≠ Pubkey.systemProgram then fail .invalidAccountOwner
+      if c.lamports < rentExemptMinimum rent c.data.size then fail .insufficientFunds
+      if !TxnCtx.isWritableIdx instr 1 then fail .invalidArgument
     storeState instr env
       (if kind = 1 then { s with blockRevenueCollector := collectorKey }
        else { s with inflationRewardsCollector := collectorKey })
-  | .depositDelegatorRewards => throw .invalidInstructionData
+  | .depositDelegatorRewards => fail .invalidInstructionData
   | .updateLocation =>
-    if !env.features.active .validator_location_registration then throw .invalidInstructionData
-    gap "vote UpdateLocation"
+    if !env.features.active .validator_location_registration then fail .invalidInstructionData
+    gap .voteUpdateLocation
 
 end
 

@@ -93,7 +93,7 @@ theorem runFuel_eq_run {σ : Type} (p : Program) (h : SyscallHandler σ) :
         have := step_syscall_cu hst
         simp only []
         cases hh : h k s' env with
-        | error f s'' env' => rfl
+        | error f s'' env' | gap _ s'' env' => rfl
         | ok s'' env' =>
           simp only []
           have hlt : ({ s'' with cu := min s''.cu s'.cu } : VmState).cu < fuel := by
