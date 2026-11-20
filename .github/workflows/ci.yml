@@ -9,12 +9,12 @@ jobs:
         run: |
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Fetch Firedancer at the pinned commit (test vectors only)
+      - name: Fetch Firedancer sources at the pinned commit
         run: |
           sha=$(awk '$1=="firedancer"{print $2}' PINS)
           git init -q fd && cd fd
           git remote add origin https://github.com/firedancer-io/firedancer.git
-          git sparse-checkout set src/flamenco/vm/instr_test
+          git sparse-checkout set src
           git fetch -q --depth 1 origin "$sha" && git checkout -q FETCH_HEAD
       - name: Build and test
         run: scripts/test.sh fd
