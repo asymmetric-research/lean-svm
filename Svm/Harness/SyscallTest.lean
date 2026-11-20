@@ -82,7 +82,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
       vasAdjust := cfg.vasAdjust }
   let ctx : InvokeCtx :=
     { features := env.features, txn, instr := env.instr, isDeprecated := env.isDeprecated
-      sysvars, accMetas := sr.metas, regions := sr.regions }
+      sysvars, epochStakes := execEnv.epochStakes, accMetas := sr.metas, regions := sr.regions }
   let (sysRes, s) := Sys.invoke sc { vm, ctx, memCfg }
   if let some gap := s.ctx.unmodelled then throw s!"unmodelled: {gap}"
   -- The harness pops the instruction afterwards; an unbalanced instruction

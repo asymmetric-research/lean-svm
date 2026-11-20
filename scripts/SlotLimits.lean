@@ -47,7 +47,7 @@ def checkCase (v : Array Nat) : Bool := Id.run do
         if kind = 3 && added.accountCost != [(key, accountLimit)] then return false
   let bank : SlotBank :=
     { features, slot := v[1]!, parentSlot := v[1]! - 1
-      account := fun _ => none, parentAccount := fun _ => none
+      account := fun _ => none, parentAccount := fun _ => none, epochStakes := .unavailable
       rent := ByteArray.empty, epochSchedule := schedule v[0]!
       slotParamsDefault := { nsPerSlot := v[2]! }
       blockhashQueue := #[], feeRateGovernor := ⟨0, 0, 0, 0, 0⟩

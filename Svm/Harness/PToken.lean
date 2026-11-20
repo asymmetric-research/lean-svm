@@ -89,7 +89,7 @@ def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run d
         { indexInTxn := i, indexInCaller := i
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
           isSigner := i == c.signerIndex && c.signer } }
-  let env : ExecEnv := { features := features mode, sysvars := { rent := some rentData }, slot := 469268065 }
+  let env : ExecEnv := { features := features mode, sysvars := { rent := some rentData }, epochStakes := .unavailable, slot := 469268065 }
   let o := executeTopLevel env t instr c.cu 0
   let mut errs := #[]
   if let some gap := o.unmodelled then errs := errs.push s!"UNMODELLED: {gap}"
@@ -251,10 +251,10 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz, stack := zeros stackMax,
       heap := zeros 32768, input := sr.inputRegions t instr }
-  let env : ExecEnv := { features := f, sysvars := { rent := some rentData }, slot := 469268065 }
+  let env : ExecEnv := { features := f, sysvars := { rent := some rentData }, epochStakes := .unavailable, slot := 469268065 }
   let mut ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated := false, sysvars := env.sysvars,
-      accMetas := sr.metas, regions := sr.regions }
+      epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   let mut s := p.initState c.cu mem (UInt64.ofNat sr.instrDataAddr)
   for _ in [0:c.cu+1] do
     IO.println s!"pc={s.pc} r0={(s.getReg 0).toNat} r1={(s.getReg 1).toNat} r2={(s.getReg 2).toNat} r3={(s.getReg 3).toNat} r4={(s.getReg 4).toNat} r5={(s.getReg 5).toNat}: {repr (p.text[s.pc]?.bind fun w => decode p.version (RawInstr.ofWord w))}"

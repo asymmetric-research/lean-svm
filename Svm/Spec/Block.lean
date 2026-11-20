@@ -80,6 +80,8 @@ structure SlotBank where
   /-- The staked vote accounts the leader schedule of the current epoch is
   drawn from (the stakes of two epochs ago). -/
   leaderStakes : Array VoteStake := #[]
+  /-- The syscall's current epoch stake snapshot, distinct from the T−2 leader stakes. -/
+  epochStakes : EpochStakes
   /-- Cost of the transactions of this slot. -/
   cost : CostTracker := {}
   /-- The status cache: the transactions processed on this fork, by the
@@ -247,6 +249,7 @@ def recordProcessed (b : SlotBank) (tx : Txn) : SlotBank :=
 
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars
+    epochStakes := b.epochStakes
     blockhashQueue := b.blockhashQueue, account := b.account
     parentAccount := b.parentAccount
     alreadyProcessed := b.isProcessed }

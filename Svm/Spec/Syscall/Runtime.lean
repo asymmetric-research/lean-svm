@@ -76,17 +76,18 @@ def getEpochRewards : Syscall := fun out _ _ _ _ => do
 /-- `sol_get_epoch_stake`: total stake for a null address, else the stake
 of the given vote account. -/
 def getEpochStake : Syscall := fun vaddr _ _ _ _ => do
-  if vaddr = 0 then
-    charge syscallBaseCost
-    setR0 (← getCtx).totalEpochStake
-  else
-    charge (memOpBaseCost + syscallBaseCost)
-    let l ← ld vaddr 1 32
-    let b ← readBytes l 32
-    let ctx ← getCtx
-    match Pubkey.ofBytes? b with
-    | some k => setR0 (ctx.epochStake k)
-    | none => setR0 0
+  let key ← if vaddr = 0 then do
+      charge syscallBaseCost
+      pure none
+    else do
+      charge (memOpBaseCost + syscallBaseCost)
+      let l ← ld vaddr 1 32
+      let some k := Pubkey.ofBytes? (← readBytes l 32) | throw .syscall
+      pure (some k)
+  let some stake := (← getCtx).epochStakes.get? key | do
+    modifyCtx fun c => { c with unmodelled := some "sol_get_epoch_stake: missing epoch stake data" }
+    throw .syscall
+  setR0 stake
 
 /-- `sol_get_sysvar`: copy `sz` bytes at `offset` of a sysvar's account
 data.  Returns 2 for an unknown or absent sysvar, 1 if the range is out of

@@ -48,6 +48,19 @@ structure Setup where
   accounts : Std.HashMap ByteArray Account := {}
   features : FeatureSet
 
+/-- `BlockBank.vote_accounts_t_1` supplies the syscall's total and per-vote
+stakes. An empty repeated field is an empty snapshot in the block fixture format. -/
+def readEpochStakes (bank : Pb.Msg) : Except String EpochStakes := do
+  let some rows := bank.subs 17 | throw "bad T-1 epoch stakes"
+  let mut total : UInt64 := 0
+  let mut stakes : Std.HashMap ByteArray Nat := {}
+  for row in rows do
+    let some vote := Pubkey.ofBytes? (row.bytes 1) | throw "bad T-1 vote address"
+    let stake := row.nat 3
+    total := total + UInt64.ofNat stake
+    if stake != 0 then stakes := stakes.insert vote.bytes stake
+  return .known total.toNat (some fun k => stakes.getD k.bytes 0)
+
 /-- Execute a block context.  `ownParent`: the harness makes the bank its
 own parent, so lookup tables are read as the previous transaction left
 them; a real block reads them as of the end of the parent slot.  `footer`: the block footer, if the block has one.
@@ -76,6 +89,7 @@ def setupCtxWith {α : Type} (input : Pb.Msg) (ownParent : Bool)
   let some frg := bankm.sub 3 | throw "bad fee rate governor"
   let some txms := input.subs 1 | throw "bad txns"
   let (txns, extra) ← readTxns txms
+  let epochStakes ← readEpochStakes bankm
   -- The stakes of two epochs ago; only V4 vote states carry a collector
   -- and a block revenue commission.
   let some t2 := bankm.subs 18 | throw "bad epoch stakes"
@@ -103,7 +117,7 @@ def setupCtxWith {α : Type} (input : Pb.Msg) (ownParent : Bool)
       lthash := bankm.bytes 12
       parentBankHash := bankm.bytes 11
       parentSignatureCount := bankm.nat 13
-      leaderStakes
+      leaderStakes, epochStakes
       -- A dumped block does not carry the hard forks; the last restart slot
       -- the parent stored stands in for them.
       hardForks := if ownParent then [] else

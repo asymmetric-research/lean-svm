@@ -160,6 +160,7 @@ def InstrFixtureCtx.execEnv (c : InstrFixtureCtx) : Except String ExecEnv := do
   -- finds no Alpenglow genesis certificate: `alpenglowMigrationSlot` stays
   -- `none` whatever the fixture contains.
   pure { features := c.features, sysvars, slot := loadLE clock 0 8, executables := c.executables
+         epochStakes := .unavailable
          lastBlockhash }
 
 /-- Firedancer: the program account is owned by the deprecated loader. -/

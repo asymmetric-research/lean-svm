@@ -39,6 +39,7 @@ own. -/
 structure ExecEnv where
   features : FeatureSet
   sysvars : SysvarCache
+  epochStakes : EpochStakes
   slot : Nat
   /-- Program-data accounts the transaction loaded for execution
   (Firedancer `txn_out->accounts.executable`). -/
@@ -183,7 +184,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   let s := p.initState cu mem (UInt64.ofNat r2)
   let ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
-      accMetas := sr.metas, regions := sr.regions }
+      epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   match run p (syscallHandler f p.memCfg invoke) s ctx with
   | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
   | .fault flt s' ctx' =>

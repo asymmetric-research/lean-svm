@@ -19,6 +19,17 @@ failure are still accounted for.
 
 namespace Svm
 
+/-- Stake visible to `sol_get_epoch_stake`. Some fixtures carry the total
+but not the T−1 vote-account table. A known table returns zero for a missing key. -/
+inductive EpochStakes where
+  | unavailable
+  | known (total : Nat) (byVote : Option (Pubkey → Nat))
+
+def EpochStakes.get? : EpochStakes → Option Pubkey → Option Nat
+  | .known total _, none => some total
+  | .known _ (some f), some k => some (f k)
+  | _, _ => none
+
 /-- What a syscall can see and change besides the VM. -/
 structure InvokeCtx where
   features : FeatureSet
@@ -35,10 +46,7 @@ structure InvokeCtx where
   accMetas : Array AccMeta := #[]
   /-- The input regions as serialized, parallel to `Memory.input`. -/
   regions : Array RegionDesc := #[]
-  /-- Total active stake of the current epoch. -/
-  totalEpochStake : Nat := 0
-  /-- Active stake delegated to a vote account in the current epoch. -/
-  epochStake : Pubkey → Nat := fun _ => 0
+  epochStakes : EpochStakes
   /-- Set when execution reaches a syscall this model does not define yet;
   the outcome of the instruction is then not meaningful. -/
   unmodelled : Option String := none

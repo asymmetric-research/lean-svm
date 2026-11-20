@@ -19,7 +19,7 @@ def start (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (rp : ReadyProgram) (
 
 def context (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (sr : Serialized) (deprecated : Bool) : InvokeCtx :=
   { features := env.features, txn := t, instr, isDeprecated := deprecated, sysvars := env.sysvars,
-    accMetas := sr.metas, regions := sr.regions }
+    epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
 
 /-- Entry, exit, and writeback all refer to the same serialization and run. -/
 structure Returned (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)

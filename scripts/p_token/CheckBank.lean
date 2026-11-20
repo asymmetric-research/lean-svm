@@ -18,7 +18,7 @@ private def makeBank (elf : ByteArray) : SlotBank := Id.run do
   let lookup := fun k => (rows.find? (·.1 == k)).map Prod.snd
   let initial : SlotBank :=
     { features := features 0, slot := 10, parentSlot := 9, account := fun _ => none, parentAccount := lookup
-      rent := rentData, epochSchedule := zeros 33, blockhashQueue := #[(zeros 32, 5000)]
+      rent := rentData, epochStakes := .unavailable, epochSchedule := zeros 33, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := (rows.map (·.2.lamports)).sum, lthash := LtHash.zero
       parentBankHash := zeros 32, parentSignatureCount := 0 }

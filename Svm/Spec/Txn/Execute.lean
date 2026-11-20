@@ -57,6 +57,7 @@ structure Bank where
   features : FeatureSet
   slot : Nat
   sysvars : SysvarCache
+  epochStakes : EpochStakes
   /-- Recent blockhashes with their lamports per signature, oldest first. -/
   blockhashQueue : Array (ByteArray × Nat)
   /-- The accounts that exist (hold lamports). -/
@@ -392,6 +393,7 @@ def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account
     let p ← bank.account pd
     pure (pd, p)
   { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
+    epochStakes := bank.epochStakes
     heapSize := a.budget.heapSize
     lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
     alpenglowMigrationSlot := Vote.migrationSlot bank.account }
