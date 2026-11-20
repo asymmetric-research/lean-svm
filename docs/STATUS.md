@@ -87,11 +87,11 @@ dump only if no earlier block had it in view.  Before each block the
 model's accounts, capitalization, lattice hash, blockhash queue and fee rate
 are compared with the dump's.
 
-Both run each block through `executeBlock` itself, the function the
-replay theorems are about, footer included (`BlockTest.runSpec`).  Its
-transaction fold is compiled as `executeBlockTxnsFast`, which keeps the
-accounts stored so far in a table instead of a chain of closures and is
-proved equal to it (`executeBlockTxns_eq_fast`, `Svm/Spec/BlockTxns.lean`).
+Both use `Exec.executeBlock`, proved equal to `Svm.executeBlock` for any
+cache, footer included (`BlockTest.runSpec`). The transaction fold keeps
+the accounts stored so far in a table instead of a chain of closures;
+the proof covers both the successor bank and the first inclusion error
+(`Exec.blockTxns_eq`, `Svm/Exec/Block.lean`).
 The checks between transactions that need the bank in between (lamports
 conserved, a durable nonce no longer usable) run on the fixture suites and
 in `svm-test mainnet-trace`, which still go step by step
@@ -148,10 +148,12 @@ are not kept).  The block is one of the local regression blocks.
 their bank hashes and records the times with the git commit in
 `bench/results/` (`bench/README.md`).  A block of 446 transactions takes
 about 7 seconds; the 562 blocks above take 5 minutes on 40 threads.  The
-fast paths are either proved equal to the definitions they replace
-(`@[csimp]`: integer reads, the interpreter step for stores) or live in the
-harness and rest on a stated property (programs are loaded once per block;
-account lookups are kept flat using `commit_account`).
+fast paths live in `Svm/Exec`. In particular, `ProgramCache.lookup_eq`
+proves that an image lookup agrees with `readyProgram` under the requested
+features. Fingerprints select buckets; hits check the owner and the full
+image bytes. `Decoded.correct` ties the decoded words to that program's
+text and sBPF version. `Stored.rebase_eq` justifies flattening the account
+store after successful commits.
 
 Fixtures are replayed in parallel (one task per fixture, results in file
 order); `LEAN_NUM_THREADS` sets the number of threads.

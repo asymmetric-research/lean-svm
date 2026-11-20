@@ -2,7 +2,7 @@ import Svm.Proof.AccountRefs
 import Svm.Proof.Bpf
 
 /-! Promote a BPF proof through the real instruction dispatcher, stack push
-and balance-checked pop. Program selection uses the runtime's loader cache. -/
+and balance-checked pop. Program selection uses the specified loader. -/
 namespace Svm
 
 /-- Resolve the executable selected by a BPF instruction. The boolean selects
@@ -14,7 +14,7 @@ def ExecEnv.bpfTarget? (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) : Option
     match precompiles.contains key, bpfLoaders.contains prog.owner with
     | false, true =>
       (env.bpfImage? t prog).bind fun image =>
-        (env.programLoader image).map fun rp => (rp, decide (prog.owner = Pubkey.bpfLoaderDeprecated))
+        (readyProgram env.features image).map fun rp => (rp, decide (prog.owner = Pubkey.bpfLoaderDeprecated))
     | _, _ => none
   | _, _ => none
 
@@ -38,7 +38,7 @@ theorem dispatch_bpf {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {rp : Read
       have image' : env.bpfImage? t' prog = some image := img
       simp only [dispatch, key, slot, pre, Bool.false_eq_true, ite_false, bpf, loader, Bool.true_or, ite_true]
       change bpfLoaderExecute invoke env t' instr cu = _
-      simp [bpfLoaderExecute, key', show t'.accounts[instr.programIdx]? = some prog from slot, bpf, image', load] <;> rfl
+      simp [bpfLoaderExecute, executeImage, key', show t'.accounts[instr.programIdx]? = some prog from slot, bpf, image', load] <;> rfl
     · contradiction
   · contradiction
 

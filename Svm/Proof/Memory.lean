@@ -60,21 +60,12 @@ def readU64LE (b : ByteArray) (off : Nat) : U64 := loadLE64 b off 8
 /-- The VM's machine-word load equals the mathematical field reduced to 64 bits. -/
 theorem loadLE64_eq_ofNat (b : ByteArray) (off n : Nat) :
     loadLE64 b off n = UInt64.ofNat (loadLE b off n) := by
-  induction n generalizing off with
-  | zero => rfl
-  | succ n ih => simp [loadLE64, loadLE, ih, UInt64.ofNat_add, UInt64.ofNat_mul]
+  rfl
 
 /-- The VM's in-place word store writes exactly the bytes of the specification. -/
 theorem storeLE64_eq_storeLE (b : ByteArray) (off : Nat) (v : U64) (n : Nat) :
     storeLE64 b off v n = storeLE b off v.toNat n := by
-  induction n generalizing b off v with
-  | zero => rfl
-  | succ n ih =>
-    have low : v.toUInt8 = UInt8.ofNat (v.toNat % 256) := UInt8.toNat_inj.mp (by simp)
-    have high : (v >>> 8).toNat = v.toNat / 256 := by
-      rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
-      rfl
-    rw [storeLE64, storeLE, ih, low, high]
+  rfl
 
 @[simp] theorem storeLE_size (b : ByteArray) (off value n : Nat) :
     (storeLE b off value n).size = b.size := by
@@ -281,7 +272,7 @@ the region returned by address translation. -/
 theorem load_store_input {m : Memory} {i : Nat} {r : InputRegion} (slot : m.input[i]? = some r)
     (off n : Nat) (v : U64) (bounds : off + n ≤ r.data.size) :
     (m.store ⟨.input i, off⟩ n v).load ⟨.input i, off⟩ n = UInt64.ofNat (v.toNat % 256^n) := by
-  simp [load, store, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+  simp [load, store, setBytes, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
     loadLE_storeLE _ _ _ _ bounds]
 
 /-- A translated store preserves every other backing buffer, including
@@ -290,7 +281,7 @@ theorem bytes_store_of_ne (m : Memory) (w : Loc) (n : Nat) (v : U64) (r : Region
     (h : w.region ≠ r) : (m.store w n v).bytes r = m.bytes r := by
   obtain ⟨region, off⟩ := w
   cases region <;> cases r <;>
-    simp_all [store, bytes, Array.getElem?_modify]
+    simp_all [store, setBytes, bytes, Array.getElem?_modify]
 
 /-- A read disjoint from a store observes the original value. Two locations
 in the same region are disjoint when their byte intervals do not overlap. -/
@@ -306,11 +297,11 @@ theorem load_store_disjoint {m : Memory} {w : Loc} {nw : Nat} {v : U64} {r : Loc
     cases wr with
     | unmapped | rodata => rfl
     | stack | heap =>
-      simp [store, load, bytes, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+      simp [store, setBytes, load, bytes, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
         loadLE_storeLE_disjoint _ _ _ _ _ _ apart]
     | input i =>
       cases slot : m.input[i]? <;>
-        simp [store, load, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+        simp [store, setBytes, load, bytes, Array.getElem?_modify, slot, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
           loadLE_storeLE_disjoint _ _ _ _ _ _ apart]
   · simp only [load, bytes_store_of_ne _ _ _ _ _ regions]
 

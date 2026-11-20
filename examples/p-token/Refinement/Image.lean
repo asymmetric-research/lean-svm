@@ -36,11 +36,10 @@ theorem covered : ready.program.text.all wordAgrees = true := by native_decide
 theorem syscall_table : ready.program.callsOnly keepsAccountTableKey = true := by native_decide
 
 private theorem textWord (b : ByteArray) (o : Nat) :
-    (Elf.rd64 b o 8).toBitVec = BitVec.ofNatLT (ProofVM.Elf.rd b o 8) (ProofVM.Elf.rd_lt b o 8) := by
+    (UInt64.ofNat (Elf.rd b o 8)).toBitVec = BitVec.ofNatLT (ProofVM.Elf.rd b o 8) (ProofVM.Elf.rd_lt b o 8) := by
   apply BitVec.eq_of_toNat_eq
-  change (Elf.rd64 b o 8).toNat = ProofVM.Elf.rd b o 8
-  rw [Elf.rd64_toNat _ _ _ (by decide)]
-  rfl
+  change (UInt64.ofNat (Elf.rd b o 8)).toNat = ProofVM.Elf.rd b o 8
+  exact Nat.mod_eq_of_lt (Elf.rd_lt b o 8)
 
 private theorem image_program (l : ProofVM.Elf.Loaded) (v0 : l.version = .v0) :
     program ((v0Image l).toProgram features) = l.toProgram ProofVM.Compiled.features := by

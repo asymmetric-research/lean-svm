@@ -18,7 +18,7 @@ theorem StackOnly.store {before m : Memory} (h : StackOnly before m) (off n : Na
     StackOnly before (m.store ⟨.stack, off⟩ n v) := by
   refine ⟨?_, ?_⟩
   · exact congrArg (fun x : Memory => {x with stack := storeLE64 m.stack off v n}) h.frame
-  · simpa only [Memory.store, storeLE64_eq_storeLE, storeLE_size] using h.size
+  · simpa only [Memory.store, Memory.setBytes, Memory.bytes, storeLE64_eq_storeLE, storeLE_size] using h.size
 
 theorem StackOnly.input {before after : Memory} (h : StackOnly before after) : after.input = before.input := by
   have eq := congrArg Memory.input h.frame
@@ -45,7 +45,7 @@ def StackWord (m : Memory) (off : Nat) (v : U64) : Prop := m.load ⟨.stack, off
 
 theorem stackWord_store (m : Memory) (off : Nat) (v : U64) (room : off+8 ≤ m.stack.size) :
     (m.store ⟨.stack, off⟩ 8 v).StackWord off v := by
-  simp [StackWord, Memory.store, load, bytes, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
+  simp [StackWord, Memory.store, setBytes, bytes, load, loadLE64_eq_ofNat, storeLE64_eq_storeLE,
     loadLE_storeLE_self _ _ _ _ room v.toNat_lt]
 
 theorem StackWord.store_away {m : Memory} {off : Nat} {value : U64} (word : m.StackWord off value)

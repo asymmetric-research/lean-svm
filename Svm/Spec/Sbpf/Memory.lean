@@ -43,22 +43,8 @@ def loadLE (b : ByteArray) (off : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => (b.get! off).toNat + 256 * loadLE b (off + 1) n
 
-/-! `loadLE` is compiled to machine words when at most eight bytes are read
-(every load the interpreter does).  The definition above stays the
-specification; `loadLE_eq_loadLEFast` makes the compiler use `loadLEFast`. -/
-
-/-- `loadLE` in 64-bit arithmetic; exact for `n ≤ 8`. -/
-def loadLE64 (b : ByteArray) (off : Nat) : Nat → UInt64
-  | 0 => 0
-  | n + 1 => (b.get! off).toUInt64 + 256 * loadLE64 b (off + 1) n
-
-/-- A copy of `loadLE` for the loads `loadLE64` does not cover. -/
-def loadLEWide (b : ByteArray) (off : Nat) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (b.get! off).toNat + 256 * loadLEWide b (off + 1) n
-
-def loadLEFast (b : ByteArray) (off n : Nat) : Nat :=
-  if n ≤ 8 then (loadLE64 b off n).toNat else loadLEWide b off n
+/-- A load narrowed to a VM register. -/
+def loadLE64 (b : ByteArray) (off n : Nat) : UInt64 := UInt64.ofNat (loadLE b off n)
 
 theorem loadLE_lt (b : ByteArray) (off n : Nat) : loadLE b off n < 256 ^ n := by
   induction n generalizing off with
@@ -71,40 +57,16 @@ theorem loadLE_lt (b : ByteArray) (off n : Nat) : loadLE b off n < 256 ^ n := by
 
 theorem loadLE64_toNat (b : ByteArray) (off n : Nat) (hn : n ≤ 8) :
     (loadLE64 b off n).toNat = loadLE b off n := by
-  induction n generalizing off with
-  | zero => simp [loadLE64, loadLE]
-  | succ n ih =>
-    have h := ih (off + 1) (by omega)
-    have hlt := loadLE_lt b (off + 1) n
-    have hb := (b.get! off).toNat_lt
-    have hp : 256 ^ n ≤ 256 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
-    have h7 : (256 : Nat) ^ 7 = 72057594037927936 := by decide
-    simp only [loadLE64, loadLE, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64, h]
-    have h256 : (256 : UInt64).toNat = 256 := by decide
-    rw [h256]
-    omega
-
-theorem loadLEWide_eq (b : ByteArray) (off n : Nat) : loadLEWide b off n = loadLE b off n := by
-  induction n generalizing off with
-  | zero => rfl
-  | succ n ih => simp [loadLEWide, loadLE, ih]
-
-@[csimp] theorem loadLE_eq_loadLEFast : @loadLE = @loadLEFast := by
-  funext b off n
-  unfold loadLEFast
-  split
-  · exact (loadLE64_toNat b off n (by assumption)).symm
-  · exact (loadLEWide_eq b off n).symm
+  apply Nat.mod_eq_of_lt
+  exact Nat.lt_of_lt_of_le (loadLE_lt b off n) (Nat.pow_le_pow_right (by decide : 0 < 256) hn)
 
 /-- Little-endian store of the low `n` bytes of `v` at `off`. -/
 def storeLE (b : ByteArray) (off : Nat) (v : Nat) : Nat → ByteArray
   | 0 => b
   | n + 1 => storeLE (b.set! off (UInt8.ofNat (v % 256))) (off + 1) (v / 256) n
 
-/-- `storeLE` of a machine word. -/
-def storeLE64 (b : ByteArray) (off : Nat) (v : UInt64) : Nat → ByteArray
-  | 0 => b
-  | n + 1 => storeLE64 (b.set! off v.toUInt8) (off + 1) (v >>> 8) n
+/-- A store from a VM register. -/
+def storeLE64 (b : ByteArray) (off : Nat) (v : UInt64) (n : Nat) := storeLE b off v.toNat n
 
 /-- One sub-region of the input region.  Sub-regions are contiguous and
 sorted by `vaddrOffset`, starting at 0. -/
@@ -167,32 +129,6 @@ def setBytes (m : Memory) (r : RegionId) (b : ByteArray) : Memory :=
   | .stack => { m with stack := b }
   | .heap => { m with heap := b }
   | .input i => { m with input := m.input.modify i fun x => { x with data := b } }
-
-/-- Copy `b` into region `r` at `off`, written out per region so that the
-buffer is updated in place when `m` is not shared (`copyInto_eq`). -/
-def copyInto (m : Memory) (r : RegionId) (off : Nat) (b : ByteArray) : Memory :=
-  match r with
-  | .unmapped | .rodata => m
-  | .stack => { m with stack := b.copySlice 0 m.stack off b.size }
-  | .heap => { m with heap := b.copySlice 0 m.heap off b.size }
-  | .input i => { m with input := m.input.modify i fun x => { x with data := b.copySlice 0 x.data off b.size } }
-
-theorem copyInto_eq (m : Memory) (r : RegionId) (off : Nat) (b : ByteArray) :
-    m.copyInto r off b = m.setBytes r (b.copySlice 0 (m.bytes r) off b.size) := by
-  cases r with
-  | input i =>
-    simp only [copyInto, setBytes, bytes]
-    congr 1
-    apply Array.ext (by simp)
-    intro j hj _
-    simp only [Array.getElem_modify]
-    split
-    · next h =>
-      subst h
-      have hi : i < m.input.size := by simpa using hj
-      simp [Array.getElem?_eq_getElem hi]
-    · rfl
-  | _ => rfl
 
 /-- Firedancer: `fd_vm_get_input_mem_region_idx`.  The first sub-region
 whose reserved address range ends after `offset`, else the last one. -/
@@ -267,16 +203,9 @@ def hostAddr (m : Memory) (l : Loc) : Nat :=
 def load (m : Memory) (l : Loc) (n : Nat) : U64 :=
   loadLE64 (m.bytes l.region) l.off n
 
-/-- Little-endian store of the low `n` bytes of `v`. -/
+/-- Store the low `n` bytes at the translated location. -/
 def store (m : Memory) (l : Loc) (n : Nat) (v : U64) : Memory :=
-  -- Written out per region (it is `m.setBytes r (storeLE (m.bytes r) ..)`)
-  -- so that the buffer is updated in place when `m` is not shared.
-  match l.region with
-  | .unmapped | .rodata => m
-  | .stack => { m with stack := storeLE64 m.stack l.off v n }
-  | .heap => { m with heap := storeLE64 m.heap l.off v n }
-  | .input i =>
-    { m with input := m.input.modify i fun x => { x with data := storeLE64 x.data l.off v n } }
+  m.setBytes l.region (storeLE64 (m.bytes l.region) l.off v n)
 
 end Memory
 end Svm

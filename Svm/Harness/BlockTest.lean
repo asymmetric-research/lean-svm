@@ -32,58 +32,10 @@ structure Run where
   /-- What the probe reported, transaction by transaction. -/
   trace : Array String := #[]
 
-/-- A cheap fingerprint of account data: its size and a few of its bytes. -/
-def fingerprint (d : ByteArray) : UInt64 :=
-  let byte (i : Nat) : UInt64 := (d.get! i).toUInt64
-  let n := d.size
-  if n < 64 then n.toUInt64 else
-    [n / 2, n / 3, n / 5, n - 1, n - 9, 60, n / 7].foldl (fun h i => h * 1099511628211 + byte i) n.toUInt64
-
-/-- Equality of byte arrays, immediate when they are the same object. -/
-def sameBytes (a b : ByteArray) : Bool :=
-  withPtrEq a b (fun _ => decide (a = b)) (by simp)
-
-/-- Programs waiting to be loaded, by fingerprint of their account data. -/
-abbrev ProgramCache := Std.HashMap UInt64 (List (Account × Thunk (Option ReadyProgram)))
-
-/-- Add one entry per program account among `accts`; nothing is loaded yet. -/
-def ProgramCache.add (cache : ProgramCache) (features : FeatureSet) (accts : Array Account) : ProgramCache :=
-  let loaders := [Pubkey.bpfLoaderUpgradeable, Pubkey.bpfLoader, Pubkey.bpfLoaderDeprecated]
-  accts.foldl (init := cache) fun t a =>
-    if loaders.contains a.owner && a.data.size ≥ 64 then
-      let k := fingerprint a.data
-      t.insert k ((a, Thunk.mk fun _ => readyProgram features a) :: (t.getD k []))
-    else t
-
-/-- `readyProgram features`, loading each program of the cache at most once,
-when first asked for.  An account is recognized by its owner and its bytes,
-so the result is that of `readyProgram features` whatever account is passed.
-The cache must be built beforehand and passed in: a table built inside this
-function would be rebuilt on every call. -/
-def ProgramCache.load (cache : ProgramCache) (features : FeatureSet) (a : Account) : Option ReadyProgram :=
-  match (cache.getD (fingerprint a.data) []).find? fun (c, _) => c.owner = a.owner && sameBytes c.data a.data with
-  | some (_, l) => l.get
-  | none => readyProgram features a
-
-/-- Account states that transactions of the block have set (`none`: the
-account ceased to exist). -/
-abbrev Overrides := Std.HashMap ByteArray (Option Account)
-
-/-- `SlotBank.put` wraps the bank's account function in one more closure per
-write, so lookups get slower as a block proceeds.  After a transaction has
-been committed, `rebase` records the state of every account the transaction
-names and makes the bank read from that record, falling back to `base` (the
-bank before the first transaction).  This is the same function: a commit
-only changes accounts the transaction names (`commit_account` in
-`Svm/Proof/Commit.lean`). -/
-def rebase (base : Pubkey → Option Account) (over : Overrides) (b : SlotBank) (keys : Array Pubkey) :
-    Overrides × SlotBank :=
-  let over := keys.foldl (init := over) fun t k => t.insert k.bytes (b.account k)
-  (over, { b with account := fun k => (over[k.bytes]?).getD (base k) })
-
 /-- A block context, parsed: the bank before the slot and the block. -/
 structure Setup where
   bank : SlotBank
+  programs : Exec.ProgramCache
   txns : Array Txn
   /-- First signature of each transaction. -/
   sigs : Array ByteArray
@@ -129,7 +81,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
     let collector := if v4 then (Pubkey.ofBytes? (v.bytes 8)).getD node else node
     pure ({ vote, node, stake := v.nat 3, blockRevenueCollector := collector
             blockRevenueCommissionBps := if v4 then v.nat 9 % 65536 else 10000 } : VoteStake)
-  let programs := ProgramCache.add {} features (table.fold (fun acc _ a => acc.push a) #[])
+  let programs := Exec.ProgramCache.build features (table.fold (fun acc _ a => acc.push a) #[])
   let bank : SlotBank :=
     { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
       account := store, parentAccount := store, rent, epochSchedule
@@ -147,7 +99,6 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
       parentBankHash := bankm.bytes 11
       parentSignatureCount := bankm.nat 13
       leaderStakes
-      programLoader := programs.load features
       -- A dumped block does not carry the hard forks; the last restart slot
       -- the parent stored stands in for them.
       hardForks := if ownParent then [] else
@@ -159,7 +110,7 @@ def setupCtx (input : Pb.Msg) (ownParent : Bool := true) : Except String Setup :
     throw "unmodelled: feature activation before a new epoch"
   if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
     throw "unmodelled: partitioned epoch rewards"
-  return { bank, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
+  return { bank, programs, txns, sigs := txms.map fun m => m.bytes 4, poh := bankm.bytes 10
            keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
 /-- What can be checked of one transaction from its outcome alone: that the
@@ -194,15 +145,15 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
     | throw (.inr .prepare)
   let base := prepared.account
   let (b, results, trace, _) ← (txns.zipIdx).foldlM
-      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), ({} : Overrides)))
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Stored.empty))
       fun (b, rs, tr, over) (tx, i) => do
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
-    let r := executeTxn (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
+    let r := Exec.executeTxn setup.programs (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
     if let some gap := r.unmodelled then throw (.inl s!"unmodelled: {gap}")
     let next ← (b.commit tx r).mapError Sum.inr
-    let (over, b) := rebase base over next r.keys
+    let (over, b) := over.rebase base next r.keys
     -- Lamports are conserved by every included transaction
     -- (`Svm/Proof/Conservation.lean`).
     let tr :=
@@ -237,14 +188,14 @@ def blockError : BlockError → String
   | .footer => "unmodelled: block not executable (no clock for the footer)"
   | .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
 
-/-- Execute the block of `setup` on `bank` with `executeBlock`, the function
-the theorems are about.  `setup` must not make the bank its own parent
+/-- Execute the block with `Exec.executeBlock`, equal to the specification
+by `Exec.executeBlock_eq`. `setup` must not make the bank its own parent
 (`setupCtx` with `ownParent := false`, as for a dumped mainnet block).  Only
 the checks `outcomeTrace` makes are run. -/
 def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
     Except String Run := do
   let blk : Block := { txns := setup.txns.toList, blockhash := setup.poh, footer }
-  let o ← (executeBlock bank blk).mapError blockError
+  let o ← (Exec.executeBlock setup.programs bank blk).mapError blockError
   if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
   let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
   return { out, o, keys := setup.keys, leaderStakes := setup.leaderStakes
@@ -347,7 +298,8 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   -- `gen_chain.py` dumps the accounts and the bank's fields but not the
   -- status cache, so Firedancer runs the second block with an empty one (and
   -- the generator reuses the first block's transactions in it).
-  let result := executeBlocks { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
+  let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
+  let result := Exec.executeBlocks cache { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
   let os? ← match result with
     | .error .rejected | .error .costLimit => pure none
     | .error e => throw (blockError e)

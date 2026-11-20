@@ -161,7 +161,7 @@ theorem bpfLoaderExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : Invo
     (htop : Running P instr) (cu : Nat) (h : P t) :
     P (bpfLoaderExecute invoke env t instr cu).txn := by
   unfold bpfLoaderExecute
-  simp only [Id.run, pure]
+  simp only [Id.run, pure, executeImage]
   repeat' split
   all_goals first
     | exact h

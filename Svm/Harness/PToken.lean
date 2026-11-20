@@ -1,4 +1,4 @@
-import Svm.Spec.Runtime.Executor
+import Svm.Exec
 import Svm.Spec.Mainnet
 
 /-! Concrete execution regressions against the pinned, unmodified ELF.

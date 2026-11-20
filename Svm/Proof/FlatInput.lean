@@ -20,7 +20,7 @@ theorem bytes_eq {m : Memory} {b : ByteArray} (layout : m.input = regions b) :
 theorem store {m : Memory} {b : ByteArray} (layout : m.input = regions b)
     (off n : Nat) (v : U64) :
     (m.store ⟨.input 0, off⟩ n v).input = regions (storeLE b off v.toNat n) := by
-  simp [Memory.store, layout, regions, region, storeLE64_eq_storeLE]
+  simp [Memory.store, Memory.setBytes, Memory.bytes, layout, regions, region, storeLE64_eq_storeLE]
 
 /-- Translate an in-bounds field without unfolding the memory model.
 `addrFits` keeps the offset in the input segment of the VM address space. -/

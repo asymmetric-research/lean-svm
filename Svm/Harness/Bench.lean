@@ -57,17 +57,17 @@ def run (ctx side : ByteArray) : IO String := do
   let some prepared := prepared? | throw (IO.userError "block not executable")
   let mut b := prepared
   let base := prepared.account
-  let mut over : BlockTest.Overrides := {}
+  let mut over := Stored.empty
   let mut rows : Array String := #[]
   let mut execNs := 0
   let mut commitNs := 0
   for tx in setup.txns, sig in setup.sigs do
     let bank := b.toBank
-    let (r, e) ← timed fun _ => executeTxn bank tx
+    let (r, e) ← timed fun _ => Exec.executeTxn setup.programs bank tx
     let b0 := b
     let over0 := over
     let (res, c) ← timed fun _ =>
-      (b0.commit tx r).map fun next => BlockTest.rebase base over0 next r.keys
+      (b0.commit tx r).map fun next => over0.rebase base next r.keys
     let (over', b') ← IO.ofExcept (res.mapError BlockTest.blockError)
     b := b'
     over := over'

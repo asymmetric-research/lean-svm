@@ -76,8 +76,6 @@ structure SlotBank where
   parentSignatureCount : Nat
   /-- Slots of the cluster restarts so far. -/
   hardForks : List Nat := []
-  /-- `readyProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
-  programLoader : Account → Option ReadyProgram := readyProgram features
   /-- The staked vote accounts the leader schedule of the current epoch is
   drawn from (the stakes of two epochs ago). -/
   leaderStakes : Array VoteStake := #[]
@@ -249,7 +247,7 @@ def recordProcessed (b : SlotBank) (tx : Txn) : SlotBank :=
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars
     blockhashQueue := b.blockhashQueue, account := b.account
-    parentAccount := b.parentAccount, programLoader := b.programLoader
+    parentAccount := b.parentAccount
     alreadyProcessed := b.isProcessed }
 
 /-- One step of storing a successful transaction's accounts: account `i`,

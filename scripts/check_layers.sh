@@ -9,7 +9,12 @@ check() { # check <dir> <allowed import regex>
   done < <(grep -rnE '^import ' "$1" | grep -vE "import ($2)(\.|$| )" || true)
 }
 check Svm/Spec  'Svm\.Spec'
+check Svm/Exec  'Svm\.Spec|Svm\.Exec|Std|Lean'
 check Svm/Proof 'Svm\.Spec|Svm\.Proof|Std|Lean'
+check Svm/Spec.lean 'Svm\.Spec'
+check Svm/Exec.lean 'Svm\.Spec|Svm\.Exec'
+if grep -rnE --include='*.lean' '@\[[^]]*(csimp|implemented_by|extern)|\bwithPtrEq\b' Svm/Spec; then fail=1; fi
+if grep -rnE --include='*.lean' '@\[[^]]*(implemented_by|extern)|^\s*(private )?unsafe ' Svm/Exec; then fail=1; fi
 # The spec must stay unfoldable by proofs: no partial definitions or
 # while loops (both compile to opaque fixpoints).
 if grep -rnE --include='*.lean' '^\s*(private\s+)?partial def|\bwhile\b' Svm/Spec Svm/Proof; then fail=1; fi

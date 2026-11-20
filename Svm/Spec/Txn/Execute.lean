@@ -66,8 +66,6 @@ structure Bank where
   this slot, `bpfLoaderExecute`: reading it from the parent would run the
   old code of a program upgraded earlier in the block.) -/
   parentAccount : Pubkey → Option Account := account
-  /-- `readyProgram features`, or a function equal to it (see `ExecEnv.programLoader`). -/
-  programLoader : Account → Option ReadyProgram := readyProgram features
   /-- The status cache: whether this message, with this blockhash, was
   processed before on the bank's fork (Firedancer `fd_txncache_query`).  A
   transaction is identified by its message; the clients use a hash of it. -/
@@ -384,7 +382,7 @@ def Admitted.instructionContext (a : Admitted) (tx : Txn) (feePayerLamports : Na
   { keys := a.keys, accounts, txnInstrData := tx.instrs.map (·.data) }
 
 /-- Environment passed to the instructions of an admitted transaction. The
-bank supplies the program cache and any separately loaded program-data accounts. -/
+bank supplies any separately loaded program-data accounts. -/
 def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account) : ExecEnv :=
   let executables := accounts.filterMap fun acct => do
     let pd ← programDataOf acct
@@ -394,8 +392,7 @@ def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account
   { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
     heapSize := a.budget.heapSize
     lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
-    alpenglowMigrationSlot := Vote.migrationSlot bank.account
-    programLoader := bank.programLoader }
+    alpenglowMigrationSlot := Vote.migrationSlot bank.account }
 
 /-- An admitted transaction pays its fee, loads its accounts and runs. -/
 def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : TxnOutcome :=

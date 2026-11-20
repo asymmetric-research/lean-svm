@@ -50,11 +50,6 @@ structure ExecEnv where
   /-- Slot of the migration to Alpenglow, once its genesis certificate
   account exists (Firedancer `fd_alpenglow_migration_slot`). -/
   alpenglowMigrationSlot : Option Nat := none
-  /-- How a program account becomes a loaded program.  It is `readyProgram
-  features`;
-  a caller may pass any function equal to it, such as one that remembers
-  the programs it has already loaded. -/
-  programLoader : Account → Option ReadyProgram := readyProgram features
 
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
@@ -235,6 +230,13 @@ def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Acc
     | _ => none
   else some prog
 
+/-- Load the selected image under the execution features, then run it. -/
+def executeImage (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
+    (cu : Nat) (image : Account) (deprecated : Bool) : InstrOutcome :=
+  match readyProgram env.features image with
+  | none => { txn := t, cu, result := .error .unsupportedProgramId }
+  | some rp => bpfExecute invoke env t instr cu rp deprecated
+
 /-- Firedancer `fd_bpf_loader_program_execute`. -/
 def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) : InstrOutcome := Id.run do
@@ -257,8 +259,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
     | .ok cu => return unsupported cu
   let isDeprecated := prog.owner = Pubkey.bpfLoaderDeprecated
   let some progdata := env.bpfImage? t prog | return unsupported cu
-  let some rp := env.programLoader progdata | return unsupported cu
-  return bpfExecute invoke env t instr cu rp isDeprecated
+  return executeImage invoke env t instr cu progdata isDeprecated
 
 /-- Run the program an instruction names (Firedancer
 `fd_executor_lookup_native_program` and the dispatch in `fd_execute_instr`).
@@ -328,6 +329,12 @@ def executeInstrN : (free : Nat) → ExecEnv → TxnCtx → InstrInfo → Nat �
       match o.result, balanced with
       | .ok (), .error e => { o with txn := t', result := .error e }
       | _, _ => { o with txn := t' }
+
+-- Realize the recursion equations in their defining module. Independent
+-- refinements and proofs can then import the same generated eliminators.
+section
+attribute [local simp] executeInstrN
+end
 
 /-- Execute an instruction on top of the current instruction stack.  The
 instruction is already in the trace (`TxnCtx.beginTopLevel` for a

@@ -256,7 +256,6 @@ structure Chain where
   /-- The state of every account an earlier block had in view (`none`: it
   does not exist). -/
   known : Std.HashMap ByteArray (Option Account) := {}
-  programs : BlockTest.ProgramCache := {}
 
 structure ChainStep where
   chain : Chain
@@ -280,10 +279,8 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
   let mut overlap := 0
   let mut diverged := 0
   let known := (prev.map Chain.known).getD {}
-  let fresh := setup.accounts.fold (init := #[]) fun acc k a => if known.contains k then acc else acc.push a
-  let programs := BlockTest.ProgramCache.add ((prev.map Chain.programs).getD {}) setup.features fresh
   let bank ← match prev with
-    | none => pure { setup.bank with programLoader := programs.load setup.features }
+    | none => pure setup.bank
     | some c =>
       if setup.bank.parentSlot ≠ c.bank.slot then
         throw s!"chain broken: block {setup.bank.slot} builds on slot {setup.bank.parentSlot}, the chain is at {c.bank.slot}"
@@ -307,8 +304,7 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
         match known[k.bytes]? with
         | some st => st
         | none => accounts[k.bytes]?
-      pure { child with account := lookup, parentAccount := lookup
-                        programLoader := programs.load setup.features }
+      pure { child with account := lookup, parentAccount := lookup }
   let r ← BlockTest.runSpec setup bank input (footer := s.footer)
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
@@ -323,7 +319,7 @@ def chainStep (prev : Option Chain) (ctx side : ByteArray) : Except String Chain
     match Pubkey.ofBytes? k with
     | some key => t.insert k (r.o.bank.account key)
     | none => t
-  return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known, programs }
+  return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known }
            errs, overlap, diverged }
 
 /-- Probe a copy against each successive committed bank without inserting
@@ -337,17 +333,17 @@ def dupCheck (ctx side : ByteArray) : Except String (List (String × Nat) × Arr
   let setup ← withBls s (← BlockTest.setupCtx input (ownParent := false))
   let some prepared := setup.bank.prepare | throw (BlockTest.blockError .prepare)
   let mut b := prepared
-  let mut over : BlockTest.Overrides := {}
+  let mut over := Stored.empty
   let mut counts : List (String × Nat) := []
   let mut bad : Array String := #[]
   for (tx, i) in setup.txns.zipIdx do
-    let first := executeTxn b.toBank tx
+    let first := Exec.executeTxn setup.programs b.toBank tx
     if let some gap := first.unmodelled then throw s!"unmodelled: {gap}"
     let next ← (b.commit tx first).mapError BlockTest.blockError
-    let (over', b') := BlockTest.rebase prepared.account over next first.keys
+    let (over', b') := over.rebase prepared.account next first.keys
     b := b'
     over := over'
-    let copy := executeTxn b.toBank tx
+    let copy := Exec.executeTxn setup.programs b.toBank tx
     let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
       else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
     counts := match counts.find? (·.1 = what) with

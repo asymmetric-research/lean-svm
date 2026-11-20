@@ -50,18 +50,14 @@ def block (key : ByteArray) (idx : Nat) : Array UInt32 :=
 structure Rng where
   key : ByteArray
   pos : Nat := 0
-  /-- The block the next word comes from, if already computed. -/
-  cache : Option (Nat × Array UInt32) := none
 
 /-- The next 64-bit word of the stream. -/
 def Rng.next (r : Rng) : Nat × Rng :=
   let blk := r.pos / 8
-  let words := match r.cache with
-    | some (i, w) => if i = blk then w else block r.key blk
-    | none => block r.key blk
+  let words := block r.key blk
   let j := 2 * (r.pos % 8)
   ((words[j]!).toNat + 2 ^ 32 * (words[j + 1]!).toNat,
-   { r with pos := r.pos + 1, cache := some (blk, words) })
+   { r with pos := r.pos + 1 })
 
 /-- A uniform value in `[0, n)` by rejection, as `rand` 0.7 samples a
 `u64` range (Firedancer `fd_chacha_rng_ulong_roll`, `MODE_MOD`): the high

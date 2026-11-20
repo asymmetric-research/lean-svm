@@ -38,14 +38,17 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 ## Layout
 
     Svm/Spec          pure semantics; what theorems are about
+    Svm/Exec          proved executable refinements used by replay
     Svm/Proof         lemmas and (later) the program logic
     Svm/Conformance   the observable-equivalence contract
     Svm/Harness       test drivers (IO)
     Main.lean         svm-test executable
 
-`Svm/Spec` is directly executable, so there is no separate `Exec` layer yet;
-one is added only where a spec data structure proves too slow, together with
-a refinement theorem.
+`import Svm.Spec` is sufficient for execution and proofs. `import Svm.Exec`
+adds proved compiler replacements for the VM, memory operations, loading
+and block replay. `Svm.Exec.executeBlock_eq` covers replay with *any*
+`Exec.ProgramCache`, including an empty cache or one built under different
+features. A bank does not supply a loader.
 
 ## P-token funds proof
 

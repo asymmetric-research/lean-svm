@@ -111,22 +111,7 @@ theorem setBytes (m : Memory) (r : RegionId) (b : ByteArray) :
 
 theorem store (m : Memory) (l : Loc) (n : Nat) (v : U64) :
     memory (m.store l n v) = (memory m).store (location l) n v.toBitVec := by
-  have eq : m.store l n v = m.setBytes l.region (storeLE (m.bytes l.region) l.off v.toNat n) := by
-    obtain ⟨rid, off⟩ := l
-    cases rid with
-    | unmapped | rodata => rfl
-    | stack | heap => simp only [Memory.store, Memory.setBytes, Memory.bytes, storeLE64_eq_storeLE]
-    | input i =>
-      simp only [Memory.store, Memory.setBytes, Memory.bytes, storeLE64_eq_storeLE, Memory.mk.injEq,
-        true_and, and_true]
-      apply Array.ext_getElem?
-      intro j
-      simp only [Array.getElem?_modify]
-      split
-      · subst j
-        cases m.input[i]? <;> rfl
-      · rfl
-  rw [eq, setBytes]
+  rw [Memory.store, storeLE64, setBytes]
   unfold ProofVM.Memory.store
   rw [show (location l).region = region l.region from rfl, bytes, storeLE_eq]
   rfl

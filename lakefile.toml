@@ -1,6 +1,6 @@
 name = "svm"
 version = "0.1.0"
-defaultTargets = ["SvmSpec", "SvmProof", "SvmExamples", "SvmHarness", "svm-test"]
+defaultTargets = ["SvmSpec", "SvmExec", "SvmProof", "SvmExamples", "SvmHarness", "svm-test"]
 
 # Warnings fail the build: deprecated lemmas, unused variables and simp
 # arguments, ambiguous opens.
@@ -10,11 +10,16 @@ warningAsError = true
 # Layering (enforced by scripts/check_layers.sh):
 #   Spec      imports nothing outside Svm.Spec
 #   Proof     imports Spec
-#   Conformance / Harness import Spec (testing only, may do IO)
+#   Exec      imports Spec and proves its executable refinements
+#   Conformance / Harness may import Exec (testing only, may do IO)
 
 [[lean_lib]]
 name = "SvmSpec"
 roots = ["Svm.Spec"]
+
+[[lean_lib]]
+name = "SvmExec"
+roots = ["Svm.Exec"]
 
 [[lean_lib]]
 name = "SvmProof"
