@@ -12,6 +12,8 @@ else changed.
 namespace Svm
 namespace System
 
+open Bincode
+
 section
 variable {Q : TxnCtx × InstrInfo → Prop} {β : Type} {s : TxnCtx × InstrInfo}
 

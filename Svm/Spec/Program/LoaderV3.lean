@@ -64,7 +64,7 @@ inductive Instruction where
 `unbound_loader_v3_instruction_data` only the first `PACKET_DATA_SIZE`
 bytes are decoded. -/
 def decode (unbound : Bool) (data : ByteArray) : Option Instruction := do
-  let r : System.Rd := { b := if unbound then data else data.extract 0 System.packetDataSize }
+  let r : Bincode.Rd := { b := if unbound then data else data.extract 0 System.packetDataSize }
   let (tag, r) ← r.u32
   match tag with
   | 0 => return .initializeBuffer

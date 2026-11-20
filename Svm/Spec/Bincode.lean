@@ -1,0 +1,65 @@
+import Svm.Spec.Runtime.Pubkey
+import Svm.Spec.Sbpf.Memory
+
+/-! # Shared bincode reader
+
+Reads advance a cursor on success and return `none` on malformed or
+truncated fields. Each decoder chooses its input slice and field limits.
+-/
+
+namespace Svm.Bincode
+
+structure Rd where
+  b : ByteArray
+  pos : Nat := 0
+
+namespace Rd
+
+def take (r : Rd) (n : Nat) : Option (ByteArray × Rd) :=
+  if r.pos + n > r.b.size then none else some (r.b.extract r.pos (r.pos + n), { r with pos := r.pos + n })
+
+def u8 (r : Rd) : Option (Nat × Rd) := (r.take 1).map fun (x, r) => (loadLE x 0 1, r)
+def u16 (r : Rd) : Option (Nat × Rd) := (r.take 2).map fun (x, r) => (loadLE x 0 2, r)
+def u32 (r : Rd) : Option (Nat × Rd) := (r.take 4).map fun (x, r) => (loadLE x 0 4, r)
+def u64 (r : Rd) : Option (Nat × Rd) := (r.take 8).map fun (x, r) => (loadLE x 0 8, r)
+
+def key (r : Rd) : Option (Pubkey × Rd) := do
+  let (x, r) ← r.take 32
+  return (← Pubkey.ofBytes? x, r)
+
+/-- A bincode `String`: u64 length, then UTF-8 bytes. -/
+def str (r : Rd) : Option (ByteArray × Rd) := do
+  let (n, r) ← r.u64
+  let (s, r) ← r.take n
+  if s.size > 0 && !s.validateUTF8 then none
+  return (s, r)
+
+/-- A bincode `bool` or `Option` tag: only 0 and 1 are accepted. -/
+def flag (r : Rd) : Option (Bool × Rd) := do
+  let (x, r) ← r.u8
+  if x > 1 then none
+  return (x == 1, r)
+
+/-- `n` items in sequence. -/
+def many (item : Rd → Option (α × Rd)) : Nat → Rd → Option (Array α × Rd)
+  | 0, r => some (#[], r)
+  | n + 1, r => do
+    let (xs, r) ← many item n r
+    let (x, r) ← item r
+    return (xs.push x, r)
+
+/-- A `u64` length of at most `max`, then that many items. -/
+def vec (max : Nat) (item : Rd → Option (α × Rd)) (r : Rd) : Option (Array α × Rd) := do
+  let (n, r) ← r.u64
+  if n > max then none
+  many item n r
+
+/-- `Option<u64>`. -/
+def optU64 (r : Rd) : Option (Option Nat × Rd) := do
+  let (some?, r) ← r.flag
+  if !some? then return (none, r)
+  let (x, r) ← r.u64
+  return (some x, r)
+
+end Rd
+end Svm.Bincode

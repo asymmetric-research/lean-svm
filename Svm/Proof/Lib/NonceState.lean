@@ -17,7 +17,7 @@ theorem BytesAt.left (a b : ByteArray) : BytesAt (a ++ b) 0 a := by
   have := BytesAt.middle ByteArray.empty a b
   simpa using this
 
-namespace System.Rd
+namespace Bincode.Rd
 
 /-! What the byte reader returns. -/
 
@@ -55,9 +55,11 @@ theorem key_some {r r' : Rd} {k : Pubkey} (h : r.key = some (k, r')) :
   obtain ⟨hb, _, hr1⟩ := take_some ht
   exact ⟨hb, by rw [← hr, hr1]⟩
 
-end System.Rd
+end Bincode.Rd
 
 namespace System.NonceState
+
+open Bincode
 
 /-- A little-endian field of `n` bytes holding `v`, as `encode` writes it. -/
 def field (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n

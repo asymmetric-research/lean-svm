@@ -1,3 +1,4 @@
+import Svm.Spec.Bincode
 import Svm.Spec.Runtime.Borrowed
 import Svm.Spec.Runtime.Sysvar
 import Svm.Spec.Crypto.Sha256
@@ -59,39 +60,18 @@ inductive Instruction where
 /-- `PACKET_DATA_SIZE`: only this prefix of the data is decoded. -/
 def packetDataSize : Nat := 1232
 
-/-- A small cursor-based bincode reader. -/
-structure Rd where
-  b : ByteArray
-  pos : Nat := 0
-
-namespace Rd
-def take (r : Rd) (n : Nat) : Option (ByteArray × Rd) :=
-  if r.pos + n > r.b.size then none else some (r.b.extract r.pos (r.pos + n), { r with pos := r.pos + n })
-def u32 (r : Rd) : Option (Nat × Rd) := (r.take 4).map fun (x, r) => (loadLE x 0 4, r)
-def u64 (r : Rd) : Option (Nat × Rd) := (r.take 8).map fun (x, r) => (loadLE x 0 8, r)
-def key (r : Rd) : Option (Pubkey × Rd) := do
-  let (x, r) ← r.take 32
-  return (← Pubkey.ofBytes? x, r)
-/-- A bincode `String`: u64 length, then UTF-8 bytes. -/
-def str (r : Rd) : Option (ByteArray × Rd) := do
-  let (n, r) ← r.u64
-  let (s, r) ← r.take n
-  if s.size > 0 && !s.validateUTF8 then none
-  return (s, r)
-end Rd
-
-/-- Firedancer `fd_system_program_instruction_decode`; trailing bytes are
-ignored. -/
+/-- A System instruction is a little-endian `u32` tag followed by the fields
+of its variant. Only the first `packetDataSize` bytes are available to the
+decoder; bytes after the last field are ignored. -/
 def decode (data : ByteArray) : Option Instruction := do
-  let r : Rd := { b := data.extract 0 packetDataSize }
+  let r : Bincode.Rd := { b := data.extract 0 packetDataSize }
   let (tag, r) ← r.u32
   match tag with
-  | 0 | 13 =>
+  | 0 =>
     let (lamports, r) ← r.u64
     let (space, r) ← r.u64
     let (owner, _) ← r.key
-    return if tag == 0 then .createAccount lamports space owner
-      else .createAccountAllowPrefund lamports space owner
+    return .createAccount lamports space owner
   | 1 => let (owner, _) ← r.key; return .assign owner
   | 2 => let (l, _) ← r.u64; return .transfer l
   | 3 =>
@@ -123,6 +103,11 @@ def decode (data : ByteArray) : Option Instruction := do
     let (owner, _) ← r.key
     return .transferWithSeed lamports seed owner
   | 12 => return .upgradeNonceAccount
+  | 13 =>
+    let (lamports, r) ← r.u64
+    let (space, r) ← r.u64
+    let (owner, _) ← r.key
+    return .createAccountAllowPrefund lamports space owner
   | _ => none
 
 /-- `SystemError` codes, returned as custom errors. -/
@@ -144,7 +129,7 @@ structure NonceState where
   data : Option (Pubkey × ByteArray × Nat)
 
 def NonceState.decode (d : ByteArray) : Option NonceState := do
-  let r : Rd := { b := d }
+  let r : Bincode.Rd := { b := d }
   let (version, r) ← r.u32
   if version > 1 then none
   let (kind, r) ← r.u32

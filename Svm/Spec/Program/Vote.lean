@@ -1,3 +1,4 @@
+import Svm.Spec.Program.System
 import Svm.Spec.Program.VoteState
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Features
@@ -29,7 +30,7 @@ Not modelled, reported as gaps: the V5 vote state and `UpdateLocation`
 
 namespace Svm.Vote
 
-open _root_.Svm.System (Rd)
+open Bincode
 
 /-! ## Instructions -/
 
@@ -72,7 +73,7 @@ inductive Instruction where
 namespace Dec
 
 /-- `Option<i64>`, kept as the raw `u64`. -/
-def timestamp (r : Rd) : Option (Option Nat × Rd) := optU64 r
+def timestamp (r : Rd) : Option (Option Nat × Rd) := r.optU64
 
 def authorize (r : Rd) : Option (Authorize × Rd) := do
   let (kind, r) ← r.u32
@@ -106,7 +107,7 @@ where
   go : Nat → Rd → Nat → Nat → Option (Nat × Rd)
     | 0, _, _, _ => none
     | fuel + 1, r, val, shift => do
-      let (byte, r) ← u8 r
+      let (byte, r) ← r.u8
       let val := (val ||| ((byte &&& 0x7f) <<< shift)) % 2 ^ 64
       if byte &&& 0x80 == 0 then
         if val >>> shift != byte then none
@@ -117,7 +118,7 @@ where
 
 /-- `Vote`: slots, bank hash, optional timestamp. -/
 def vote (r : Rd) : Option ((Array Nat × ByteArray × Option Nat) × Rd) := do
-  let (slots, r) ← vec 154 (·.u64) r
+  let (slots, r) ← Rd.vec 154 (·.u64) r
   let (hash, r) ← r.take 32
   let (ts, r) ← timestamp r
   return ((slots, hash, ts), r)
@@ -129,8 +130,8 @@ def lockout (r : Rd) : Option (LandedVote × Rd) := do
 
 /-- `VoteStateUpdate`. -/
 def towerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
-  let (lockouts, r) ← vec 102 lockout r
-  let (root, r) ← optU64 r
+  let (lockouts, r) ← Rd.vec 102 lockout r
+  let (root, r) ← r.optU64
   let (hash, r) ← r.take 32
   let (ts, r) ← timestamp r
   return ({ lockouts, root, hash, timestamp := ts }, r)
@@ -141,7 +142,7 @@ def offsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVo
   | 0, _, acc, r => some (acc, r)
   | n + 1, slot, acc, r => do
     let (off, r) ← varint r
-    let (confirmations, r) ← u8 r
+    let (confirmations, r) ← r.u8
     let slot := slot + off
     if slot ≥ 2 ^ 64 then none
     offsets n slot (acc.push { latency := 0, slot, confirmations }) r
@@ -170,7 +171,7 @@ def decodeInstr (data : ByteArray) : Option Instruction := do
     let (node, r) ← r.key
     let (voter, r) ← r.key
     let (withdrawer, r) ← r.key
-    let (commission, _) ← Dec.u8 r
+    let (commission, _) ← r.u8
     return .initializeAccount node voter withdrawer commission
   | 1 =>
     let (key, r) ← r.key
@@ -179,7 +180,7 @@ def decodeInstr (data : ByteArray) : Option Instruction := do
   | 2 => let ((slots, hash, ts), _) ← Dec.vote r; return .vote slots hash ts
   | 3 => let (l, _) ← r.u64; return .withdraw l
   | 4 => return .updateValidatorIdentity
-  | 5 => let (c, _) ← Dec.u8 r; return .updateCommission c
+  | 5 => let (c, _) ← r.u8; return .updateCommission c
   | 6 =>
     let ((slots, hash, ts), r) ← Dec.vote r
     let _ ← r.take 32
@@ -223,7 +224,7 @@ def decodeInstr (data : ByteArray) : Option Instruction := do
     if kind ≥ 2 then none
     return .updateCommissionCollector kind
   | 18 =>
-    let (bps, r) ← Dec.u16 r
+    let (bps, r) ← r.u16
     let (kind, _) ← r.u32
     if kind ≥ 2 then none
     return .updateCommissionBps bps kind

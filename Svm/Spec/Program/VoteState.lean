@@ -1,4 +1,4 @@
-import Svm.Spec.Program.System
+import Svm.Spec.Bincode
 
 /-!
 # Vote account state
@@ -21,7 +21,7 @@ reported as a modelling gap by the program.
 
 namespace Svm.Vote
 
-open _root_.Svm.System (Rd)
+open Bincode
 
 /-- `MAX_LOCKOUT_HISTORY`. -/
 def maxLockoutHistory : Nat := 31
@@ -98,39 +98,9 @@ def insertVoter : List (Nat × Pubkey) → Nat → Pubkey → List (Nat × Pubke
 
 namespace Dec
 
-def u8 (r : Rd) : Option (Nat × Rd) := (r.take 1).map fun (x, r) => (loadLE x 0 1, r)
-def u16 (r : Rd) : Option (Nat × Rd) := (r.take 2).map fun (x, r) => (loadLE x 0 2, r)
-
-/-- A bincode `bool` or `Option` tag: only 0 and 1 are accepted. -/
-def flag (r : Rd) : Option (Bool × Rd) := do
-  let (x, r) ← u8 r
-  if x > 1 then none
-  return (x == 1, r)
-
-/-- `n` items in sequence. -/
-def many (item : Rd → Option (α × Rd)) : Nat → Rd → Option (Array α × Rd)
-  | 0, r => some (#[], r)
-  | n + 1, r => do
-    let (xs, r) ← many item n r
-    let (x, r) ← item r
-    return (xs.push x, r)
-
-/-- A `u64` length of at most `max`, then that many items. -/
-def vec (max : Nat) (item : Rd → Option (α × Rd)) (r : Rd) : Option (Array α × Rd) := do
-  let (n, r) ← r.u64
-  if n > max then none
-  many item n r
-
-/-- `Option<u64>`. -/
-def optU64 (r : Rd) : Option (Option Nat × Rd) := do
-  let (some?, r) ← flag r
-  if !some? then return (none, r)
-  let (x, r) ← r.u64
-  return (some x, r)
-
 /-- A `LandedVote`; V1.14.11 stores bare lockouts, without the latency. -/
 def landedVote (bare : Bool) (r : Rd) : Option (LandedVote × Rd) := do
-  let (latency, r) ← if bare then pure (0, r) else u8 r
+  let (latency, r) ← if bare then pure (0, r) else r.u8
   let (slot, r) ← r.u64
   let (confirmations, r) ← r.u32
   return ({ latency, slot, confirmations }, r)
@@ -149,16 +119,16 @@ def epochCredits (r : Rd) : Option (EpochCredits × Rd) := do
 /-- The fields every version ends with (V4 has no prior voters). -/
 def tail (bare priorVoters : Bool) (r : Rd) :
     Option (Array LandedVote × Option Nat × List (Nat × Pubkey) × Array EpochCredits × Nat × Nat) := do
-  let (votes, r) ← vec maxLockoutHistory (landedVote bare) r
-  let (rootSlot, r) ← optU64 r
-  let (voters, r) ← vec maxAuthorizedVoters voter r
+  let (votes, r) ← Rd.vec maxLockoutHistory (landedVote bare) r
+  let (rootSlot, r) ← r.optU64
+  let (voters, r) ← Rd.vec maxAuthorizedVoters voter r
   -- Prior voters: a ring of 32 (pubkey, epoch, epoch), its index, and a flag.
   let r ← if priorVoters then do
       let (_, r) ← r.take (32 * 48 + 8)
-      let (_, r) ← flag r
+      let (_, r) ← r.flag
       pure r
     else pure r
-  let (credits, r) ← vec maxEpochCreditsHistory epochCredits r
+  let (credits, r) ← Rd.vec maxEpochCreditsHistory epochCredits r
   let (tsSlot, r) ← r.u64
   let (ts, _) ← r.u64
   return (votes, rootSlot, voters.foldl (fun m (e, k) => insertVoter m e k) [], credits, tsSlot, ts)
@@ -177,7 +147,7 @@ def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned := do
   | 1 | 2 =>
     let (node, r) ← r.key
     let (withdrawer, r) ← r.key
-    let (commission, r) ← Dec.u8 r
+    let (commission, r) ← r.u8
     let (votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp) ←
       Dec.tail (kind == 1) true r
     return .legacy
@@ -191,10 +161,10 @@ def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned := do
     let (withdrawer, r) ← r.key
     let (irc, r) ← r.key
     let (brc, r) ← r.key
-    let (irBps, r) ← Dec.u16 r
-    let (brBps, r) ← Dec.u16 r
+    let (irBps, r) ← r.u16
+    let (brBps, r) ← r.u16
     let (pending, r) ← r.u64
-    let (hasBls, r) ← Dec.flag r
+    let (hasBls, r) ← r.flag
     let (bls, r) ← if hasBls then (r.take blsPubkeySize).map fun (x, r) => (some x, r)
       else pure (none, r)
     let (votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp) ←
