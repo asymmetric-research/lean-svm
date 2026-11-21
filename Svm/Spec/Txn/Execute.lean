@@ -243,6 +243,11 @@ def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Arra
   -- Each addition is checked; (size, error) is returned at the first excess.
   let mut pending : List Nat := [addressLookupTableBaseSize * tx.lookups.size]
   for i in [0:keys.size] do
+    -- `fd_sysvar_instructions_serialize_account`: an instructions sysvar
+    -- whose offsets overflow fails at its own place in the meter, after the
+    -- accounts before it have been counted.
+    if i ≠ 0 && keys[i]! = Pubkey.sysvarInstructions && tx.instructionsSysvarOverflows then
+      return (size, .error .maxLoadedAccountsDataSizeExceeded)
     let a := accounts[i]!
     let own :=
       if i = 0 then transactionAccountBaseSize + a.data.size
@@ -427,10 +432,7 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
     let paid : TxnOutcome := { base with signatureFee, priorityFee, feePayerLamports, nonce }
     -- Loading.
     let start := a.instructionContext tx feePayerLamports
-    let load :=
-      if tx.instructionsSysvarOverflows && keys.contains Pubkey.sysvarInstructions then
-        (0, Except.error TxnError.maxLoadedAccountsDataSizeExceeded)
-      else loadAccounts bank tx keys start.accounts budget.loadedAccountsDataSizeLimit
+    let load := loadAccounts bank tx keys start.accounts budget.loadedAccountsDataSizeLimit
     match load.2 with
     | .error e =>
       let size :=
