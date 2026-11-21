@@ -1,5 +1,6 @@
 import Svm.Exec.Runtime
 import Svm.Exec.Leaders
+import Svm.Exec.EpochRewards
 import Svm.Spec.WireBlock
 
 /-! Keep the slot's writes in a bounded array of buckets, with the initial
@@ -153,12 +154,12 @@ theorem executeBlockTxnsFlat_eq (cache : Exec.ProgramCache) (base : Pubkey → O
 namespace Exec
 
 def blockTxns (c : ProgramCache) (b : SlotBank) (txs : List Txn) :=
-  executeBlockTxnsFlat c b.account .empty b txs
+  executeBlockTxnsFlat (c.forFeatures b.features) b.account .empty b txs
 
 theorem blockTxns_eq (c : ProgramCache) : blockTxns c = executeBlockTxns := by
   funext b txs
   unfold blockTxns
-  refine executeBlockTxnsFlat_eq c b.account txs .empty b (by simp [Stored.empty]) ?_
+  refine executeBlockTxnsFlat_eq _ b.account txs .empty b (by simp [Stored.empty]) ?_
   funext k
   simp [Stored.lookup, Stored.get?_empty]
 

@@ -369,17 +369,18 @@ def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) �
   let some input := Pb.decode ctx | throw "undecodable block context"
   let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
   let prepared ← setup.bank.prepareBlock.mapError BlockTest.blockError
+  let programs := setup.programs.forFeatures prepared.features
   let mut b := prepared
   let mut over := Stored.empty
   let mut counts : List (String × Nat) := []
   let mut bad : Array String := #[]
   for (tx, i) in setup.txns.zipIdx do
-    let first ← (Exec.executeTxn setup.programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
+    let first ← (Exec.executeTxn programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
     let next ← (b.commit tx first).mapError (BlockTest.blockError ∘ Halt.failed)
     let (over', b') := over.rebase prepared.account next first.keys
     b := b'
     over := over'
-    let copy ← (Exec.executeTxn setup.programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
+    let copy ← (Exec.executeTxn programs b.toBank tx).mapError fun g => BlockTest.blockError (.gap g)
     let what := if copy.stage ≠ TxnStage.rejected then "EXECUTED"
       else s!"rejected: {repr copy.error}" ++ (if first.nonce.isSome then " (durable nonce)" else "")
     counts := match counts.find? (·.1 = what) with

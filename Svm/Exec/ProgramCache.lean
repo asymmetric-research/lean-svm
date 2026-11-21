@@ -32,12 +32,14 @@ structure ProgramCache where
   features : FeatureSet
   buckets : Std.HashMap UInt64 (List (Entry features)) := {}
 
+private def Entry.fresh (f : FeatureSet) (a : Account) : Entry f :=
+  ⟨a, Thunk.mk fun _ => prepareImage f a, prepareImage_eq f a⟩
+
 def ProgramCache.build (f : FeatureSet) (accounts : Array Account) : ProgramCache :=
   ⟨f, accounts.foldl (init := {}) fun t a =>
     if bpfLoaders.contains a.owner && a.data.size ≥ 64 then
-      let e : Entry f := ⟨a, Thunk.mk fun _ => prepareImage f a, prepareImage_eq f a⟩
       let k := fingerprint a.data
-      t.insert k (e :: t.getD k [])
+      t.insert k (.fresh f a :: t.getD k [])
     else t⟩
 
 set_option maxRecDepth 8192 in
@@ -59,6 +61,13 @@ private theorem sameFeatures_eq {a b : FeatureSet} (h : sameFeatures a b = true)
   cases a; cases b
   rw [FeatureSet.mk.injEq]
   exact ⟨funext fun f => (fields f).1, funext fun f => (fields f).2⟩
+
+/-- Select once, after epoch processing. Only equal feature environments may
+share images (including negative entries). Otherwise keep just the candidate
+sources and create unforced entries certified for the executing bank. -/
+def ProgramCache.forFeatures (c : ProgramCache) (f : FeatureSet) : ProgramCache :=
+  ⟨f, if h : sameFeatures c.features f then (sameFeatures_eq h) ▸ c.buckets
+      else c.buckets.map fun _ es => es.map fun e => Entry.fresh f e.source⟩
 
 private def sameSource (a b : Account) :=
   a.owner == b.owner && withPtrEq a.data b.data (fun _ => decide (a.data = b.data)) (by simp)

@@ -67,7 +67,8 @@ def insert (w : Weights) (k : ByteArray) (n : Nat) : Weights :=
 def entries (w : Weights) := w.buckets.toList.flatten
 end Weights
 
-private def indexedVotes (vs : Array Validator) : Pubkey → Option Validator :=
+/-- Index this snapshot by vote address; a later duplicate replaces an earlier one. -/
+def indexedVotes (vs : Array Validator) : Pubkey → Option Validator :=
   let indices := vs.zipIdx.foldl (fun (w : Weights) (v,i) => w.insert v.vote.bytes i) {}
   fun k => (indices.get? k.bytes).bind fun i => vs[i]?
 

@@ -35,6 +35,24 @@ private def expectError (r : BlockResult α) (expected : Halt BlockError) : IO U
   | .error e => unless e == expected do throw (IO.userError s!"expected {repr expected}, got {repr e}")
   | .ok _ => throw (IO.userError s!"unexpected successor, expected {repr expected}")
 
+/-- Force a cached v0 image on both sides of a feature change, then look up a
+redeployment of the same length with a corrupt ELF header in the same bucket. -/
+private def checkCacheChange (b : SlotBank) : IO Unit := do
+  let program := b.get (key 3)
+  let enabled := b.features
+  let disabled : FeatureSet := {enabled with active := fun f =>
+    if f == .disable_sbpf_v0_execution then true
+    else if f == .reenable_sbpf_v0_execution then false else enabled.active f}
+  let c := Exec.ProgramCache.build enabled #[program]
+  unless (c.lookup enabled program).isSome do throw (IO.userError "expected a valid cached v0 program")
+  let c := c.forFeatures disabled
+  unless (c.lookup disabled program).isNone do throw (IO.userError "cached v0 program survived disable")
+  let c := c.forFeatures enabled
+  unless (c.lookup enabled program).isSome do throw (IO.userError "cached rejection survived reenable")
+  let changed := {program with data := program.data.set! 0 0}
+  unless (c.lookup enabled changed).isNone do throw (IO.userError "cached program survived redeployment")
+  IO.println "Program cache: disable, reenable and changed ELF matched"
+
 /-- The reward certificate at slot 10 must name slot 2. With the same clock,
 leader and epoch budget, changing only the certified slot must reject the block. -/
 private def checkRewardCertificate (b : SlotBank) : IO Unit := do
@@ -59,6 +77,7 @@ def main (args : List String) : IO Unit := do
   let [path, query] := args | throw (IO.userError "expected caller and callee ELFs")
   let b := makeBank (← IO.FS.readBinFile path)
   let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile query}
+  checkCacheChange b
   checkRewardCertificate b
   let invalid := {transfer false with recentBlockhash := zeros 31}
   let block (txs : List Txn) : Block := ⟨txs, zeros 32, none⟩

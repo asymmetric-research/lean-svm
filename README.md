@@ -71,7 +71,13 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
 adds proved compiler replacements for the VM, memory operations, loading
 and block replay. `Svm.Exec.executeBlock_eq` covers replay with *any*
 `Exec.ProgramCache`, including an empty cache or one built under different
-features. A bank does not supply a loader.
+features. A bank does not supply a loader. Replay selects the cache after
+block preparation: a change to either the active flags or their activation
+slots invalidates cached images, and lookups still check the program's
+owner and bytes.
+`Svm.Exec.EpochRewards.calculate_eq` proves that indexing the three vote
+snapshots once produces the same ordered payouts and vote rewards as
+`Svm.Epoch.calculate`, both at rollover and when reconstructing a payout plan.
 
 `Svm.executeWireBlock` authenticates ordered legacy, v0 or v1 packets
 before executing a block. On success, `executeWireBlock_packet` relates

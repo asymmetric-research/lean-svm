@@ -56,8 +56,9 @@ def run (ctx side wire : ByteArray) : IO String := do
   let (setup, s) ← match parsed with
     | .ok x => pure x
     | .error e => throw (IO.userError e)
-  let (prepared, prepareNs) ← timed fun _ => setup.bank.prepareBlock
-  let prepared ← IO.ofExcept (prepared.mapError BlockTest.blockError)
+  let (prepared, prepareNs) ← timed fun _ =>
+    setup.bank.prepareBlock.map fun b => (b, setup.programs.forFeatures b.features)
+  let (prepared, cache) ← IO.ofExcept (prepared.mapError BlockTest.blockError)
   let mut b := prepared
   let base := prepared.account
   let mut over := Stored.empty
@@ -66,7 +67,7 @@ def run (ctx side wire : ByteArray) : IO String := do
   let mut commitNs := 0
   for tx in setup.txns, sig in setup.sigs do
     let bank := b.toBank
-    let (r, e) ← timed fun _ => Exec.executeTxn setup.programs bank tx
+    let (r, e) ← timed fun _ => Exec.executeTxn cache bank tx
     let r ← IO.ofExcept (r.mapError fun g => BlockTest.blockError (.gap g))
     let b0 := b
     let over0 := over

@@ -210,13 +210,14 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
   -- slot.  The block is therefore run step by step here
   -- (`executeBlock` composes the same steps with a fixed parent state).
   let prepared ← bank.prepareBlock.mapError Sum.inr
+  let programs := setup.programs.forFeatures prepared.features
   let base := prepared.account
   let (b, results, trace, _) ← (txns.zipIdx).foldlM
       (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Stored.empty))
       fun (b, rs, tr, over) (tx, i) => do
     let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
     let bank := if ownParent then { b.toBank with parentAccount := b.account } else b.toBank
-    let r ← (Exec.executeTxn setup.programs bank tx).mapError (Sum.inr ∘ Halt.gap)
+    let r ← (Exec.executeTxn programs bank tx).mapError (Sum.inr ∘ Halt.gap)
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
     let next ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
