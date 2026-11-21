@@ -312,16 +312,12 @@ def plan (b : SlotBank) (f : Footer) : Except Gap (Option FooterPlan) := do
   let some reward := reward | return none
   return some { leaderVote := leader.vote, reward, final }
 
-/-- Firedancer `apply_footer` without certificate verification.  An error
-names a modelling gap; `none` is a footer the bank cannot apply (no usable
-clock, or an invalid reward certificate). -/
-def apply (b : SlotBank) (f : Footer) : Except Gap (Option SlotBank) := do
-  match applyClock b f with
-  | none => return none
-  | some b =>
-    match ← plan b f with
-    | none => return none
-    | some p => return some (← applyRewards b p)
+/-- Firedancer `apply_footer` without certificate signature verification.
+An unusable clock prevents evaluation; a rejected reward plan invalidates the block. -/
+def apply (b : SlotBank) (f : Footer) : BlockResult SlotBank := do
+  let some b := applyClock b f | throw (.gap .footerClock)
+  let some p ← (plan b f).mapError .gap | throw (.failed .invalidRewardCertificate)
+  (applyRewards b p).mapError .gap
 
 end Alpenglow
 end Svm

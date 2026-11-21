@@ -89,7 +89,7 @@ theorem Guarded.of_same {b b' : SlotBank} {tx : Txn} (h : Guarded b tx) (hs : Sa
 
 /-- A footer keeps a guarded transaction guarded. -/
 theorem Guarded.footer {b b' : SlotBank} {tx : Txn} {f : Footer}
-    (h : Guarded b tx) (hf : Alpenglow.apply b f = .ok (some b')) : Guarded b' tx :=
+    (h : Guarded b tx) (hf : Alpenglow.apply b f = .ok b') : Guarded b' tx :=
   h.of_same (Alpenglow.apply_same hf)
 
 /-- A guarded transaction is rejected, unless it is admitted on a durable
@@ -218,10 +218,10 @@ theorem Guarded.child {b : SlotBank} {tx : Txn} (h : Guarded b tx) (bankHash : B
   h.of_same ⟨rfl, rfl⟩
 
 theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h : Guarded b tx)
-    (hf : b.applyFooter f = .ok (some b')) : Guarded b' tx := by
+    (hf : b.applyFooter f = .ok b') : Guarded b' tx := by
   cases f with
   | none =>
-    simp only [SlotBank.applyFooter, Except.ok.injEq, Option.some.injEq] at hf
+    simp only [SlotBank.applyFooter, Except.ok.injEq] at hf
     exact hf ▸ h
   | some f => exact h.footer hf
 
@@ -229,7 +229,7 @@ theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h 
 theorem _root_.Svm.executeBlock_ok {b : SlotBank} {blk : Block} {o : BlockOutcome}
     (ho : Svm.executeBlock b blk = .ok o) :
     ∃ b1 last, b.prepareBlock = .ok b1 ∧ Svm.executeBlockTxns b1 blk.txns = .ok (last, o.results) ∧
-      ∃ b3, last.applyFooter blk.footer = .ok (some b3) ∧
+      ∃ b3, last.applyFooter blk.footer = .ok b3 ∧
           b3.finalize blk.blockhash = some (o.bank, o.bankHash) := by
   unfold Svm.executeBlock at ho
   simp only [bind, Except.bind, pure, Except.pure] at ho
@@ -242,18 +242,15 @@ theorem _root_.Svm.executeBlock_ok {b : SlotBank} {blk : Block} {o : BlockOutcom
       obtain ⟨last, os⟩ := p
       simp only [hp, hr] at ho
       cases hf : last.applyFooter blk.footer with
-      | error gap => simp [hf] at ho
-      | ok opt =>
-        cases opt with
-        | none => simp [hf] at ho
-        | some b3 =>
-          cases hfin : b3.finalize blk.blockhash with
-          | none => simp [hf, hfin] at ho
-          | some p =>
-            obtain ⟨bank, hash⟩ := p
-            simp [hf, hfin] at ho
-            subst o
-            exact ⟨b1, last, rfl, hr, b3, hf, hfin⟩
+      | error e => simp [hf] at ho
+      | ok b3 =>
+        cases hfin : b3.finalize blk.blockhash with
+        | none => simp [hf, hfin] at ho
+        | some p =>
+          obtain ⟨bank, hash⟩ := p
+          simp [hf, hfin] at ho
+          subst o
+          exact ⟨b1, last, rfl, hr, b3, hf, hfin⟩
 
 /-- A block whose hash is not the one the transaction names keeps the
 transaction guarded. -/

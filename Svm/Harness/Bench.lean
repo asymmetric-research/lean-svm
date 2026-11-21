@@ -88,8 +88,7 @@ def run (ctx side wire : ByteArray) : IO String := do
   let bTxns := b
   let (afterFooter, footerNs) ← timed fun _ =>
     bTxns.applyFooter s.footer
-  let afterFooter ← IO.ofExcept (afterFooter.mapError fun g => BlockTest.blockError (.gap g))
-  let some afterFooter := afterFooter | throw (IO.userError (BlockTest.blockError (.failed .footer)))
+  let afterFooter ← IO.ofExcept (afterFooter.mapError BlockTest.blockError)
   let (fin, finalizeNs) ← timed fun _ => afterFooter.finalize setup.poh
   let some (_, bankHash) := fin | throw (IO.userError (BlockTest.blockError (.failed .finalize)))
   let parseNs := parseNs + decodeNs

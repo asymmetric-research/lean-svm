@@ -12,6 +12,7 @@ instance : ToString Gap where
     | .newEpoch => "incomplete inputs for epoch rollover"
     | .epochActivation => "incomplete epoch feature accounts"
     | .partitionedRewards => "incomplete inputs for partitioned rewards"
+    | .footerClock => "no usable clock for the footer"
     | .footerVoteV5 => "V5 vote state in a footer"
     | .footerLegacyVote => "legacy vote state in a footer"
     | .footerLeader => "no leader for the footer"

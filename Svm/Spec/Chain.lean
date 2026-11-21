@@ -27,10 +27,9 @@ structure BlockOutcome where
   bankHash : ByteArray
   results : List TxnOutcome
 
-/-- The block's footer, if it has one (Firedancer `apply_footer`).  An error
-names a modelling gap; `none` is a footer the bank cannot apply. -/
-def SlotBank.applyFooter (b : SlotBank) : Option Footer → Except Gap (Option SlotBank)
-  | none => .ok (some b)
+/-- Apply the block's footer, if present, preserving its rejection or modelling gap. -/
+def SlotBank.applyFooter (b : SlotBank) : Option Footer → BlockResult SlotBank
+  | none => .ok b
   | some f => Alpenglow.apply b f
 
 /-- Process one block. An invalid transaction list has no bank or hash.
@@ -38,12 +37,9 @@ A footer the model does not define reports a gap before finalization. -/
 def executeBlock (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
   let b ← b.prepareBlock
   let (b, results) ← executeBlockTxns b blk.txns
-  match b.applyFooter blk.footer with
-  | .error g => throw (.gap g)
-  | .ok none => throw (.failed .footer)
-  | .ok (some b) =>
-    let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
-    return { bank := b, bankHash, results }
+  let b ← b.applyFooter blk.footer
+  let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
+  return { bank := b, bankHash, results }
 
 /-- The bank of a later slot, built on a finished bank:
 it sees the finished bank's accounts as its parent state and starts with

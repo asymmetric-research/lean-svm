@@ -10,6 +10,7 @@ inductive Gap where
   | newEpoch
   | epochActivation
   | partitionedRewards
+  | footerClock
   | footerVoteV5
   | footerLegacyVote
   | footerLeader

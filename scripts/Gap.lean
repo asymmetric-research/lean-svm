@@ -1,4 +1,4 @@
-import Svm.Exec
+import Svm.Harness.BlockTest
 import Svm.Spec.Mainnet
 
 /-! The caller performs CPI after an earlier instruction transferred lamports.
@@ -35,10 +35,31 @@ private def expectError (r : BlockResult α) (expected : Halt BlockError) : IO U
   | .error e => unless e == expected do throw (IO.userError s!"expected {repr expected}, got {repr e}")
   | .ok _ => throw (IO.userError s!"unexpected successor, expected {repr expected}")
 
+/-- The reward certificate at slot 10 must name slot 2. With the same clock,
+leader and epoch budget, changing only the certified slot must reject the block. -/
+private def checkRewardCertificate (b : SlotBank) : IO Unit := do
+  let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes?
+    | throw (IO.userError "missing genesis certificate address")
+  let some inflation := Alpenglow.inflationAddress | throw (IO.userError "missing inflation address")
+  let b := b.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 0}
+  let b := b.put inflation {emptyAccount with lamports := 1, data := SlotBank.le 8 1000 ++ SlotBank.le 8 32 ++ zeros 9}
+  let b := {b with leaderStakes := #[{vote := key 4, node := key 5, stake := 1, blockRevenueCollector := key 5}]}
+  let footer (slot : Nat) : Footer := {producerTimeNanos := 0, reward := some ⟨slot, []⟩}
+  let run (slot : Nat) := executeBlock b ⟨[], zeros 32, some (footer slot)⟩
+  let _ ← IO.ofExcept ((run 2).mapError reprStr)
+  let .error e := run 3 | throw (IO.userError "accepted reward certificate for the wrong slot")
+  let message := Harness.BlockTest.blockError e
+  unless e == .failed .invalidRewardCertificate && message.startsWith "invalid block:" do
+    throw (IO.userError s!"wrong reward certificate classification: {repr e}: {message}")
+  let noClock := b.put Pubkey.sysvarClock emptyAccount
+  expectError (noClock.applyFooter (some (footer 2))) (.gap .footerClock)
+  IO.println "Footer: valid reward accepted, wrong slot rejected, missing clock reported as a gap"
+
 def main (args : List String) : IO Unit := do
   let [path, query] := args | throw (IO.userError "expected caller and callee ELFs")
   let b := makeBank (← IO.FS.readBinFile path)
   let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile query}
+  checkRewardCertificate b
   let invalid := {transfer false with recentBlockhash := zeros 31}
   let block (txs : List Txn) : Block := ⟨txs, zeros 32, none⟩
   let cache := Exec.ProgramCache.build b.features #[(b.get (key 3))]

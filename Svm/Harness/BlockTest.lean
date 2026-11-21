@@ -237,8 +237,7 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
         else tr
       | none => tr
     return (b, rs.push r, tr, over)
-  let some b ← (b.applyFooter footer).mapError (Sum.inr ∘ Halt.gap)
-    | throw (.inr (.failed .footer))
+  let b ← (b.applyFooter footer).mapError Sum.inr
   let some (b, bankHash) := b.finalize poh
     | throw (.inr (.failed .finalize))
   return { out, o := { bank := b, bankHash, results := results.toList }
@@ -249,7 +248,7 @@ def blockError : Halt BlockError → String
   | .failed .rejected => "invalid block: rejected transaction"
   | .failed .costLimit => "invalid block: transaction exceeds slot cost limits"
   | .failed .prepare => "unmodelled: block not executable (malformed sysvars)"
-  | .failed .footer => "unmodelled: block not executable (no clock for the footer)"
+  | .failed .invalidRewardCertificate => "invalid block: invalid footer reward certificate"
   | .failed .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
 
 def fromOutcome (setup : Setup) (out : Pb.Msg) (o : BlockOutcome) : Except String Run := do
@@ -284,7 +283,8 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let (input, out) ← fixture bytes
   let r ← match runCtx input out with
     | .ok r => pure (some r)
-    | .error (.inr (.failed .rejected)) | .error (.inr (.failed .costLimit)) => pure none
+    | .error (.inr (.failed .rejected)) | .error (.inr (.failed .costLimit))
+    | .error (.inr (.failed .invalidRewardCertificate)) => pure none
     | .error e => throw (e.elim id blockError)
   let some { o, epochSchedule, .. } := r
     | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
@@ -371,7 +371,8 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
   let result := Exec.executeBlocks cache { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
   let os? ← match result with
-    | .error (.failed .rejected) | .error (.failed .costLimit) => pure none
+    | .error (.failed .rejected) | .error (.failed .costLimit)
+    | .error (.failed .invalidRewardCertificate) => pure none
     | .error e => throw (blockError e)
     | .ok os => pure (some os)
   let some os := os? | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
