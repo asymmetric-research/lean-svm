@@ -226,10 +226,15 @@ theorem Admitted.Included.ending {bank : Bank} {tx : Txn} {a : Admitted} {o : Tx
 
 /-! ## A transaction without error -/
 
+private theorem bind_mapError (step : Except ε α) (reject : ε → ε') (next : α → Except ε' β) :
+    (step.mapError reject >>= next) = (match step with
+      | .error e => .error (reject e)
+      | .ok x => next x) := by cases step <;> rfl
+
 private theorem admitTxn_error {bank : Bank} {tx : Txn} {o : TxnOutcome} (rejected : admitTxn bank tx = .error o) :
     o.error.isSome = true := by
   unfold admitTxn at rejected
-  simp only [] at rejected
+  simp only [bind_mapError] at rejected
   repeat' (split at rejected <;> first | contradiction | skip)
   all_goals cases rejected; rfl
 

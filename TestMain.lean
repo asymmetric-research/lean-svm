@@ -1,3 +1,4 @@
+import Svm.Test.Admission
 import Svm.Test.Ed25519
 import Svm.Test.EpochStake
 import Svm.Test.BlockCapture
@@ -16,7 +17,8 @@ already passed by the time this runs.
 open Svm.Test
 
 def tests : List (String × IO Unit) :=
-  [("Ed25519", Ed25519.run),
+  [("Admission", Admission.run),
+   ("Ed25519", Ed25519.run),
    ("EpochStake", EpochStake.run),
    ("BlockCapture", BlockCapture.run),
    ("EpochChain.epoch", EpochChain.run "epoch"),

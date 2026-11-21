@@ -18,8 +18,8 @@ Agave: `svm/src/transaction_processor.rs`, `account_loader.rs`,
 A transaction goes through these stages; where it stops decides what it
 costs and what it changes:
 
-1. *Sanity*: version, compute budget, account list (lookup tables, at most
-   64 distinct accounts), age (recent blockhash or durable nonce).  A
+1. *Sanity*: version, budget request, account list (lookup tables, at most
+   64 distinct accounts), budget limits, age (recent blockhash or durable nonce).  A
    failure here means the transaction cannot be in a block at all.
 2. *Fee payer*: it must be a system account able to pay the fee.
 3. *Loading*: the accounts' total size must be within the limit and every
@@ -347,44 +347,33 @@ structure Admitted where
   /-- The durable nonce the transaction uses, if it uses one. -/
   nonce : Option NonceInfo
 
-/-- The checks of a transaction up to its age: version, compute budget,
-account list, blockhash or durable nonce.  A failure rejects the
-transaction. -/
-def admitTxn (bank : Bank) (tx : Txn) : Except TxnOutcome Admitted :=
-  let rejected (e : TxnError) : TxnOutcome := { stage := .rejected, error := some e }
-  -- Version and compute budget.
-  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then .error (rejected .unsupportedVersion)
-  else match tx.computeBudget with
-  | .error e => .error (rejected e)
-  | .ok budget? =>
-  -- The account list.
-  match bank.sysvars.rent with
-  | none => .error (rejected .accountNotFound)
-  | some rent =>
-  let slotHashes := (bank.sysvars.slotHashes.map slotHashesSlots)
-  let lookedUp? : Except TxnError (Array Pubkey) :=
-    match tx.version, slotHashes with
-    | .v0, none => .error .accountNotFound
-    | _, _ => tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
-  match lookedUp? with
-  | .error e => .error (rejected e)
-  | .ok lookedUp =>
+/-- Resolve lookup tables against the parent, then check the lock limit and
+uniqueness on the complete key list, including the static keys. -/
+def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) := do
+  let slotHashes := bank.sysvars.slotHashes.map slotHashesSlots
+  if tx.version = .v0 && slotHashes.isNone then throw .accountNotFound
+  let lookedUp ← tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
   let keys := tx.staticKeys ++ lookedUp
-  if keys.size > maxTxnAccounts then .error (rejected .tooManyAccountLocks)
+  if keys.size > maxTxnAccounts then .error .tooManyAccountLocks
   else if (List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]! then
-    .error (rejected .accountLoadedTwice)
-  else
+    .error .accountLoadedTwice
+  else return keys
+
+/-- Read the budget request before checking accounts, but resolve its limits
+afterwards. Only an age rejection records the checked accounts and budget. -/
+def admitTxn (bank : Bank) (tx : Txn) : Except TxnOutcome Admitted := do
+  let rejected (e : TxnError) : TxnOutcome := { stage := .rejected, error := some e }
+  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then throw (rejected .unsupportedVersion)
+  let pending ← tx.readBudget.mapError rejected
+  let some rent := bank.sysvars.rent | throw (rejected .accountNotFound)
+  let keys ← (tx.admissionKeys bank).mapError rejected
+  let budget ← (pending.resolve tx).mapError rejected
   let writable := (Array.range keys.size).map (tx.isWritable keys)
   let before := keys.map fun k => (bank.account k).getD emptyAccount
-  match budget? with
-  | .error e => .error (rejected e)
-  | .ok budget =>
   let base : TxnOutcome :=
     { stage := .rejected, keys, writable, before, budget, computeUnitsLeft := budget.unitLimit }
-  -- Age.
-  match checkAge bank tx keys writable before with
-  | .error e => .error { base with error := some e }
-  | .ok nonce => .ok { rent, keys, writable, before, budget, base, nonce }
+  let nonce ← (checkAge bank tx keys writable before).mapError fun e => { base with error := some e }
+  return { rent, keys, writable, before, budget, base, nonce }
 
 /-- Transaction accounts at the start of instruction execution, after paying
 the fee and materializing the instructions sysvar. -/

@@ -111,20 +111,26 @@ def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError Comp
            loadedAccountsDataSizeLimit :=
              min maxLoadedAccountsDataSize (r.loadedLimit.getD maxLoadedAccountsDataSize) }
 
-/-- Firedancer `fd_executor_verify_transaction` and
-`fd_sanitize_compute_unit_limits`, as two results because the second error
-is reported later than the first: the outer error makes the transaction
-invalid at once; the inner one is the budget or the error to report once
-the accounts are set up. -/
-def Txn.computeBudget (tx : Txn) : Except TxnError (Except TxnError ComputeBudget) := do
-  if tx.version = .v1 then
-    return .ok { unitLimit := min maxComputeUnitLimit (tx.v1.computeUnitLimit.getD 0)
-                 heapSize := tx.v1.heapSize.getD (32 * 1024)
-                 loadedAccountsDataSizeLimit :=
-                   min maxLoadedAccountsDataSize (tx.v1.loadedAccountsDataSizeLimit.getD 0)
-                 priorityFeeLamports := some (tx.v1.priorityFee.getD 0) }
-  let r ← tx.budgetRequest
-  return r.sanitize tx
+/-- The budget source is known before account checks; its limits are applied afterwards. -/
+inductive PendingBudget where
+  | instructions (request : BudgetRequest)
+  | header (config : V1Config)
+
+/-- Malformed or duplicate budget instructions reject immediately. A v1
+transaction takes its budget from the header instead of scanning instructions. -/
+def Txn.readBudget (tx : Txn) : Except TxnError PendingBudget := do
+  if tx.version = .v1 then return .header tx.v1
+  return .instructions (← tx.budgetRequest)
+
+/-- Only after account checks can an invalid heap or loaded-data limit reject. -/
+def PendingBudget.resolve (pending : PendingBudget) (tx : Txn) : Except TxnError ComputeBudget :=
+  match pending with
+  | .instructions r => r.sanitize tx
+  | .header cfg => .ok {
+      unitLimit := min maxComputeUnitLimit (cfg.computeUnitLimit.getD 0)
+      heapSize := cfg.heapSize.getD (32 * 1024)
+      loadedAccountsDataSizeLimit := min maxLoadedAccountsDataSize (cfg.loadedAccountsDataSizeLimit.getD 0)
+      priorityFeeLamports := some (cfg.priorityFee.getD 0) }
 
 /-- Firedancer `fd_get_prioritization_fee`: price times limit, in
 micro-lamports, rounded up to lamports. -/

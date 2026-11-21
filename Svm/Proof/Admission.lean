@@ -31,32 +31,39 @@ structure Admitted.Facts (bank : Bank) (tx : Txn) (a : Admitted) : Prop where
   base : a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
                     budget := a.budget, computeUnitsLeft := a.budget.unitLimit }
 
+private theorem admissionKeys_facts {bank : Bank} {tx : Txn} {keys : Array Pubkey}
+    (h : tx.admissionKeys bank = .ok keys) :
+    (∃ lookedUp, keys = tx.staticKeys ++ lookedUp) ∧ keys.size ≤ maxTxnAccounts ∧ keys.toList.Nodup := by
+  unfold Txn.admissionKeys at h
+  simp only [bind, Except.bind] at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i lookedUp _
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i hdup
+  cases h
+  exact ⟨⟨lookedUp, rfl⟩, Nat.le_of_not_gt (by assumption), nodup_of_no_later_dup hdup⟩
+
+private theorem passedCheck {step : Except ε α} {reject : ε → ε'} {next : α → Except ε' β} {y : β}
+    (h : (step.mapError reject >>= next) = .ok y) : ∃ x, step = .ok x ∧ next x = .ok y := by
+  cases step with
+  | error e => contradiction
+  | ok x => exact ⟨x, rfl, h⟩
+
 theorem admitTxn_facts {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn bank tx = .ok a) :
     a.Facts bank tx := by
   unfold admitTxn at h
   simp only [] at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i lookedUp _
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i hdup
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  rename_i nonce hage
-  simp only [Except.ok.injEq] at h
-  subst h
-  exact ⟨⟨lookedUp, rfl⟩, Nat.le_of_not_gt (by assumption), nodup_of_no_later_dup hdup, rfl, rfl, hage, rfl⟩
+  split at h <;> try contradiction
+  obtain ⟨pending, _, h⟩ := passedCheck h
+  split at h <;> try contradiction
+  obtain ⟨keys, hk, h⟩ := passedCheck h
+  obtain ⟨budget, _, h⟩ := passedCheck h
+  obtain ⟨nonce, hage, h⟩ := passedCheck h
+  cases h
+  obtain ⟨layout, size, nodup⟩ := admissionKeys_facts hk
+  exact ⟨layout, size, nodup, rfl, rfl, hage, rfl⟩
 
 namespace Admitted.Facts
 variable {bank : Bank} {tx : Txn} {a : Admitted}
