@@ -4,7 +4,7 @@ import Svm.Spec.Sbpf.Memory
 /-! # Shared bincode reader
 
 Reads advance a cursor on success and return `none` on malformed or
-truncated fields. Each decoder chooses its input slice and field limits.
+truncated fields.  Each decoder chooses its input slice and field limits.
 -/
 
 namespace Svm.Bincode
