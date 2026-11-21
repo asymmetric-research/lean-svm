@@ -1,4 +1,5 @@
 import Svm.Spec.Crypto.Merlin
+import Svm.Spec.Crypto.Multiscalar
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.ZkGenerators
 
@@ -32,30 +33,14 @@ def challenge (t : Merlin) (label : String) : Nat × Merlin :=
 
 def reduced (s : Int) : Nat := (s % (L : Int)).toNat
 
-/-- Windowed multiscalar multiplication in the prime-order quotient. In each
-window bucket j contributes j times, via descending partial sums. -/
-def msm (terms : Array (Nat × Point)) : Point := Id.run do
-  let width := if terms.size < 32 then 3 else 6
-  let radix := 2^width
-  let windows := (253 + width - 1) / width
-  let mut acc := Point.identity
-  for window in [:windows] do
-    for _ in [:width] do acc := acc.add acc
-    let off := (windows-1-window)*width
-    let mut buckets := Array.replicate radix Point.identity
-    for (k,p) in terms do
-      let digit := (k >>> off) % radix
-      if digit != 0 then buckets := buckets.modify digit (·.add p)
-    let mut sum := Point.identity
-    for i in [1:radix] do
-      sum := sum.add (buckets.getD (radix-i) Point.identity)
-      acc := acc.add sum
-  return acc
+/-- `Σ kᵢ Pᵢ` for the verifier's reduced (at most 253-bit) scalars.
+Keep the original radix and addition order to specify the same extended
+coordinate representative, not just the same Ristretto class. -/
+def msm (terms : Array (Nat × Point)) : Point := Multiscalar.sum253 Point.identity Point.add terms
 
 /-- Ristretto equality with the identity (not Edwards projective equality). -/
 def vanishes (terms : Array (Nat × Point)) : Bool :=
-  let p := msm terms
-  p.x == 0 || p.y == 0
+  Ristretto.isIdentity (msm terms)
 
 def equation (terms : List (Int × ByteArray)) : Option Bool := do
   let decoded ← terms.mapM fun (s,b) => do return (reduced s, ← point b)

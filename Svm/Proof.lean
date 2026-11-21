@@ -6,6 +6,7 @@ import Svm.Proof.Path
 import Svm.Proof.Stack
 import Svm.Proof.ByteFrame
 import Svm.Proof.EpochRewardsSysvar
+import Svm.Proof.Multiscalar
 import Svm.Proof.AccountTotals
 import Svm.Proof.AlignedOutput
 import Svm.Proof.BankRecord

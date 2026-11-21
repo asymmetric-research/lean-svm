@@ -12,6 +12,7 @@ run_cmd do
   let core := #[``propext, ``Classical.choice, ``Quot.sound]
   let native := #[``Svm.Examples.halveOpt_refines]
   let theorems := #[
+    ``Svm.Crypto.Multiscalar.sum253_eq_linearCombination,
     ``Svm.runFuel_eq_run, ``Svm.ExitsIn.run, ``Svm.run_exit_inv, ``Svm.refines_of_exits,
     ``Svm.Examples.halveOpt_refines, ``Svm.prepareInstruction_no_escalation,
     ``Svm.prepareInstruction_program_in_caller, ``Svm.TxnCtx.canDataBeChanged_ok,

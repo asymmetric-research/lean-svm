@@ -50,6 +50,10 @@ def sqrtRatioM1 (u v : Nat) : Bool × Nat :=
 
 namespace Ristretto
 
+/-- Equality with the Ristretto identity accepts more than just the
+Edwards identity representative (RFC 9496, Ristretto255 equality). -/
+def isIdentity (a : Point) : Bool := a.x == 0 || a.y == 0
+
 /-- RFC 9496 decoding: only the canonical encoding of a group element is
 accepted. -/
 def decode (b : ByteArray) : Option Point :=

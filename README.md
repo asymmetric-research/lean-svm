@@ -99,6 +99,13 @@ Epoch weights and vote snapshots use a finite `PubkeyMap` in the spec.
 preserves both key order and lookup at every address. Rollover and resumed
 payouts use this replacement; each vote snapshot is indexed once.
 
+For ZK ElGamal, `Multiscalar.sum253_eq_linearCombination` gives the radix
+schedule's meaning as `Σ [kᵢ]Pᵢ` in a commutative additive monoid for
+253-bit scalars. `Exec.ZkMultiscalar.msm_eq` is a separate, unconditional
+equality on the actual Edwards coordinates: building the digit buckets
+preserves the order of additions and hence the verifier's Ristretto identity
+test. It does not require treating raw coordinate tuples as group elements.
+
 `Svm.executeWireBlock` authenticates ordered legacy, v0 or v1 packets
 before executing a block. On success, `executeWireBlock_packet` relates
 each transaction, signer and status-cache key to its packet at the same

@@ -95,7 +95,7 @@ private def closeContext (t : TxnCtx) (ix : InstrInfo) : Except InstrError (List
   if b.lamports+a.lamports ≥ 2^64 then throw .arithmeticOverflow
   return [.lamports 1 (b.lamports+a.lamports), .lamports 0 0, .truncate 0, .owner 0 Pubkey.systemProgram]
 
-private def verifyContext (op : Op) (tag : UInt8) (t : TxnCtx) (ix : InstrInfo) : Except InstrError (List Write) := do
+def verifyContext (op : Op) (tag : UInt8) (t : TxnCtx) (ix : InstrInfo) : Except InstrError (List Write) := do
   let len := op.layout.contextBytes + op.layout.proofBytes
   let fromAccount := ix.data.size == 5
   let bytes ← if fromAccount then do

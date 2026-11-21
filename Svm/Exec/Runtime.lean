@@ -2,6 +2,7 @@ import Svm.Exec.Specialize
 import Svm.Exec.ProgramCache
 import Svm.Exec.Serialize
 import Svm.Exec.Syscalls
+import Svm.Exec.ZkMultiscalar
 import Svm.Spec.Txn.Execute
 
 /-! Executable replay specializes the actual specification bodies. Only the

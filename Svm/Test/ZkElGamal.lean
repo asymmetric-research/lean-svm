@@ -15,6 +15,17 @@ private def hex (s : String) : IO ByteArray := do
 
 private def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 
+/-- `[L]G + [L]H = 0` in Ristretto. Share digits between different
+points, exercise bit 252, and cross the 31/32-term schedule boundary. -/
+private def checkMultiscalar : IO Unit := do
+  let some g := Crypto.Zk.point Crypto.Zk.G | throw (IO.userError "invalid G")
+  let some h := Crypto.Zk.point Crypto.Zk.H | throw (IO.userError "invalid H")
+  let last := Crypto.Ed25519.L - 1
+  for count in [31, 32] do
+    let terms := #[(1, g), (1, h), (last, g), (last, h)] ++ Array.replicate (count - 4) (0, g)
+    unless Crypto.Zk.vanishes terms && !Crypto.Zk.vanishes (terms.set! 0 (0, g)) do
+      throw (IO.userError s!"incorrect Ristretto identity test for {count} terms")
+
 /-- One independent, accepted proof per opcode, paired with a changed
 response. This also catches accidentally treating a well-formed proof as a valid one. -/
 private def checkProofVectors : IO Unit := do
@@ -40,6 +51,7 @@ def run : IO Unit := do
   let (c,_) := t.challenge "challenge" 32
   unless toHex c == "d5a21972d0d5fe320c0d263fac7fffb8145aa640af6e9bca177c03c7efcf0615" do
     throw (IO.userError "Merlin transcript challenge mismatch")
+  checkMultiscalar
   checkProofVectors
   let pk ← hex "8e401e07ff61abd8236f4a086c1e46b9062bc0ba8e45628dce69371d9dd4a234"
   let proof ← hex ("bc7fe833f1b991b5344785ec2c6ab9f6fd984f4d1e5d0f0d2d5d6c1020449a7d" ++
