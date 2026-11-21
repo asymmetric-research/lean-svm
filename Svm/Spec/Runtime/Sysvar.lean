@@ -1,5 +1,6 @@
 import Svm.Spec.Runtime.Ids
 import Svm.Spec.Runtime.EpochRewardsSysvar
+import Svm.Spec.EpochSchedule
 
 /-!
 # Sysvar cache
@@ -35,7 +36,7 @@ def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
 def validClock (d : ByteArray) : Bool := d.size ≥ 40
 def validRent (d : ByteArray) : Bool := d.size ≥ 17
 def validLastRestartSlot (d : ByteArray) : Bool := d.size ≥ 8
-def validEpochSchedule (d : ByteArray) : Bool := d.size ≥ 33 && (d.get! 16).toNat ≤ 1
+def validEpochSchedule := EpochSchedule.valid
 def validEpochRewards := EpochRewardsSysvar.valid
 
 def validRecentBlockhashes (d : ByteArray) : Bool :=
@@ -59,7 +60,7 @@ def restoreOne (c : SysvarCache) (addr : Pubkey) (lamports : Nat) (data : ByteAr
   else if addr = Pubkey.sysvarEpochRewards then
     { c with epochRewards := check validEpochRewards EpochRewardsSysvar.byteSize data }
   else if addr = Pubkey.sysvarEpochSchedule then
-    { c with epochSchedule := check validEpochSchedule 33 data }
+    { c with epochSchedule := check validEpochSchedule EpochSchedule.byteSize data }
   else if addr = Pubkey.sysvarLastRestartSlot then
     { c with lastRestartSlot := check validLastRestartSlot 8 data }
   else if addr = Pubkey.sysvarRecentBlockhashes then

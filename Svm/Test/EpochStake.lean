@@ -55,7 +55,7 @@ def run : IO Unit := do
     #[(17, .bytes (row 7 37)), (17, .bytes (row 8 64)), (18, .bytes (row 7 9))])
   let bank : SlotBank :=
     { features := .ofList [.enable_get_epoch_stake_syscall], epochStakes := stakes, slot := 2, parentSlot := 1
-      account := fun _ => none, parentAccount := fun _ => none, rent := .empty, epochSchedule := .empty
+      account := fun _ => none, parentAccount := fun _ => none, rent := .empty, epochSchedule := {}
       blockhashQueue := #[], feeRateGovernor := ⟨0,0,0,0,0⟩, lamportsPerSignature := 0,
       capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
   expect bank none (some 101)

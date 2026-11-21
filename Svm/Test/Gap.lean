@@ -17,7 +17,7 @@ private def makeBank (elf : ByteArray) : SlotBank :=
   let builtin : Account := {emptyAccount with owner := Pubkey.nativeLoader, executable := true, lamports := 1}
   let b : SlotBank :=
     { features := .ofList ([.reenable_sbpf_v0_execution, .enable_get_epoch_stake_syscall, .reenable_zk_elgamal_proof_program] ++ assumedActive.map Prod.fst), slot := 10, parentSlot := 9, account := fun _ => none, parentAccount := fun _ => none
-      rent := rentData, epochStakes := .unavailable, epochSchedule := zeros 33, blockhashQueue := #[(zeros 32, 5000)]
+      rent := rentData, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := 20_000_000, lthash := LtHash.zero, parentBankHash := zeros 32, parentSignatureCount := 0 }
   let b := (b.put (key 1) {emptyAccount with lamports := 5_000_000}).put (key 2) {emptyAccount with lamports := 2_000_000}

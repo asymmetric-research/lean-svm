@@ -36,8 +36,7 @@ structure SlotBank where
   parentAccount : Pubkey → Option Account
   /-- Rent parameters (bincode `Rent`). -/
   rent : ByteArray
-  /-- Bincode `EpochSchedule`. -/
-  epochSchedule : ByteArray
+  epochSchedule : EpochSchedule
   /-- Genesis slot parameters, before feature-driven reductions. -/
   slotParamsDefault : SlotParams := {}
   /-- Recent blockhashes with their lamports per signature, oldest first. -/

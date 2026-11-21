@@ -25,7 +25,7 @@ structure Run where
   /-- Addresses of the fixture's accounts. -/
   keys : Array Pubkey
   leaderStakes : Array VoteStake
-  epochSchedule : ByteArray
+  epochSchedule : EpochSchedule
   /-- What the probe reported, transaction by transaction. -/
   trace : Array String := #[]
 

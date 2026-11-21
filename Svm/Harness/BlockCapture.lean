@@ -170,7 +170,8 @@ private def BlockCapture.bankSeed (c : BlockCapture) (accounts : CapturedAccount
     (lookup : Pubkey → Option Account) (source : EpochAccountSource) (hardForks : List (Nat × Nat)) :
     Except String BankSeed := do
   let some rent := (lookup Pubkey.sysvarRent).map (·.data) | throw "block context lacks rent"
-  let some epochSchedule := (lookup Pubkey.sysvarEpochSchedule).map (·.data) | throw "block context lacks an epoch schedule"
+  let some scheduleAccount := lookup Pubkey.sysvarEpochSchedule | throw "block context lacks an epoch schedule"
+  let some epochSchedule := EpochSchedule.decode scheduleAccount.data | throw "invalid epoch schedule"
   let pEpoch := EpochSchedule.epochOf epochSchedule c.parentSlot
   let prev := c.votes.previous.zipIdx.toList.filterMap fun (vs, i) =>
     if i+1 ≤ pEpoch then some (pEpoch-(i+1), vs) else none

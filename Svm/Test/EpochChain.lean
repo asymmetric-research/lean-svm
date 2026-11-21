@@ -66,6 +66,27 @@ private def checkVotePayments (bank : SlotBank) : IO Unit := do
       (payments.bank.get Pubkey.incinerator).lamports == 8 do
     throw (IO.userError "vote distribution and capitalization credit disagree")
 
+/-- A zero-lamport payout can still have to write credits. It is distinct
+from an omitted payout, including when the validator's weight is zero. -/
+private def checkCreditUpdates (bank : SlotBank) : IO Unit := do
+  let bank := { bank with features := .ofList [.block_revenue_sharing] }
+  let stake : Epoch.Delegation := {
+    key := Pubkey.zero, vote := Pubkey.voteProgram, amount := 10, activation := Epoch.u64Max
+    deactivation := Epoch.u64Max, observed := 5, balance := Epoch.u64Max, size := 200 }
+  let check (delegation : Epoch.Delegation) (total weight : Nat) (expected : Option (Nat × Nat × Nat)) := do
+    let validator : Epoch.Validator := { (default : Epoch.Validator) with
+      vote := stake.vote, credits := #[{ epoch := 1, credits := 7, prevCredits := 4 }], commission := 0, pending := 20 }
+    let weights := ({} : Epoch.Weights).insert stake.vote.bytes weight
+    let rewards := Epoch.calculate bank 1 total #[delegation] #[] weights #[validator] #[] #[]
+    let actual := rewards.payouts.map fun payout => (payout.credits, payout.inflation, payout.blockFees)
+    unless actual.toList == expected.toList do throw (IO.userError s!"expected {expected}, got {actual}")
+  check stake 10 10 (some (7, 2, 20))
+  check stake 10 0 (some (7, 0, 0))                         -- advance credits despite zero weight
+  check { stake with observed := 9 } 10 0 (some (7, 0, 0))   -- vote credits rewound
+  check { stake with activation := 2 } 10 10 none            -- inactive: keep old credits
+  check { stake with activation := 2 } 0 10 (some (7, 0, 0)) -- no reward budget: record anyway
+  check { stake with activation := 1 } 10 10 (some (7, 0, 0))
+
 /-- Replay the vector `Svm/Test/data/epoch/<name>.ctx` (`epoch` or `resume`). -/
 def run (name : String) : IO Unit := do
   let raw ← IO.FS.readBinFile (← dataFile s!"epoch/{name}.ctx")
@@ -75,6 +96,7 @@ def run (name : String) : IO Unit := do
   if name == "epoch" then
     checkSparseFooterWrite raw setup
     checkVotePayments setup.bank
+    checkCreditUpdates setup.bank
   let rows ← IO.FS.lines (← dataFile s!"epoch/{name}.expected")
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")
   let mut b := setup.bank

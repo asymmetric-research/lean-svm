@@ -5,10 +5,9 @@ the four constraints, check that SlotBank.commit uses the effective limits. -/
 
 open Svm
 
-def schedule (warmup : Nat) : ByteArray :=
-  SlotBank.le 8 128 ++ SlotBank.le 8 128 ++ SlotBank.le 1 warmup ++
-    SlotBank.le 8 (if warmup = 0 then 0 else 2) ++
-    SlotBank.le 8 (if warmup = 0 then 0 else 96)
+def schedule (warmup : Nat) : EpochSchedule :=
+  { slotsPerEpoch := 128, leaderScheduleSlotOffset := 128, warmup := warmup != 0
+    firstNormalEpoch := if warmup = 0 then 0 else 2, firstNormalSlot := if warmup = 0 then 0 else 96 }
 
 def checkCase (v : Array Nat) : Bool := Id.run do
   let disabled := 2 ^ 64 - 1
