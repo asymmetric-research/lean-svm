@@ -30,7 +30,7 @@ theorem pushRegion_none (s : St) (bufOff sz reserved : Nat) (w direct : Bool) (h
 theorem run_regions (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool)
     (h : cfg.vasAdjust = false) :
     Post (fun sr => ∀ d ∈ sr.regions, d.account = none) (run cfg t instr v0) := by
-  unfold run
+  unfold run writeParameters
   dsimp only
   split
   · exact ⟨fun a ha => by cases ha⟩

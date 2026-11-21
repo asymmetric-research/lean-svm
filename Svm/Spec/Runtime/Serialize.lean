@@ -141,29 +141,32 @@ def writeAccount (cfg : SerializeCfg) (s : St) (i : Nat) (data : ByteArray) (isL
         { s with regionStart := s.regionStart + (bpfAlignOfU128 - alignPad) }
     (s, some metaIdx)
 
-/-- Shared driver for both ABIs. -/
-def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
+/-- The serializer compares the transaction-account index as a wire byte.
+Resolving a fresh account below still uses its full index. -/
+def indexByte (a : InstrAccount) : Fin 256 := Fin.ofNat 256 a.indexInTxn
+
+/-- The first earlier instruction position referring to the same index byte.
+`none` means this position gets a full account record. -/
+def duplicateOf (accounts : Array InstrAccount) (pos : Nat) (a : InstrAccount) : Option Nat :=
+  (accounts.toList.take pos).findIdx? fun earlier => indexByte earlier == indexByte a
+
+/-- Write account records and the instruction trailer for either ABI. -/
+def writeParameters (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) (programKey : Pubkey) :
     Except InstrError Serialized := do
   let n := instr.accounts.size
-  if n > maxInstrAccounts then throw .maxAccountsExceeded
-  let some programKey := t.programKey? instr | throw .unsupportedProgramId
   let mut s : St := {}
   let mut metas : Array AccMeta := Array.replicate n {}
   let mut preLens : Array Nat := Array.replicate n 0
-  -- First instruction account referring to each transaction account.
-  let mut firstSeen : Array (Option Nat) := Array.replicate 256 none
   s := s.push (u64le n)
   for i in [0:n] do
     let ia := instr.accounts[i]!
-    let key := ia.indexInTxn % 256
-    match firstSeen[key]! with
+    match duplicateOf instr.accounts i ia with
     | some first =>
       -- Duplicate: the index of the first occurrence.
       if v0 then s := s.push (ByteArray.mk #[UInt8.ofNat first])
       else s := s.push ((ByteArray.mk #[UInt8.ofNat first]) ++ zeros 7)
       metas := metas.set! i metas[first]!
     | none =>
-      firstSeen := firstSeen.set! key (some i)
       let some acc := t.accounts[ia.indexInTxn]? | throw .notEnoughAccountKeys
       let some k := t.keys[ia.indexInTxn]? | throw .notEnoughAccountKeys
       let canChange := (t.canDataBeChanged instr i).isOk
@@ -222,6 +225,13 @@ def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
   let lastSz := s.buf.size - s.regionStart
   s := s.pushRegion s.regionStart lastSz lastSz true none false
   return { buffer := s.buf, regions := s.regions, metas, preLens, instrDataAddr }
+
+/-- Check the instruction before writing its ABI image. -/
+def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
+    Except InstrError Serialized := do
+  if instr.accounts.size > maxInstrAccounts then throw .maxAccountsExceeded
+  let some programKey := t.programKey? instr | throw .unsupportedProgramId
+  writeParameters cfg t instr v0 programKey
 
 end Serialize
 
