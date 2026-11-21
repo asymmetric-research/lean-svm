@@ -15,6 +15,9 @@ address, so two vote accounts sharing one identity remain separate. The draw is 
 epoch number, so every validator computes the same schedule.  Each draw
 leads four consecutive slots.
 
+SIMD-0332 changes the shuffle for Turbine retransmission, not the leader
+schedule: this draw still uses ChaCha20.
+
 Not modelled: the geo-aware reordering of SIMD-0675
 (`geo_aware_leader_schedule`).
 -/

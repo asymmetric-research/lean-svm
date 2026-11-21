@@ -51,6 +51,10 @@ theorem VerifiedPackets.verifyPackets_eq {rs} (vs : VerifiedPackets rs) (start :
 
 end Wire
 
+/-- Input after ledger reconstruction. Chained-shred selection (SIMD-0313),
+32+32 FEC sets (SIMD-0317), parent handover markers (SIMD-0337) and chained
+block-ID validation (SIMD-0340) belong upstream of these signed packets.
+`blockhash` is the supplied PoH hash; it is not a shred Merkle root. -/
 structure WireBlock where
   packets : List ByteArray
   blockhash : ByteArray

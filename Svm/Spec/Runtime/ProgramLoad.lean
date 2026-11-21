@@ -10,6 +10,13 @@ import Svm.Spec.Runtime.LoaderState
 From an account to a verified VM program, for execution and for
 deployment.
 
+Core BPF programs (SIMD-0088) execute the ELF installed in the bank.
+This is how the model runs Address Lookup Table (SIMD-0128), Config
+(SIMD-0140), and Stake (SIMD-0196), including Stake's MoveStake and
+MoveLamports (SIMD-0148) and its v5 upgrade (SIMD-0490). The historical
+installation of those images is not replayed here. Likewise SIMD-0266
+changes the SPL Token binary, not SVM instruction dispatch.
+
 Models: Firedancer `fd_prog_info` and the program cache load
 (`src/flamenco/progcache`), `fd_deploy_program`
 (`src/flamenco/runtime/program/fd_bpf_loader_program.c`).

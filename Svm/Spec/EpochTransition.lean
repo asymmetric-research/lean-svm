@@ -144,6 +144,8 @@ def rollover (parent : SlotBank) : Except Gap SlotBank := do
     let active := (status s b.epoch rate es).effective
     amounts := amounts.insert k (amounts.getD k 0 + active)
     weights := weights.insert k (weights.getD k 0 + (status s rewarded rate es).effective)
+  -- SIMD-0525 scales the SIMD-0357 ticket with the effective slot duration;
+  -- 60M units at 400 ms gives the original 1.6 SOL.
   let vat := b.slotParams.maxBlockUnits * 80 / 3
   let vs ← readVotes b amounts vat
   let sorted := vs.toList.mergeSort fun x y => !Leaders.keyLt y.vote x.vote

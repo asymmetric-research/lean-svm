@@ -8,9 +8,12 @@ Models: Firedancer `fd_slot_params_lookup`, `feature_effective_slot`
 (`src/flamenco/runtime/fd_slot_params.c`) and `FD_SLOT_PARAMS_*`
 (`fd_slot_params.h`). Agave: `runtime/src/slot_params.rs`.
 
-Only the duration and the three cost limits are represented here. Genesis
-may specify a different duration but starts with the 400 ms cost limits.
-Reductions take effect at the start of the epoch after activation.
+SIMD-0207 raised the block limit from 48M to 50M; SIMD-0256 raised it to
+60M. This model starts with the latter baseline, not either historical
+activation. SIMD-0306 makes the writable-account limit 40% of that limit.
+Genesis may specify a different duration but starts with the 400 ms limits.
+Under SIMD-0525 a duration reduction and its budgets take effect at the
+start of the epoch after activation, not in the activation slot.
 -/
 
 namespace Svm

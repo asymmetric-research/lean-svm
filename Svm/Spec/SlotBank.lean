@@ -47,7 +47,8 @@ structure SlotBank where
   lamportsPerSignature : Nat
   /-- Total lamports in existence. -/
   capitalization : Nat
-  /-- Lattice hash of all accounts. -/
+  /-- SIMD-0215 accumulator of all live accounts, updated by `put`. This
+  is the full lattice value, not the SIMD-0220 digest used in snapshot hashes. -/
   lthash : ByteArray
   parentBankHash : ByteArray
   parentSignatureCount : Nat

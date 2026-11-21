@@ -1,7 +1,7 @@
 import Svm.Spec.Block
 
 /-!
-# The Alpenglow block footer
+# The Alpenglow block footer (SIMD-0326)
 
 A block ends with a footer: the producer's timestamp and up to two kinds of
 certificate, aggregate signatures by validators over earlier slots.
@@ -15,7 +15,10 @@ boundary inputs (`Footer`): which validators signed and their stake, the
 total stake and the epoch's reward budget, the leader's vote account, and
 the times attributed to the certified slots.  Not modelled: verification of
 the certificates and of the producer time bounds (a block that fails them
-is not part of the chain), and vote states other than V4.
+is not part of the chain), and vote states other than V4. SIMD-0384's
+consensus handoff is not replayed: the vote program reads the recorded
+migration slot. The pinned Firedancer `alpenglow` feature-map entry likewise
+explicitly excludes the Tower-to-Alpenglow migration itself.
 -/
 
 namespace Svm

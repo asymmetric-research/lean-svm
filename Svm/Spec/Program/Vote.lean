@@ -539,6 +539,8 @@ def genesisCertificateAddress : Option ByteArray :=
 /-- Firedancer `fd_alpenglow_migration_slot`: the slot stored in the genesis
 certificate account, if that account exists. -/
 def migrationSlot (account : Pubkey → Option Account) : Option Nat := do
+  -- SIMD-0384: the genesis certificate account supplies the migration slot;
+  -- activating the feature alone does not supply that evidence.
   let k ← Pubkey.ofBytes? (← genesisCertificateAddress)
   let a ← account k
   if a.lamports ≠ 0 && a.data.size ≥ 8 then some (loadLE a.data 0 8) else none

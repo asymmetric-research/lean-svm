@@ -98,8 +98,8 @@ def updateSlotHashes (b : SlotBank) : Option SlotBank := do
       storeLE d 0 (keep + 1) 8
   return b.putTracked Pubkey.sysvarSlotHashes (b.toppedUp { acc with data })
 
-/-- Firedancer `fd_sysvar_last_restart_slot_update`: written only when it
-changes. -/
+/-- SIMD-0047 (`fd_sysvar_last_restart_slot_update`): publish the latest
+hard-fork slot at or before this bank; write only when the value changes. -/
 def updateLastRestartSlot (b : SlotBank) : SlotBank :=
   let want := (b.hardForks.filter (·.1 ≤ b.slot)).foldl (fun m f => max m f.1) 0
   let have? := (b.account Pubkey.sysvarLastRestartSlot).bind fun a =>
@@ -296,7 +296,7 @@ def updateSlotHistory (b : SlotBank) : Option SlotBank :=
 def leader (b : SlotBank) : Option VoteStake :=
   Leaders.leaderAt b.leaderStakes b.epoch (b.slot - EpochSchedule.firstSlotOf b.epochSchedule b.epoch)
 
-/-- Firedancer `fd_runtime_validate_fee_collector`: before SIMD-0232 the
+/-- SIMD-0085 (`fd_runtime_validate_fee_collector`): before SIMD-0232 the
 leader's identity collects the fees, if it is a system account that the
 deposit leaves in a valid rent state. -/
 def depositToIdentity (b : SlotBank) (key : Pubkey) (fee : Nat) : Option SlotBank :=
@@ -347,7 +347,7 @@ def depositToDelegators (b : SlotBank) (vote : Pubkey) (fee : Nat) : Option Slot
     { a with lamports := a.lamports + fee
              data := storeLE a.data off pending 8 }
 
-/-- Firedancer `fd_runtime_settle_fees`: half of the signature fees is
+/-- SIMD-0096 (`fd_runtime_settle_fees`): half of the signature fees is
 burnt; the rest and the priority fees go to the leader.  What cannot be
 deposited is burnt too.  `none` if there is a reward but no leader can be
 determined. -/
@@ -376,7 +376,8 @@ def burnIncinerator (b : SlotBank) : SlotBank :=
   | some a => b.putTracked Pubkey.incinerator { a with lamports := 0 }
   | none => b
 
-/-- Firedancer `fd_hashes_hash_bank`, then `fd_hashes_apply_hard_forks`: a
+/-- SIMD-0215 / SIMD-0223: hash the accounts lattice value into the bank
+hash; there is no accounts delta hash. `fd_hashes_apply_hard_forks`: a
 slot that crosses hard forks (parent slot < fork slot ≤ slot) also hashes in
 how many restarts it crosses. -/
 def bankHash (b : SlotBank) (blockhash : ByteArray) : ByteArray :=
@@ -386,8 +387,9 @@ def bankHash (b : SlotBank) (blockhash : ByteArray) : ByteArray :=
     if b.parentSlot < s && s ≤ b.slot then n + c else n) % 2 ^ 64
   if crossed = 0 then h else Crypto.Sha256.hash (h ++ le 8 crossed)
 
-/-- Firedancer `fd_runtime_block_execute_finalize` without a block footer:
-the bank after the slot, and its bank hash. -/
+/-- Firedancer `fd_runtime_block_execute_finalize` without a block footer.
+Under SIMD-0175 there is no partitioned rent sweep at freeze, hence no
+unchanged rent accounts to write back (SIMD-0183). -/
 def finalize (b : SlotBank) (blockhash : ByteArray) : Option (SlotBank × ByteArray) := do
   let b := if b.slot ≠ 0 then b.updateRecentBlockhashes blockhash else b
   let b ← b.updateSlotHistory

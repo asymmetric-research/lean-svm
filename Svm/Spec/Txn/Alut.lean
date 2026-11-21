@@ -5,6 +5,8 @@ import Svm.Spec.Txn.Error
 # Address lookup tables
 
 A v0 transaction names further accounts by index into on-chain tables.
+SIMD-0128 moved *instructions that manage tables* to Core BPF. Resolving
+addresses during transaction admission remains a runtime operation.
 
 Models: Firedancer `fd_alut_interp_next`, `fd_alut_active_addresses_len`
 (`src/flamenco/runtime/fd_alut.h`),

@@ -1,6 +1,7 @@
 import Svm.Spec.SlotBank
 
-/-! The epoch's inflation budget, including slot-time changes. Integer
+/-! The epoch's inflation budget. SIMD-0525 accounts for each effective
+slot duration when converting elapsed slots to time. Integer
 inflation uses Firedancer's Q64 floors at each operation; the older path
 uses the same binary64 operations and rounding as `fd_rewards.c`. -/
 namespace Svm.Epoch
