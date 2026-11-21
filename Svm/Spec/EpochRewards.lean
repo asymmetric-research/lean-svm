@@ -3,8 +3,9 @@ import Svm.Spec.EpochInflation
 namespace Svm.Epoch
 open SlotBank (le)
 
-/-- SipHash-1-3 with zero keys over the 32-byte parent blockhash and stake
-address, exactly the two chunks fed to `fd_stake_rewards_insert`. -/
+/-- SIMD-0118 describes "seeding" SipHash with the parent blockhash.
+`fd_stake_rewards_init` uses zero SipHash keys and feeds the blockhash as
+the first 32 message bytes, followed by the stake address at insertion. -/
 def partition (hash : ByteArray) (key : Pubkey) (count : Nat) : Nat := Id.run do
   if count == 1 then return 0
   let rot (x n : UInt64) := (x <<< n) ||| (x >>> (64-n))

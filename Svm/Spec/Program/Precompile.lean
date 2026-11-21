@@ -17,6 +17,11 @@ signature verifies.  Programs then inspect the instruction through the
 instructions sysvar to learn what was signed.
 
 Errors are custom instruction errors (`PrecompileError`).
+
+SIMD-0152 calls for rejecting zero signatures. Firedancer
+`fd_precompiles.c` and Agave `precompiles/src/{ed25519,secp256k1}.rs`
+retain the historical empty-list success case for those two programs.
+The SIMD-0075 P-256 precompile has no such exception.
 -/
 
 namespace Svm.Precompile

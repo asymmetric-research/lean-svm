@@ -292,7 +292,8 @@ def translateAccounts (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
     let t := (← getCtx).txn
     let some acct := t.accounts[a.indexInTxn]? | fail (.instr .missingAccount)
     if acct.executable then
-      -- Executable accounts cannot change; only their size is billed.
+      -- SIMD-0162 retains this specific use of the executable bit: ignore
+      -- caller-side changes during CPI synchronization, but bill the data.
       charge (acct.data.size / cpiBytesPerUnit)
       continue
     let key := (t.keys[a.indexInTxn]?.map (·.bytes)).getD ByteArray.empty

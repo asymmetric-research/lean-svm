@@ -57,8 +57,8 @@ def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr :=
 
 /-- SIMD-0170: programs whose instructions get the small default compute allowance
 (Firedancer `get_program_kind` = builtin): the builtins that will not move
-to BPF.  The vote program is deliberately not among them
-(`bls_pubkey_management_in_vote_account`). -/
+to BPF. The SIMD's list includes Vote; since SIMD-0387, `get_program_kind`
+budgets Vote like a migrated program even though it still executes natively. -/
 def cheapBuiltins : List Pubkey :=
   [ Pubkey.systemProgram, Pubkey.computeBudgetProgram, Pubkey.bpfLoaderUpgradeable,
     Pubkey.bpfLoaderDeprecated, Pubkey.bpfLoader, Pubkey.loaderV4, Pubkey.secp256k1Precompile,

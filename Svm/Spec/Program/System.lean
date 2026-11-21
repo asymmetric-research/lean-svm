@@ -32,6 +32,7 @@ def rentExemptMinimum (rent : ByteArray) (dataLen : Nat) : Nat :=
   let lpb := loadLE rent 0 8
   let bits := loadLE rent 8 8
   let bytes := dataLen + accountStorageOverhead
+  -- SIMD-0194 sets the threshold to 1.0: the first branch needs no float conversion.
   if bits == 0x3ff0000000000000 then (bytes * lpb) % 2 ^ 64
   else if bits == 0x4000000000000000 then (2 * bytes * lpb) % 2 ^ 64
   else

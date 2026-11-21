@@ -46,8 +46,7 @@ def sha256 : Syscall := hashSyscall Crypto.Sha256.hash 32
 /-- `sol_keccak256`. -/
 def keccak256 : Syscall := hashSyscall Crypto.Keccak256.hash 32
 
-/-- `sol_sha512`. -/
--- SIMD-0512 hashes the concatenated input slices and writes a 64-byte digest.
+/-- SIMD-0512 `sol_sha512`: hash the concatenated input slices into a 64-byte digest. -/
 def sha512 : Syscall := hashSyscall Crypto.Sha512.hash 64
 
 end Svm.Sys
