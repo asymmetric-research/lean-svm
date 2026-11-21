@@ -1,7 +1,9 @@
 # Block replay benchmark
 
 How long the model takes to replay a mainnet block and arrive at its bank
-hash.  One thread, one block per process.
+hash.  One block per process; one thread on `--cpu` unless `--threads N
+--cpus LIST` lets the parallel signature checks and account hashing use more
+cores.
 
     python3 tools/bench/bench.py run --label "what changed" [--reps 3] [--perf]
     python3 tools/bench/bench.py report        # writes bench/report.html
