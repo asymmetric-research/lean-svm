@@ -17,12 +17,14 @@ structure Delegation where
   balance : Nat
   size : Nat
 
+/-- Decode the on-chain delegation. Both epochs are little-endian u64s;
+only `u64Max` denotes bootstrap activation or no scheduled deactivation. -/
 def delegation? (key : Pubkey) (a : Account) : Option Delegation := do
   let d := a.data
   guard (a.owner == Pubkey.stakeProgram && a.lamports != 0 && d.size ≥ 197 && loadLE d 0 4 == 2)
   let vote ← Pubkey.ofBytes? (d.extract 124 156)
-  let epoch (i : Nat) := let n := loadLE d i 8 % 65536; if n == 65535 then u64Max else n
-  return ⟨key, vote, loadLE d 156 8, epoch 164, epoch 172, loadLE d 188 8, a.lamports, d.size⟩
+  return ⟨key, vote, loadLE d 156 8, loadLE d 164 8, loadLE d 172 8,
+          loadLE d 188 8, a.lamports, d.size⟩
 
 structure Status where
   effective : Nat := 0

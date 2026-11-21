@@ -1,7 +1,7 @@
 import Svm.Harness.BlockTest
 
-/-! Exercise the actual BPF call across the block-dump → bank → transaction →
-VM boundary. The program returns the syscall result as its exit status. -/
+/-! Check stake epochs in serialized accounts and exercise `sol_get_epoch_stake`
+across the block-dump → bank → transaction → VM boundary. -/
 
 open Svm Svm.Harness
 
@@ -32,7 +32,23 @@ private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : 
     | _, _ => false
   unless ok do throw (IO.userError s!"key {key}, expected {want}, got {repr o.result}")
 
+private def checkDelegationEpochs : IO Unit := do
+  let stake := 37
+  let beforeEpochs := SlotBank.le 4 2 ++ SlotBank.zeros 152 ++ SlotBank.le 8 stake
+  for (activation, deactivation, effectiveAtZero) in
+      #[(65535, Epoch.u64Max, 0), (Epoch.u64Max, 65534, stake),
+        (65534, 65536, 0), (65536, 65535, 0), (2^48 + 1, 2^48 + 2, 0)] do
+    let data := beforeEpochs ++ SlotBank.le 8 activation ++ SlotBank.le 8 deactivation ++ SlotBank.zeros 20
+    let account := {emptyAccount with owner := Pubkey.stakeProgram, data, lamports := stake + 10000000}
+    let some s := Epoch.delegation? Pubkey.zero account | throw (IO.userError "stake account did not decode")
+    let actual := (Epoch.status s 0 0 #[]).effective
+    unless actual == effectiveAtZero do
+      throw (IO.userError s!"activation {activation}: effective stake at epoch 0 was {actual}, expected {effectiveAtZero}")
+    unless s.activation == activation && s.deactivation == deactivation do
+      throw (IO.userError s!"stake epochs {(activation, deactivation)} decoded as {(s.activation, s.deactivation)}")
+
 def run : IO Unit := do
+  checkDelegationEpochs
   -- PrevVoteAccount protobuf: address (field 1), stake (field 3).
   let row (key stake : UInt8) := ByteArray.mk #[10, 32, key] ++ SlotBank.zeros 31 ++ ⟨#[24, stake]⟩
   let stakes ← IO.ofExcept (readEpochStakes

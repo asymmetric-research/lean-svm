@@ -129,6 +129,12 @@ def run (bytes : ByteArray) : Except String Run := do
   let (input, out) ← fixture bytes
   (runFixtureCtx input out).mapError (Sum.elim id blockError)
 
+/-- `fd_block_harness.c` reports epochs from the `ushort` delegation cache,
+expanding its all-ones sentinel to `ULONG_MAX`, rather than reporting the account bytes. -/
+private def fixtureStakeEpoch (epoch : Nat) : Nat :=
+  let cached := UInt16.ofNat epoch
+  if cached == 0xffff then Epoch.u64Max else cached.toNat
+
 def check (bytes : ByteArray) : Except String (Array String) := do
   let (input, out) ← fixture bytes
   let r ← match runFixtureCtx input out with
@@ -151,8 +157,9 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   for row in ds do
     let some k := Pubkey.ofBytes? (row.bytes 1) | throw "bad stake delegation key"
     let some s := Epoch.delegation? k (o.bank.get k) | return errs.push s!"missing stake {hex k.bytes}"
-    if s.vote.bytes != row.bytes 2 || s.amount != row.nat 3 || s.activation != row.nat 4 ||
-        s.deactivation != row.nat 5 || s.observed != row.nat 6 ||
+    if s.vote.bytes != row.bytes 2 || s.amount != row.nat 3 ||
+        fixtureStakeEpoch s.activation != row.nat 4 || fixtureStakeEpoch s.deactivation != row.nat 5 ||
+        s.observed != row.nat 6 ||
         s.balance != row.nat 7 || s.size != row.nat 8 then
       errs := errs.push s!"stake delegation {hex k.bytes} differs"
   -- The leader schedule of the bank's epoch, as the harness summarizes it:
