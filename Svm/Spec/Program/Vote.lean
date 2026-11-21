@@ -247,7 +247,9 @@ def errActiveVoteAccountClose : U32 := 18
 
 /-! ## Tower rules -/
 
-/-- `VOTE_CREDITS_MAXIMUM_PER_SLOT`. -/
+/-- SIMD-0033's selected schedule says 8 credits within two slots. The
+deployed `VOTE_CREDITS_MAXIMUM_PER_SLOT` is 16 in both Firedancer
+(`fd_vote_program.h`) and Agave's `solana-vote-interface`; use 16 here. -/
 def maxCreditsPerSlot : Nat := 16
 /-- `VOTE_CREDITS_GRACE_SLOTS`. -/
 def creditsGraceSlots : Nat := 2
@@ -672,7 +674,7 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
     requireSigned keys s.authorizedWithdrawer
     storeState instr env { s with authorizedWithdrawer := authorized }
   | .voterWithBls blsKey proof =>
-    -- The new voter's BLS key comes with a proof of possession bound to
+    -- SIMD-0387: the new voter's BLS key comes with a proof of possession bound to
     -- this vote account.
     charge proofOfPossessionUnits
     let key ← keyAt instr 0
@@ -746,7 +748,7 @@ def withdraw (lamports : Nat) : M Unit := do
   if dst.lamports + lamports ≥ 2 ^ 64 then fail .arithmeticOverflow
   upd fun t => t.setLamports instr 1 (dst.lamports + lamports)
 
-/-- Tower votes other than `TowerSync` are refused once
+/-- SIMD-0138: tower votes other than `TowerSync` are refused once
 `deprecate_legacy_vote_ixs` is active or the chain migrated to Alpenglow. -/
 def rejectLegacyVotes : Bool :=
   env.features.active .deprecate_legacy_vote_ixs || env.alpenglowMigrated
@@ -804,6 +806,9 @@ def process : M Unit := do
       else { s with blockRevenueCollector := node }
     storeState instr env s
   | .updateCommission commission =>
+    -- SIMD-0079 exempted decreases from the half-epoch restriction.
+    -- SIMD-0249 supersedes the timing restriction: store the change now;
+    -- reward calculation selects the earlier epoch's commission.
     let _ ← sysvar env.sysvars.epochSchedule
     let _ ← sysvar env.sysvars.clock
     let s ← loadState instr
@@ -836,6 +841,7 @@ def process : M Unit := do
     authorize instr env voter kind (← signers instr) clock
   | .initializeAccountV2 => fail .invalidInstructionData
   | .updateCommissionBps bps kind =>
+    -- SIMD-0291 takes basis points directly; the legacy instruction above takes percent.
     if kind = 1 && !env.features.active .block_revenue_sharing then fail .invalidInstructionData
     let s ← loadState instr
     requireSigned (← signers instr) s.authorizedWithdrawer
@@ -843,6 +849,7 @@ def process : M Unit := do
       (if kind = 1 then { s with blockRevenueCommissionBps := bps }
        else { s with inflationRewardsCommissionBps := bps })
   | .updateCommissionCollector kind =>
+    -- SIMD-0232: choose the collector for this revenue stream independently.
     if !env.features.active .custom_commission_collector then fail .invalidInstructionData
     requireAccts instr 3
     let collectorKey ← keyAt instr 1

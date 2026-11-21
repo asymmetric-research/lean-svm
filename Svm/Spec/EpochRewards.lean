@@ -97,6 +97,7 @@ def calculate (b : SlotBank) (rewarded total : Nat) (ds : Array Delegation) (es 
   for s in ds do
     let st := status s rewarded (rateEpoch b) es
     let inactive := st.effective == 0 && st.activating == 0
+    -- SIMD-0599: exclude inactive delegations before constructing payout partitions.
     if b.features.active .remove_inactive_stakes && inactive then continue
     let adjust := !inactive && s.amount > s.balance-b.rentExempt s.size
     let weight := w.getD s.vote.bytes 0
@@ -122,9 +123,14 @@ def calculate (b : SlotBank) (rewarded total : Nat) (ds : Array Delegation) (es 
       if total == 0 || s.activation == rewarded then force := true
       if force then points := 0
       if points == 0 && !force && (inactive || obs == s.observed) then obs := s.observed
+      -- SIMD-0249: use the oldest applicable snapshot, falling forward if the vote is absent.
       let commission := min 10000 (if b.features.active .delay_commission_updates then
         (((oldestVote s.vote).orElse fun _ => olderVote s.vote).getD v).commission
         else v.commission)
+      -- SIMD-0291 specifies flooring both portions separately. Firedancer
+      -- `fd_vote_commission_split_preserve_lamports` and Agave
+      -- `commission_split_preserve_lamports` floor the staker's share and
+      -- give the remainder to the voter, so the split loses no lamports.
       let mine := points*(10000-commission)/10000
       voteReward := points-mine
       points := mine
@@ -133,7 +139,8 @@ def calculate (b : SlotBank) (rewarded total : Nat) (ds : Array Delegation) (es 
           votes := r.votes.insert s.vote.bytes (r.votes.getD s.vote.bytes 0 + voteReward)}
   return r
 
-/-- Resuming an active sysvar needs the epoch-credit and commission snapshots;
+/-- SIMD-0118 distributes one partition per block height, not per slot.
+Resuming an active sysvar needs the epoch-credit and commission snapshots;
 never derive them from a vote account after the boundary. -/
 def distribute (b : SlotBank) : Except Gap SlotBank := do
   let k := Pubkey.sysvarEpochRewards
@@ -167,6 +174,7 @@ def distribute (b : SlotBank) : Except Gap SlotBank := do
       let balance := a.lamports+row.inflation+row.blockFees
       if balance > u64Max then throw .partitionedRewards
       let amount := min u64Max (s.amount+row.inflation)
+      -- SIMD-0392: when rent rises the delegation cannot include the rent reserve.
       let adj := if b.features.active .relax_post_exec_min_balance_check then min amount (balance-b.rentExempt s.size) else amount
       let d := storeLE (storeLE a.data 156 adj 8) 188 row.credits 8
       let d := if adj == 0 && amount != 0 then storeLE d 172 (b.epoch-1) 8 else d

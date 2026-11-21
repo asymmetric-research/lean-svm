@@ -2,7 +2,7 @@ import Svm.Spec.Sbpf.Memory
 
 namespace Svm
 
-/-- The bincode `EpochRewards` account. Amounts are mathematical naturals;
+/-- The SIMD-0118 bincode `EpochRewards` account. Amounts are mathematical naturals;
 serialization writes their low 64 bits (128 for `totalPoints`). -/
 structure EpochRewardsSysvar where
   distributionStartHeight : Nat

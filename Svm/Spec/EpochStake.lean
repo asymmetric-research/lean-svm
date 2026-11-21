@@ -59,6 +59,8 @@ private def query (es : Array Entry) (epoch : Nat) : Option Entry := do
   guard (epoch ≤ first.epoch)
   es[first.epoch-epoch]?
 
+-- SIMD-0391: apply the warmup/cooldown rate in basis points with a
+-- saturating u128 numerator and a minimum increase/decrease of one lamport.
 private def allowance (epoch change portion cluster effective : Nat) : Nat :=
   let rate := if epoch ≥ change then 900 else 2500
   max 1 (min portion ((min (2^128-1) (portion*effective*rate)) / (cluster*10000)))
@@ -102,6 +104,8 @@ structure Payout where
   blockFees : Nat
 
 structure Inputs where
+  -- SIMD-0149 concerns the snapshot encoding. Replay consumes decoded stake
+  -- accounts and vote snapshots; it does not read or write bank snapshot archives.
   stakeKeys : Option (Array Pubkey) := none
   height : Option Nat := none
   t1 : Array Validator := #[]

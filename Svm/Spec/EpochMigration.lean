@@ -16,6 +16,7 @@ def migrate (b : SlotBank) (program buffer : Pubkey) (digest : Nat) (fromV2 : Bo
   let loader := Pubkey.bpfLoaderUpgradeable
   let some pd := (LoaderV3.programDataAddress loader program).bind Pubkey.ofBytes? | return b
   let da := b.get pd
+  -- SIMD-0444: a prefunded system-owned ProgramData destination need not be absent.
   if da.lamports != 0 && (!(fromV2 || b.features.active .relax_programdata_account_check_migration) ||
       da.owner != Pubkey.systemProgram) then return b
   let elf := src.data.extract 37 src.data.size

@@ -10,7 +10,7 @@ Agave / solana-sdk: `vote-interface/src/state` (`VoteStateVersions`,
 `VoteStateV4`), `programs/vote/src/vote_state/handler.rs`.
 
 A vote account holds a bincode `VoteStateVersions`.  The program reads
-every older version and converts it to the current one (V4) before
+every older version and converts it to the SIMD-0185 V4 layout before
 acting, and it only ever writes V4, so the model has a single state type:
 decoding performs the conversion and remembers which version was read.
 

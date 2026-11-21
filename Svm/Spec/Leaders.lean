@@ -10,7 +10,8 @@ Models: Firedancer `fd_epoch_leaders_new` (`src/flamenco/leaders/fd_leaders.c`),
 Agave: `leader-schedule/src/lib.rs` (`stake_weighted_slot_leaders`).
 
 The leaders of an epoch are drawn at random, in proportion to stake, from
-the vote accounts staked two epochs earlier.  The draw is seeded by the
+the vote accounts staked two epochs earlier. SIMD-0180 draws by vote
+address, so two vote accounts sharing one identity remain separate. The draw is seeded by the
 epoch number, so every validator computes the same schedule.  Each draw
 leads four consecutive slots.
 

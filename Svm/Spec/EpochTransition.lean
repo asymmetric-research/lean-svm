@@ -28,10 +28,13 @@ def restoreFeatures (bank : SlotBank) (activate : Bool) : Except Gap SlotBank :=
   b := {b with features := f}
   if !activate then return b
   let just := fun g => atSlot g == bank.slot
+  -- SIMD-0194: fold the old exemption threshold into the rate and publish 1.0.
   if just .deprecate_rent_exemption_threshold then
     let rate := ((UInt64.ofNat (loadLE b.rent 0 8)).toFloat * Float.ofBits (UInt64.ofNat (loadLE b.rent 8 8))).toUInt64
     let rent := ((le 8 rate.toNat ++ le 8 (1.0 : Float).toBits.toNat).push 50)
     b := ({b with rent}).setSysvar Pubkey.sysvarRent rent
+  -- SIMD-0437: each of the five reductions sets an absolute rate.
+  -- The separate 6960 reset is not a sixth reduction.
   for (gate,n) in #[(Feature.set_lamports_per_byte_to_6333,6333),(.set_lamports_per_byte_to_5080,5080),
       (.set_lamports_per_byte_to_2575,2575),(.set_lamports_per_byte_to_1322,1322),
       (.set_lamports_per_byte_to_696,696),(.set_lamports_per_byte_to_6960,6960)] do
@@ -47,6 +50,8 @@ def restoreFeatures (bank : SlotBank) (activate : Bool) : Except Gap SlotBank :=
       (.zk_elgamal_proof_program_enabled,Pubkey.zkElGamalProofProgram,"zk_elgamal_proof_program")] do
     if just gate then
       b := b.putTracked k {owner := Pubkey.nativeLoader, executable := true, lamports := max 1 (b.get k).lamports, data := name.toUTF8}
+  -- SIMD-0089: the feature program itself is installed via the SIMD-0088
+  -- Core BPF migration; restoring feature activation slots above is a bank operation.
   if f.active .migrate_feature_gate_program_to_core_bpf then
     b := migrate b Pubkey.featureProgram Pubkey.featureBuffer 0x31f88b89d328b48bfcd98cf2fc18fe2e9806d8132caae9d500c4f2ec334f5331 false
   if f.active .enshrine_slashing_program then
@@ -55,6 +60,8 @@ def restoreFeatures (bank : SlotBank) (activate : Bool) : Except Gap SlotBank :=
     b := migrate b Pubkey.associatedTokenProgram Pubkey.pataBuffer 0x4e008052b0a7ac695482474946700abe70e9cfd03d178aa8887b02674e7f7d9e true
   return b
 
+/-- SIMD-0357: require a BLS key and enough balance for rent plus the ticket;
+at the 2,000-validator cutoff, omit everyone tied with the 2,001st account. -/
 private def readVotes (b : SlotBank) (amounts : Weights) (vat : Nat) : Except Gap (Array Validator) := do
   let mut vs := #[]
   for (bytes,n) in amounts.entries do
@@ -94,6 +101,7 @@ def payVotes (bank : SlotBank) (vs : Array Validator) (votes : Weights) : VotePa
   let mut b := bank
   let mut credited := 0
   let mut distributed := 0
+  -- SIMD-0232 routes inflation commissions to collectors independently of block fees.
   let custom := b.features.active .custom_commission_collector
   let mut collectors : Weights := {}
   for v in vs do
@@ -145,6 +153,7 @@ def rollover (parent : SlotBank) : Except Gap SlotBank := do
   for v in vs do
     let a := b.get v.vote
     b := b.putTracked v.vote {a with lamports := a.lamports-vat}
+  -- SIMD-0357 sends the tickets deducted above to the incinerator.
   if !vs.isEmpty then b := b.putTracked Pubkey.incinerator {(b.get Pubkey.incinerator) with
     lamports := (b.get Pubkey.incinerator).lamports + vs.size*vat}
   let some ik := inflationAddress | throw .newEpoch
@@ -173,6 +182,9 @@ def rollover (parent : SlotBank) : Except Gap SlotBank := do
   let partitionCount := if b.epochSchedule.get! 16 != 0 && b.epoch < EpochSchedule.firstNormalEpoch b.epochSchedule then 1
     else max 1 (min ((r.payouts.size+stores-1)/stores) (EpochSchedule.slotsPerEpoch b.epochSchedule / 10))
   let some (hash,_) := b.blockhashQueue.back? | throw .newEpoch
+  -- SIMD-0118 describes total_points as a restart input. In the pinned
+  -- Alpenglow path `fd_rewards.c` initializes it to zero: distribution
+  -- uses the epoch's stored weights rather than that points denominator.
   let sysvar : EpochRewardsSysvar :=
     { distributionStartHeight := height+1, partitionCount, parentBlockhash := hash
       totalPoints := 0, totalRewards := total, distributedRewards := votePayments.distributed, active := true }
