@@ -80,7 +80,8 @@ def isWritableInMessage (tx : Txn) (idx : Nat) : Bool :=
 
 end Txn
 
-/-- Keys no transaction can write: builtin programs and sysvars
+/-- SIMD-0105: keys no transaction can write. This is the active reserved set
+for the model's mainnet baseline, rather than a history of additions. Builtin programs and sysvars
 (Firedancer's active and pending reserved key lists; all of them apply). -/
 def reservedKeys : List Pubkey :=
   [ Pubkey.bpfLoader, Pubkey.bpfLoaderDeprecated, Pubkey.bpfLoaderUpgradeable,

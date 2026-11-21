@@ -377,6 +377,8 @@ def execute (env : Env) (data : ByteArray) : M Unit := do
     requireAccts 2
     let authority ← keyAt 1
     createAccount 0 1 lamports space owner authority
+  -- SIMD-0312: the destination may already hold lamports; a funding
+  -- account is only needed when this instruction transfers lamports.
   | .createAccountAllowPrefund lamports space owner =>
     if !env.allowPrefund then throw .invalidInstructionData
     let fromIdx ← if lamports > 0 then do requireAccts 2; pure 1 else do requireAccts 1; pure 0

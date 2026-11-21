@@ -10,7 +10,7 @@ Models: Firedancer `fd_precompile_{ed25519,secp256k1,secp256r1}_verify`
 (`src/flamenco/runtime/program/fd_precompiles.c`).
 Agave: `solana-precompiles` (`ed25519`, `secp256k1`, `secp256r1`).
 
-A precompile instruction carries a list of offset records; each names where
+Under SIMD-0152 a precompile instruction carries a list of offset records; each names where
 a signature, a public key and a message are, possibly in the data of other
 instructions of the same transaction.  The instruction succeeds iff every
 signature verifies.  Programs then inspect the instruction through the
@@ -92,6 +92,7 @@ def secp256k1 (t : TxnCtx) (data : ByteArray) : Except InstrError Unit := do
     | some pk => (Crypto.Keccak256.hash pk).extract 12 32 = addr
     | none => false
 
+/-- SIMD-0075: one to eight P-256 signatures with compressed public keys and low S. -/
 def secp256r1 (t : TxnCtx) (data : ByteArray) : Except InstrError Unit := do
   if data.size < 16 then throw (.custom errInstrDataSize)
   let count := (data.get! 0).toNat

@@ -271,6 +271,8 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
   let unsupported : InstrOutcome := { txn := t, cu, result := .error .unsupportedProgramId }
   match t.programKey? instr, t.accounts[instr.programIdx]? with
   | some key, some prog =>
+    -- SIMD-0159 supersedes the pre-execution timing in SIMD-0152:
+    -- verification fails at this instruction, after admission and fee payment.
     if precompiles.contains key then
       { txn := t, cu, result := .ofExcept (Precompile.execute key t instr.data) }
     else

@@ -4,7 +4,9 @@ import Svm.Spec.Crypto.Ed25519Sig
 
 /-! Checked admission from the original packet. The two transaction layouts
 follow `fd_txn_parse_core` and `fd_txn_msg_sz` (legacy/v0 prefix signatures;
-v1 suffix signatures). Bank-dependent checks still run in `admitTxn`. -/
+SIMD-0385 v1 suffix signatures). The v1 signature covers the version byte,
+configuration, addresses and instructions; there are no lookup tables.
+Bank-dependent checks still run in `admitTxn`. -/
 
 namespace Svm.Wire
 open Bincode
@@ -27,9 +29,12 @@ private def readOld (n : Nat) : Read Txn := do
   let ru ← Rd.u8
   let keys ← vec 64 Rd.key
   let h ← take 32
+  -- SIMD-0160 limits top-level instructions at admission; the execution
+  -- trace limit (which includes CPIs) is a separate check.
   let instrs ← vec 64 do
     let p ← Rd.u8
     let accts ← field
+    -- SIMD-0406 counts references, including repeated indices, not distinct keys.
     guard (accts.size ≤ 255)
     return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← field : CompiledInstr }
   let lookups ← if version = .v0 then vec 127 do

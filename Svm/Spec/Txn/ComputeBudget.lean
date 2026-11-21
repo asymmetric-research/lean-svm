@@ -13,7 +13,8 @@ Models: Firedancer `fd_executor_compute_budget_program_execute_instructions`,
 Agave: `compute-budget-instruction`, `solana-fee`.
 
 Legacy and v0 transactions set their limits with compute budget
-instructions; v1 transactions carry them in a header field.
+instructions; SIMD-0385 v1 transactions carry them in the message header
+and specify a priority fee in lamports, not a price per CU.
 -/
 
 namespace Svm
@@ -54,7 +55,7 @@ def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr :=
     | 4 => if d.size < 5 then none else some (.setLoadedAccountsDataSizeLimit (loadLE d 1 4))
     | _ => none
 
-/-- Programs whose instructions get the small default compute allowance
+/-- SIMD-0170: programs whose instructions get the small default compute allowance
 (Firedancer `get_program_kind` = builtin): the builtins that will not move
 to BPF.  The vote program is deliberately not among them
 (`bls_pubkey_management_in_vote_account`). -/

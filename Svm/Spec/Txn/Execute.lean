@@ -173,7 +173,8 @@ def nonceUse (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bo
     | some nonceIdx =>
       if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.systemProgram then none
       else if ix.data.size < 4 || loadLE ix.data 0 4 ≠ 4 then none
-      -- The nonce account: writable, one of the static keys.
+       -- SIMD-0242: the nonce must be writable and statically named. A
+       -- lookup-table key cannot make a stale blockhash usable as a nonce.
       else if !writable.getD nonceIdx false || nonceIdx ≥ tx.staticKeys.size then none
       else match accounts[nonceIdx]? with
         | none => none
@@ -231,7 +232,7 @@ def programDataOf (a : Account) : Option Pubkey :=
     | some (.program pd) => some pd
     | _ => none
 
-/-- Firedancer `fd_executor_load_transaction_accounts`: the size of what
+/-- SIMD-0186 (`fd_executor_load_transaction_accounts`): the size of what
 the transaction loads, checked against its limit as it accumulates, and the
 existence of its programs.  On failure the size accumulated so far is
 returned as well. -/
@@ -261,6 +262,9 @@ def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Arra
       if !keys.contains pd && !counted.contains pd then
         let live := bank.account pd
         let extra :=
+          -- SIMD-0186 says a missing ProgramData account contributes zero.
+          -- Firedancer's later `loaderv3_programdata_size_floor` rule charges
+          -- the base plus at least the metadata size here, even when absent.
           if floor then
             transactionAccountBaseSize + max ((live.map (·.data.size)).getD 0) programdataMetadataSize
           else match live with
@@ -280,6 +284,7 @@ def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Arra
   for ix in tx.instrs do
     let some p := accounts[ix.programIdx]? | return (size, .error .programAccountNotFound)
     if p.lamports = 0 then return (size, .error .programAccountNotFound)
+    -- SIMD-0162 / SIMD-0186: validate the loader, not the executable bit.
     if p.owner ≠ Pubkey.nativeLoader && !bpfLoaders.contains p.owner && p.owner ≠ Pubkey.loaderV4 then
       return (size, .error .invalidProgramForExecution)
   return (size, .ok ())
@@ -424,6 +429,8 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
     let load := loadAccounts bank tx keys start.accounts budget.loadedAccountsDataSizeLimit
     match load.2 with
     | .error e =>
+      -- SIMD-0191: failed loading after fee payment is a fees-only outcome,
+      -- not an invalid block. SIMD-0186 determines the size to charge.
       let size :=
         if bank.features.active .define_ltds_fee_only_semantics then
           min load.1 budget.loadedAccountsDataSizeLimit

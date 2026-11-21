@@ -2,6 +2,7 @@ import Svm.Spec.Txn.Message
 import Svm.Spec.Crypto.Blake3
 
 /-! The bytes signed by a transaction, excluding the signatures themselves.
+SIMD-0385 puts the v1 configuration and all instruction headers in this message.
 The checked wire decoder establishes `tx.messageBytes = signedSlice` before
 any such `tx` is passed to execution or the status cache. -/
 

@@ -16,7 +16,8 @@ namespace Svm
 footer if it has one. -/
 structure Block where
   /-- Transactions in supplied ledger order. Under SIMD-0083, same-entry
-  account conflicts are legal; `executeBlockTxns` preserves their order.
+  account conflicts are legal; `executeBlockTxns` applies the earlier
+  transaction's writes before executing the later transaction.
   The flat list does not verify entry hashes or ticks. -/
   txns : List Txn
   blockhash : ByteArray
