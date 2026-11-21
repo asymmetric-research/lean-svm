@@ -28,11 +28,9 @@ namespace Svm
 program cache record and `fd_vm_init`). -/
 def Elf.Loaded.toProgram (l : Elf.Loaded) (f : FeatureSet) (deploy : Bool := false) : Program :=
   let keys := (registeredSyscalls f deploy).map symbolKey
-  let dests : Array Bool := l.calldests.foldl (init := Array.replicate l.textCnt false)
-    fun a pc => if pc < l.textCnt then a.set! pc true else a
   { version := l.version, text := l.textWords, entryPc := l.entryPc
     textOff := if l.version.lowerRodataVaddr then 0 else l.textOff
-    isCalldest := fun pc => dests.getD pc false
+    isCalldest := fun pc => pc < l.textCnt && l.calldests.contains pc
     isSyscall := fun k => keys.contains (UInt32.ofNat k.toNat)
     vasAdjust := f.active .virtual_address_space_adjustments }
 
