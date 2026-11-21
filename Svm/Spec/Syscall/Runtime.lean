@@ -18,7 +18,9 @@ def returnDataMax : Nat := 1024
 /-- Checks shared by the typed sysvar getters, in Firedancer's order:
 charge, reject the deprecated loader, reject an output pointer into the
 input region when `syscall_parameter_address_restrictions` is active, then
-translate the output. -/
+translate the output. SIMD-0459 describes a stack/heap range; Firedancer
+`fd_vm_syscall_runtime.c` and Agave `syscalls/src/sysvar.rs` check the
+input-region upper bound here and leave lower addresses to normal translation. -/
 def sysvarOut (out align sz cost : Nat) (isSlice : Bool := false) : SysM (Option Loc) := do
   charge cost
   let ctx ← getCtx
@@ -52,7 +54,7 @@ def getRent : Syscall := fun out _ _ _ _ => do
   writeSlice l (b.extract 0 17 ++ zeros 7)
   setR0 0
 
-/-- `sol_get_last_restart_slot`. -/
+/-- SIMD-0047: copy the cached last restart slot as a little-endian u64. -/
 def getLastRestartSlot : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 8 (sysvarBaseCost + 8)
   let some b := (← getCtx).sysvars.lastRestartSlot | fail (.instr .unsupportedSysvar)
@@ -73,7 +75,7 @@ def getEpochRewards : Syscall := fun out _ _ _ _ => do
   writeBytes l (b.extract 0 EpochRewardsSysvar.byteSize ++ zeros (96 - EpochRewardsSysvar.byteSize))
   setR0 0
 
-/-- `sol_get_epoch_stake`: total stake for a null address, else the stake
+/-- SIMD-0133 `sol_get_epoch_stake`: total stake for a null address, else the stake
 of the given vote account. -/
 def getEpochStake : Syscall := fun vaddr _ _ _ _ => do
   let key ← if vaddr = 0 then do
@@ -87,7 +89,7 @@ def getEpochStake : Syscall := fun vaddr _ _ _ _ => do
   let some stake := (← getCtx).epochStakes.get? key | throw (.gap .epochStake)
   setR0 stake
 
-/-- `sol_get_sysvar`: copy `sz` bytes at `offset` of a sysvar's account
+/-- SIMD-0127 `sol_get_sysvar`: copy `sz` bytes at `offset` of a sysvar's account
 data.  Returns 2 for an unknown or absent sysvar, 1 if the range is out of
 bounds. -/
 def getSysvar : Syscall := fun idVaddr out offset sz _ => do

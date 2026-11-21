@@ -3,7 +3,7 @@ import Svm.Spec.Crypto.ZkRange
 import Svm.Spec.Runtime.Invoke
 import Svm.Spec.Features
 
-/-! Native ZK ElGamal proof program. Mirrors `fd_zk_elgamal_proof_program.c`
+/-! SIMD-0153: native ZK ElGamal proof program. Mirrors `fd_zk_elgamal_proof_program.c`
 at the Firedancer pin, including its five-byte proof-account ABI, optional
 context-state output and error/compute-charge order. -/
 namespace Svm.ZkElGamal

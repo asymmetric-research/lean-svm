@@ -13,9 +13,10 @@ Agave: `syscalls/src/lib.rs` (`SyscallCurvePointValidation`,
 `SyscallCurveGroupOps`, `SyscallCurveMultiscalarMultiplication`).
 
 Group arithmetic on Curve25519, in its Edwards form and as the Ristretto
-group.  Invalid points or scalars are reported in `r0` (1), not as errors.
+group. Invalid points or scalars are reported in `r0` (1); SIMD-0137
+requires unsupported curve or operation selectors to abort instead.
 
-The same operations on the BLS12-381 groups `G1` and `G2`, with point
+SIMD-0388 adds operations on the BLS12-381 groups `G1` and `G2`, with point
 decompression and the pairing (`sol_curve_decompress`,
 `sol_curve_pairing_map`).
 

@@ -8,9 +8,10 @@ Models: Firedancer `fd_vm_syscall_sol_poseidon`
 (`src/flamenco/vm/syscall/fd_vm_syscall_crypto.c`).
 Agave: `syscalls/src/lib.rs` (`SyscallPoseidon`).
 
-Hashes up to 12 values of 32 bytes, each a canonical element of the BN254
+SIMD-0359 requires exactly 32 bytes per input; shorter encodings of the
+same integer are not padded. Hashes up to 12 values, each a canonical element of the BN254
 scalar field, in big or little endian.  Bad values are reported in `r0`
-(1); bad parameters are errors.
+(1) under SIMD-0129; bad parameters are errors.
 -/
 
 namespace Svm.Sys

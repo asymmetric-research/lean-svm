@@ -13,8 +13,9 @@ Agave: `syscalls/src/lib.rs` (`SyscallAltBn128`,
 
 Addition and scalar multiplication in `G1` and `G2`, the pairing check,
 and point compression, in the encodings of EIP-196/197 (big endian) and of
-arkworks (little endian, selected by bit 7 of the operation).  Invalid
-input is reported in `r0` (1), not as an error.
+arkworks (SIMD-0284 little endian, selected by bit 7 of the operation).
+SIMD-0129 reports invalid curve input in `r0` (1); a bad memory address
+still faults the syscall.
 
 Mainnet baseline: `alt_bn128_little_endian` and
 `enable_alt_bn128_g2_syscalls` are assumed active.
@@ -124,16 +125,16 @@ def g1Add (input : ByteArray) (be : Bool) : Option ByteArray := do
   let b ← g1 (buf.extract 64 128) be
   return g1Bytes (Crypto.Bn254.g1Add a b) be
 
-/-- Firedancer `fd_bn254_g1_scalar_mul_syscall`: the scalar is any 256-bit
-number. -/
+/-- SIMD-0222: the G1 multiplication input is at most 96 bytes (not 128).
+The SIMD-0284 little-endian encoding requires all 96 bytes. -/
 def g1Mul (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size > 96 || (!be && input.size ≠ 96) then none
   let buf := pad input 96
   let a ← g1 (buf.extract 0 64) be
   return g1Bytes (Crypto.Bn254.g1Mul (toNat (buf.extract 64 96) be) a) be
 
-/-- Firedancer `fd_bn254_g2_add_syscall`: the points need only be on the
-twist. -/
+/-- SIMD-0302: G2 addition only checks the twist equation; scalar
+multiplication below also checks subgroup membership. -/
 def g2Add (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 256 then none
   let a ← g2OnCurveOnly (input.extract 0 128) be
@@ -146,7 +147,8 @@ def g2Mul (input : ByteArray) (be : Bool) : Option ByteArray := do
   let a ← g2 (input.extract 0 128) be
   return g2Bytes (Crypto.Bn254.g2Mul (toNat (input.extract 128 160) be) a) be
 
-/-- Firedancer `fd_bn254_pairing_is_one_syscall`: 1 if the product of the
+/-- SIMD-0334: only whole 192-byte pairs may be passed.
+`fd_bn254_pairing_is_one_syscall`: 1 if the product of the
 pairings of the (G1, G2) pairs is one, else 0, as a 256-bit number. -/
 def pairing (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size % 192 ≠ 0 then none
