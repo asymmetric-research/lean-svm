@@ -44,3 +44,7 @@ binary, on CPU 2. Median wire admission fell from 0.91 to 0.20 s on the
 446-transaction block and from 2.32 to 0.51 s on the 1,106-transaction
 block. The sum of median block times fell from 15.25 to 11.82 s; all
 18 bank hashes matched.
+
+The [post-Ed25519 performance study](profiles/20261121-post-ed25519/README.md)
+compares fresh-process replay, reuse of verified programs, and continuous
+replay through an epoch boundary, with hardware counters and checked A/B runs.

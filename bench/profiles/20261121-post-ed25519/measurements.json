@@ -1,0 +1,2977 @@
+{
+  "method": {
+    "commit": "75a30888ef699f5cfcc331279cfa62d5188dea4f",
+    "host": "9i",
+    "cpu": "Intel(R) Core(TM) Ultra 9 185H",
+    "kernel": "7.0.0-43-generic",
+    "toolchain": "leanprover/lean4-nightly:nightly-2026-11-17",
+    "core": 2,
+    "smt_sibling": 1,
+    "driver": "intel_pstate",
+    "governor": "powersave",
+    "epp": "performance",
+    "threads": 1,
+    "perf_version": "perf version 7.0.14",
+    "perf_event_paranoid": 1,
+    "official_timing_repetitions": 7,
+    "pmu_repetitions": 3,
+    "timing_json": "bench/results/20261121T123354Z_post-ed25519-perf-baseline.json",
+    "sample_event": "cpu_core/cycles/u",
+    "sampling": "719 Hz LBR; user-mode, whole process; not wall-clock phase attribution",
+    "tool_binary_sha256": {
+      "stock": "6e4aba17ef65939cdbbc07c063b87ae685ed41beaeaf6e34fb656a6995e5c021",
+      "probe": "51a2fb52b11310458ff4b63d3492f843c409829aa64bb7f7c3fbfcfec564b6ca",
+      "cold": "3f190c71c9f844f7967520337d246b9ae0d86a0bbaaf6013dca237dcdacf4868",
+      "vm": "f605b90014b09e3f54b00c51af06bd757c5b1ee570f3bb4d52966346df52045d",
+      "epoch": "b2928c6dc38c41e689ffc8914cad02eeef8160d3eaaa604e83f2b857d82ee7fa",
+      "epoch_profiled_repeat": "55ce09f5f5c087487a1c8ade4bb73b6deb678eb60bd730f1acc8ea5de5527201",
+      "reward_index": "81e4085c6dc928c69d3778355086051103a8bf08a4269e34988ff3c3fd7ab8f9"
+    },
+    "holdout_sha256": {
+      "block-459695102.blockctx": "02c4a479fe8905f86b2c948504b7b848e59485d1c74cd179571545babbd240d9",
+      "block-459695102.footer": "3b2c7fc43e79eb9f411ce304bfa616612a9cf052d63dac65d52be429655df45b",
+      "block-459695102.wire": "16e5a844228cc97fdb6660f7e5d390514a8b5245fd7108f57096d1d892234bbe"
+    },
+    "scope": "official 3 hash-pinned blocks; additional known redeployment holdout 459695102, recovered and signature-checked sidecar; 4 local signed epoch-chain captures",
+    "epoch_inputs_sha256": {
+      "block-461375999.blockctx": "61d6e8e009fd72f7e093fa54cb8a9df39d402398f61fe273520cf6efb0d50d75",
+      "block-461375999.footer": "b02b7d0b5871fd6fc9455d02064903ceb77e9f75c86f9924a306337428bff172",
+      "block-461375999.wire": "e664d2b559fb2de357f91932f34685e9ff2ebd18c399ca8762f602be0e434e4c",
+      "block-461376000.blockctx": "9d6980a582e6e7673e46eca9103fe5013c99e46653dd6acebc692791c5568250",
+      "block-461376000.footer": "8897f01193d512450808cb75dda08bad0bf196475f3ca649de49cf3ce47701d7",
+      "block-461376000.wire": "b62fb6a1fc508513b4a89ee73e54300de8e449ff72b40171173ad0f1b25496f0",
+      "block-461376001.blockctx": "c35dd4daa2da727fc3b1c873c454b8a38f51e1805d6d8dd035723c40269d83a2",
+      "block-461376001.footer": "6e72709982672fb8b16d7b8601e734d7517592a7eb0b00ca55292f0240004da3",
+      "block-461376001.wire": "1ed7932af29b1f1f8dbd3182a434ad013b9b9e0e4666668890cb95e79f456693",
+      "block-461376002.blockctx": "47502c1767030bb518c8dfde35accef1433282bc771ff9d0ea9f62789389693d",
+      "block-461376002.footer": "fe0a8176431263ab2e0395d586a36402d253850e917c5c47b7791b5160938a0c",
+      "block-461376002.wire": "0d98a63f6ef0cedb210b1c118a418c024723a2743bc2050669776450e63f9ef9"
+    },
+    "counter_coverage_pct": 100,
+    "cold_variants": {
+      "base": "baseline",
+      "cold": "single-decode.patch",
+      "vm": "vm-inline.patch"
+    },
+    "cross_block_target_metrics": "Both target runs in one process after the same different primer block, in alternating order. borrow_ns included in total; shared_candidates counts transferred thunks, not forced images/hits.",
+    "counter_scope": "Whole process, task-clock in milliseconds; PMU events user-mode",
+    "comparison": "Cold controls span a noisier interval than the seven-run baseline; compare variants within experiment only."
+  },
+  "baseline": {
+    "459690635": {
+      "block": "typical-635",
+      "txns": 446,
+      "phase_medians_ns": {
+        "parse": 108762222,
+        "verify": 205447953,
+        "prepare": 971074,
+        "execute": 3513489191,
+        "commit": 960858739,
+        "footer": 204020970,
+        "finalize": 16867363
+      },
+      "total_ns": [
+        5244582285,
+        5031553728,
+        4969331563,
+        5027055378,
+        4979043174,
+        5008957813,
+        4961654281
+      ],
+      "stat_counts": [
+        {
+          "task-clock": 5298.46,
+          "context-switches": 55,
+          "cpu-migrations": 0,
+          "page-faults": 14892,
+          "cycles": 24288998310,
+          "instructions": 81764545812,
+          "branches": 19133292372,
+          "branch-misses": 51547868,
+          "cache-references": 263384928,
+          "cache-misses": 88741041
+        },
+        {
+          "task-clock": 5295.55,
+          "context-switches": 57,
+          "cpu-migrations": 0,
+          "page-faults": 12932,
+          "cycles": 24304822861,
+          "instructions": 81764509165,
+          "branches": 19133283991,
+          "branch-misses": 51537890,
+          "cache-references": 263428504,
+          "cache-misses": 90516650
+        },
+        {
+          "task-clock": 5285.09,
+          "context-switches": 52,
+          "cpu-migrations": 0,
+          "page-faults": 12863,
+          "cycles": 24261609537,
+          "instructions": 81764516476,
+          "branches": 19133284764,
+          "branch-misses": 51478644,
+          "cache-references": 263284273,
+          "cache-misses": 88803230
+        }
+      ],
+      "stat_timed_phase_totals_ns": [
+        4962251598,
+        4964237323,
+        4953036982
+      ],
+      "median_hw": {
+        "ipc": 3.366320206722432,
+        "branch_misprediction_pct": 0.2693624890752817,
+        "cache_misses_per_kinst": 1.0860851849599826
+      },
+      "top10_transaction_fraction": 0.31888903726283857
+    },
+    "459690636": {
+      "block": "empty-636",
+      "txns": 0,
+      "phase_medians_ns": {
+        "parse": 6710470,
+        "verify": 5138,
+        "prepare": 956922,
+        "execute": 0,
+        "commit": 0,
+        "footer": 137644981,
+        "finalize": 5352061
+      },
+      "total_ns": [
+        150294386,
+        150892699,
+        150747730,
+        150741190,
+        150648611,
+        150325969,
+        150459142
+      ],
+      "stat_counts": [
+        {
+          "task-clock": 201.71,
+          "context-switches": 6,
+          "cpu-migrations": 0,
+          "page-faults": 375,
+          "cycles": 942992169,
+          "instructions": 3658767790,
+          "branches": 878317736,
+          "branch-misses": 1617891,
+          "cache-references": 596262,
+          "cache-misses": 158486
+        },
+        {
+          "task-clock": 201.66,
+          "context-switches": 4,
+          "cpu-migrations": 0,
+          "page-faults": 373,
+          "cycles": 945120881,
+          "instructions": 3658767780,
+          "branches": 878317726,
+          "branch-misses": 1609694,
+          "cache-references": 600905,
+          "cache-misses": 146030
+        },
+        {
+          "task-clock": 201.24,
+          "context-switches": 7,
+          "cpu-migrations": 0,
+          "page-faults": 371,
+          "cycles": 942175366,
+          "instructions": 3658764887,
+          "branches": 878317137,
+          "branch-misses": 1608996,
+          "cache-references": 618419,
+          "cache-misses": 147258
+        }
+      ],
+      "stat_timed_phase_totals_ns": [
+        150264476,
+        150225227,
+        150250481
+      ],
+      "median_hw": {
+        "ipc": 3.879955645739832,
+        "branch_misprediction_pct": 0.1832701256447146,
+        "cache_misses_per_kinst": 0.04024800842580077
+      },
+      "top10_transaction_fraction": null
+    },
+    "459691084": {
+      "block": "heavy-1084",
+      "txns": 1106,
+      "phase_medians_ns": {
+        "parse": 123228958,
+        "verify": 510758131,
+        "prepare": 989453,
+        "execute": 4532949953,
+        "commit": 718515716,
+        "footer": 204583237,
+        "finalize": 17232912
+      },
+      "total_ns": [
+        6261743367,
+        6273545603,
+        6148352201,
+        6112501925,
+        6099614842,
+        6088645577,
+        6109019615
+      ],
+      "stat_counts": [
+        {
+          "task-clock": 6432.13,
+          "context-switches": 66,
+          "cpu-migrations": 0,
+          "page-faults": 22334,
+          "cycles": 29600158927,
+          "instructions": 95200667777,
+          "branches": 21424060511,
+          "branch-misses": 63476612,
+          "cache-references": 409350652,
+          "cache-misses": 118074318
+        },
+        {
+          "task-clock": 6439.68,
+          "context-switches": 68,
+          "cpu-migrations": 0,
+          "page-faults": 22731,
+          "cycles": 29643298004,
+          "instructions": 95200656040,
+          "branches": 21424058704,
+          "branch-misses": 63423573,
+          "cache-references": 408952860,
+          "cache-misses": 120845302
+        },
+        {
+          "task-clock": 6451.94,
+          "context-switches": 63,
+          "cpu-migrations": 0,
+          "page-faults": 21385,
+          "cycles": 29687621918,
+          "instructions": 95200621518,
+          "branches": 21424052682,
+          "branch-misses": 63506934,
+          "cache-references": 408511416,
+          "cache-misses": 122285032
+        }
+      ],
+      "stat_timed_phase_totals_ns": [
+        6079466155,
+        6085514416,
+        6098053405
+      ],
+      "median_hw": {
+        "ipc": 3.211540633135822,
+        "branch_misprediction_pct": 0.29628656046508306,
+        "cache_misses_per_kinst": 1.2693746768848422
+      },
+      "top10_transaction_fraction": 0.1908520469274648
+    }
+  },
+  "profiles": {
+    "459690635": {
+      "samples": 3780,
+      "cycles": 24391959520,
+      "depth_median": 14.0,
+      "empty_stacks": 0,
+      "inclusive": {
+        "image preparation + decoded table": 29.48,
+        "VM step": 19.67,
+        "lattice hash": 17.43,
+        "BLAKE3": 19.23,
+        "CPI incl. callees": 18.29,
+        "wire / Ed25519": 4.82,
+        "byte copies": 6.09,
+        "allocator/refcount leaves": 25.14
+      },
+      "distinct": {
+        "other": 31.91,
+        "wire / Ed25519": 4.82,
+        "hash": 20.52,
+        "image preparation": 29.48,
+        "VM step": 13.27
+      },
+      "self_top": {
+        "__memmove_avx_unaligned_erms": 6.09,
+        "lean_dec_ref_cold": 5.99,
+        "mi_free": 5.91,
+        "lean_alloc_small_object_core": 5.66,
+        "lp_svm_Svm_Crypto_Blake3_round": 5.6,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 3.48,
+        "lp_svm_Svm_stepPrepared___at___00Svm_runPreparedFuel_spec__0": 3.45,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Crypto_Blake3_permute_spec__0": 3.24,
+        "lp_svm_Svm_decode": 3.11,
+        "lp_svm_Svm_execFast": 2.74,
+        "lp_svm_List_foldl___at___00Svm_Crypto_Blake3_blockWords_spec__0": 2.59,
+        "lp_svm_Svm_Exec_Field25519_Limbs_mul": 2.11
+      },
+      "copy_callers": {
+        "lp_svm___private_Svm_Exec_Runtime_0__Svm_Exec_bpfBody": 1.73,
+        "lp_svm_Svm_Harness_Pb_decode_go": 1.14,
+        "lp_svm_Svm_Sys_writeBytes": 0.86,
+        "lp_svm_Svm_storeLE": 0.51,
+        "lp_svm_Svm_Serialize_St_push": 0.48,
+        "lp_svm_Svm_Exec_Loader_loadProgram": 0.38,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Serialized_inputRegions_spec__0": 0.35,
+        "lp_svm_Svm_writeWord": 0.24
+      }
+    },
+    "459690636": {
+      "samples": 151,
+      "cycles": 946431111,
+      "depth_median": 8,
+      "empty_stacks": 0,
+      "inclusive": {
+        "image preparation + decoded table": 0.0,
+        "VM step": 0.0,
+        "lattice hash": 53.52,
+        "BLAKE3": 50.73,
+        "CPI incl. callees": 0.0,
+        "wire / Ed25519": 0.0,
+        "byte copies": 1.28,
+        "allocator/refcount leaves": 14.48
+      },
+      "distinct": {
+        "other": 45.79,
+        "hash": 54.21
+      },
+      "self_top": {
+        "lp_svm_Svm_Crypto_Blake3_round": 18.02,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Crypto_Blake3_permute_spec__0": 7.66,
+        "lp_svm_List_foldl___at___00Svm_Crypto_Blake3_blockWords_spec__0": 7.65,
+        "mi_free": 4.14,
+        "__gmpn_sbpi1_div_qr": 4.07,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 3.37,
+        "mi_malloc": 2.79,
+        "lean_array_push": 2.77,
+        "lp_svm_List_foldl___at___00Svm_LtHash_lanes_spec__0": 2.09,
+        "lean_dec_ref_cold": 2.09,
+        "lean_apply_2": 2.09,
+        "__gmpn_tdiv_qr": 2.08
+      },
+      "copy_callers": {
+        "lp_svm_Svm_Harness_Pb_decode_go": 1.28
+      }
+    },
+    "459691084": {
+      "samples": 4600,
+      "cycles": 29702947989,
+      "depth_median": 12.0,
+      "empty_stacks": 0,
+      "inclusive": {
+        "image preparation + decoded table": 24.33,
+        "VM step": 24.34,
+        "lattice hash": 10.58,
+        "BLAKE3": 9.77,
+        "CPI incl. callees": 20.05,
+        "wire / Ed25519": 9.04,
+        "byte copies": 8.21,
+        "allocator/refcount leaves": 27.23
+      },
+      "distinct": {
+        "other": 36.33,
+        "wire / Ed25519": 9.04,
+        "hash": 11.35,
+        "image preparation": 24.33,
+        "VM step": 18.95
+      },
+      "self_top": {
+        "__memmove_avx_unaligned_erms": 8.21,
+        "mi_free": 6.74,
+        "lean_alloc_small_object_core": 6.26,
+        "lean_dec_ref_cold": 6.01,
+        "lp_svm_Svm_stepPrepared___at___00Svm_runPreparedFuel_spec__0": 4.75,
+        "lp_svm_Svm_Exec_Field25519_Limbs_mul": 4.35,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 4.08,
+        "lp_svm_Svm_execFast": 3.93,
+        "lp_svm_Svm_Crypto_Blake3_round": 2.82,
+        "lp_svm_Svm_decode": 1.96,
+        "l_List_elem___at___00Lean_Meta_Occurrences_contains_spec__0": 1.95,
+        "lean_mk_array": 1.88
+      },
+      "copy_callers": {
+        "lp_svm___private_Svm_Exec_Runtime_0__Svm_Exec_bpfBody": 2.89,
+        "lp_svm_Svm_Sys_writeBytes": 1.16,
+        "lp_svm_Svm_storeLE": 0.99,
+        "lp_svm_Svm_Harness_Pb_decode_go": 0.93,
+        "lp_svm_Svm_Serialize_St_push": 0.57,
+        "lp_svm_Svm_writeWord": 0.52,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Serialized_inputRegions_spec__0": 0.37,
+        "lp_svm_Svm_Exec_Loader_loadProgram": 0.15
+      }
+    }
+  },
+  "cross_block_reuse_pairs": [
+    {
+      "primer": 459691084,
+      "target": 459690635,
+      "order": "cw",
+      "rep": 1,
+      "states": {
+        "primer": {
+          "borrow_ns": 378,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6682257633,
+          "phases_ns": {
+            "parse": 124271070,
+            "verify": 514267639,
+            "prepare": 955994,
+            "execute": 5094278982,
+            "commit": 727044557,
+            "footer": 204252580,
+            "finalize": 17186811
+          }
+        },
+        "cold": {
+          "borrow_ns": 241,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 6228045232,
+          "phases_ns": {
+            "parse": 280692367,
+            "verify": 206379548,
+            "prepare": 944827,
+            "execute": 4543850666,
+            "commit": 972848239,
+            "footer": 206337378,
+            "finalize": 16992207
+          }
+        },
+        "warm": {
+          "borrow_ns": 16994874,
+          "shared_candidates": 160,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4224561660,
+          "phases_ns": {
+            "parse": 106366409,
+            "verify": 204887136,
+            "prepare": 928021,
+            "execute": 2698069352,
+            "commit": 988681731,
+            "footer": 208769082,
+            "finalize": 16859929
+          }
+        }
+      }
+    },
+    {
+      "primer": 459690635,
+      "target": 459690636,
+      "order": "wc",
+      "rep": 1,
+      "states": {
+        "primer": {
+          "borrow_ns": 93,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4934539572,
+          "phases_ns": {
+            "parse": 110039260,
+            "verify": 204339625,
+            "prepare": 983347,
+            "execute": 3430424130,
+            "commit": 966873666,
+            "footer": 204926099,
+            "finalize": 16953445
+          }
+        },
+        "warm": {
+          "borrow_ns": 7446,
+          "shared_candidates": 0,
+          "slot": 459690636,
+          "bank_hash_ok": true,
+          "txns": 0,
+          "total_ns": 151234582,
+          "phases_ns": {
+            "parse": 6537124,
+            "verify": 3333,
+            "prepare": 939169,
+            "execute": 0,
+            "commit": 0,
+            "footer": 138612009,
+            "finalize": 5142947
+          }
+        },
+        "cold": {
+          "borrow_ns": 80,
+          "shared_candidates": 0,
+          "slot": 459690636,
+          "bank_hash_ok": true,
+          "txns": 0,
+          "total_ns": 150661503,
+          "phases_ns": {
+            "parse": 6964124,
+            "verify": 3493,
+            "prepare": 958156,
+            "execute": 0,
+            "commit": 0,
+            "footer": 137554312,
+            "finalize": 5181418
+          }
+        }
+      }
+    },
+    {
+      "primer": 459690635,
+      "target": 459691084,
+      "order": "cw",
+      "rep": 1,
+      "states": {
+        "primer": {
+          "borrow_ns": 272,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4917374640,
+          "phases_ns": {
+            "parse": 110932563,
+            "verify": 206802297,
+            "prepare": 994081,
+            "execute": 3409765371,
+            "commit": 966711376,
+            "footer": 205096639,
+            "finalize": 17072313
+          }
+        },
+        "cold": {
+          "borrow_ns": 374,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6842153785,
+          "phases_ns": {
+            "parse": 135810257,
+            "verify": 530108271,
+            "prepare": 924896,
+            "execute": 5221648924,
+            "commit": 728883759,
+            "footer": 207876014,
+            "finalize": 16901664
+          }
+        },
+        "warm": {
+          "borrow_ns": 16947647,
+          "shared_candidates": 160,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 5357482421,
+          "phases_ns": {
+            "parse": 143766209,
+            "verify": 554393144,
+            "prepare": 938012,
+            "execute": 3698955450,
+            "commit": 737167975,
+            "footer": 205247591,
+            "finalize": 17014040
+          }
+        }
+      }
+    },
+    {
+      "primer": 459691084,
+      "target": 459695102,
+      "order": "wc",
+      "rep": 1,
+      "states": {
+        "primer": {
+          "borrow_ns": 217,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 5971173354,
+          "phases_ns": {
+            "parse": 120871988,
+            "verify": 513887545,
+            "prepare": 972610,
+            "execute": 4390968417,
+            "commit": 720419068,
+            "footer": 206704154,
+            "finalize": 17349572
+          }
+        },
+        "warm": {
+          "borrow_ns": 12462522,
+          "shared_candidates": 130,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 4675700886,
+          "phases_ns": {
+            "parse": 97234940,
+            "verify": 217299980,
+            "prepare": 939514,
+            "execute": 3510377593,
+            "commit": 621622692,
+            "footer": 207664881,
+            "finalize": 20561286
+          }
+        },
+        "cold": {
+          "borrow_ns": 138,
+          "shared_candidates": 0,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 5752072405,
+          "phases_ns": {
+            "parse": 74892552,
+            "verify": 212039707,
+            "prepare": 943703,
+            "execute": 4616595419,
+            "commit": 619614174,
+            "footer": 207471508,
+            "finalize": 20515342
+          }
+        }
+      }
+    },
+    {
+      "primer": 459691084,
+      "target": 459690635,
+      "order": "wc",
+      "rep": 2,
+      "states": {
+        "primer": {
+          "borrow_ns": 272,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6002425562,
+          "phases_ns": {
+            "parse": 123338822,
+            "verify": 515134108,
+            "prepare": 998586,
+            "execute": 4421333297,
+            "commit": 719334510,
+            "footer": 205083894,
+            "finalize": 17202345
+          }
+        },
+        "warm": {
+          "borrow_ns": 17119562,
+          "shared_candidates": 160,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4169998908,
+          "phases_ns": {
+            "parse": 122576017,
+            "verify": 205668988,
+            "prepare": 972649,
+            "execute": 2653568563,
+            "commit": 965919974,
+            "footer": 204508350,
+            "finalize": 16784367
+          }
+        },
+        "cold": {
+          "borrow_ns": 125,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 5197399045,
+          "phases_ns": {
+            "parse": 86104979,
+            "verify": 204767237,
+            "prepare": 951263,
+            "execute": 3717764372,
+            "commit": 967223486,
+            "footer": 203643228,
+            "finalize": 16944480
+          }
+        }
+      }
+    },
+    {
+      "primer": 459690635,
+      "target": 459691084,
+      "order": "wc",
+      "rep": 2,
+      "states": {
+        "primer": {
+          "borrow_ns": 311,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4912237763,
+          "phases_ns": {
+            "parse": 109165085,
+            "verify": 205591441,
+            "prepare": 951725,
+            "execute": 3411412990,
+            "commit": 965008431,
+            "footer": 203324881,
+            "finalize": 16783210
+          }
+        },
+        "warm": {
+          "borrow_ns": 17786778,
+          "shared_candidates": 160,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 5328336806,
+          "phases_ns": {
+            "parse": 153650844,
+            "verify": 521229090,
+            "prepare": 981037,
+            "execute": 3698224172,
+            "commit": 732124867,
+            "footer": 205148003,
+            "finalize": 16978793
+          }
+        },
+        "cold": {
+          "borrow_ns": 272,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6075483486,
+          "phases_ns": {
+            "parse": 129191211,
+            "verify": 529619379,
+            "prepare": 991983,
+            "execute": 4462105901,
+            "commit": 731432378,
+            "footer": 205184320,
+            "finalize": 16958314
+          }
+        }
+      }
+    },
+    {
+      "primer": 459691084,
+      "target": 459695102,
+      "order": "cw",
+      "rep": 2,
+      "states": {
+        "primer": {
+          "borrow_ns": 124,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6021628322,
+          "phases_ns": {
+            "parse": 120731810,
+            "verify": 512799667,
+            "prepare": 944366,
+            "execute": 4436496688,
+            "commit": 725264582,
+            "footer": 208025896,
+            "finalize": 17365313
+          }
+        },
+        "cold": {
+          "borrow_ns": 275,
+          "shared_candidates": 0,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 5663353676,
+          "phases_ns": {
+            "parse": 89884532,
+            "verify": 218979804,
+            "prepare": 979516,
+            "execute": 4509222826,
+            "commit": 620485549,
+            "footer": 205977268,
+            "finalize": 17824181
+          }
+        },
+        "warm": {
+          "borrow_ns": 12669325,
+          "shared_candidates": 130,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 4657623623,
+          "phases_ns": {
+            "parse": 83295124,
+            "verify": 209654063,
+            "prepare": 1011348,
+            "execute": 3519149175,
+            "commit": 622725211,
+            "footer": 203850605,
+            "finalize": 17938097
+          }
+        }
+      }
+    },
+    {
+      "primer": 459691084,
+      "target": 459690635,
+      "order": "cw",
+      "rep": 3,
+      "states": {
+        "primer": {
+          "borrow_ns": 130,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6023356730,
+          "phases_ns": {
+            "parse": 121311686,
+            "verify": 513470428,
+            "prepare": 936802,
+            "execute": 4445330211,
+            "commit": 719640481,
+            "footer": 205483072,
+            "finalize": 17184050
+          }
+        },
+        "cold": {
+          "borrow_ns": 229,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4954286360,
+          "phases_ns": {
+            "parse": 104377339,
+            "verify": 205673597,
+            "prepare": 944871,
+            "execute": 3454176745,
+            "commit": 967179725,
+            "footer": 205085199,
+            "finalize": 16848884
+          }
+        },
+        "warm": {
+          "borrow_ns": 16938636,
+          "shared_candidates": 160,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 4260122594,
+          "phases_ns": {
+            "parse": 104437274,
+            "verify": 206700172,
+            "prepare": 932158,
+            "execute": 2745639869,
+            "commit": 976626617,
+            "footer": 208448609,
+            "finalize": 17337895
+          }
+        }
+      }
+    },
+    {
+      "primer": 459690635,
+      "target": 459691084,
+      "order": "cw",
+      "rep": 3,
+      "states": {
+        "primer": {
+          "borrow_ns": 196,
+          "shared_candidates": 0,
+          "slot": 459690635,
+          "bank_hash_ok": true,
+          "txns": 446,
+          "total_ns": 5076762244,
+          "phases_ns": {
+            "parse": 113407926,
+            "verify": 208268816,
+            "prepare": 969644,
+            "execute": 3546710575,
+            "commit": 983527920,
+            "footer": 206603128,
+            "finalize": 17274235
+          }
+        },
+        "cold": {
+          "borrow_ns": 521,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 7414646030,
+          "phases_ns": {
+            "parse": 153376438,
+            "verify": 530108394,
+            "prepare": 972582,
+            "execute": 5693520020,
+            "commit": 791325590,
+            "footer": 227553737,
+            "finalize": 17789269
+          }
+        },
+        "warm": {
+          "borrow_ns": 20426700,
+          "shared_candidates": 160,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 5922331066,
+          "phases_ns": {
+            "parse": 167069917,
+            "verify": 573255854,
+            "prepare": 1138871,
+            "execute": 4139917550,
+            "commit": 805535257,
+            "footer": 217559720,
+            "finalize": 17853897
+          }
+        }
+      }
+    },
+    {
+      "primer": 459691084,
+      "target": 459695102,
+      "order": "wc",
+      "rep": 3,
+      "states": {
+        "primer": {
+          "borrow_ns": 337,
+          "shared_candidates": 0,
+          "slot": 459691084,
+          "bank_hash_ok": true,
+          "txns": 1106,
+          "total_ns": 6538976151,
+          "phases_ns": {
+            "parse": 129689717,
+            "verify": 542533823,
+            "prepare": 992794,
+            "execute": 4850449890,
+            "commit": 772957787,
+            "footer": 223885255,
+            "finalize": 18466885
+          }
+        },
+        "warm": {
+          "borrow_ns": 13040027,
+          "shared_candidates": 130,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 5174341762,
+          "phases_ns": {
+            "parse": 121835480,
+            "verify": 240761367,
+            "prepare": 1645303,
+            "execute": 3898166020,
+            "commit": 672259028,
+            "footer": 217764700,
+            "finalize": 21909864
+          }
+        },
+        "cold": {
+          "borrow_ns": 271,
+          "shared_candidates": 0,
+          "slot": 459695102,
+          "bank_hash_ok": true,
+          "txns": 456,
+          "total_ns": 6294966305,
+          "phases_ns": {
+            "parse": 106747963,
+            "verify": 230077985,
+            "prepare": 1005493,
+            "execute": 5036162557,
+            "commit": 676967556,
+            "footer": 222371605,
+            "finalize": 21633146
+          }
+        }
+      }
+    }
+  ],
+  "cold_variant_replays": [
+    {
+      "rep": 1,
+      "variant": "base",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6994367327,
+      "phases_ns": {
+        "parse": 127283057,
+        "verify": 340709245,
+        "prepare": 1430371,
+        "execute": 4882890486,
+        "commit": 1401403220,
+        "footer": 223322327,
+        "finalize": 17328621
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "cold",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6570140376,
+      "phases_ns": {
+        "parse": 118890317,
+        "verify": 279306985,
+        "prepare": 1423377,
+        "execute": 4390081885,
+        "commit": 1424508479,
+        "footer": 334722382,
+        "finalize": 21206951
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "vm",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6243910726,
+      "phases_ns": {
+        "parse": 124500521,
+        "verify": 290076985,
+        "prepare": 1313464,
+        "execute": 4342556990,
+        "commit": 1243661716,
+        "footer": 220745720,
+        "finalize": 21055330
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "base",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 167292930,
+      "phases_ns": {
+        "parse": 7522603,
+        "verify": 5394,
+        "prepare": 1022073,
+        "execute": 0,
+        "commit": 0,
+        "footer": 153040947,
+        "finalize": 5701913
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "vm",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 166950099,
+      "phases_ns": {
+        "parse": 7997594,
+        "verify": 8624,
+        "prepare": 1449534,
+        "execute": 0,
+        "commit": 0,
+        "footer": 151679010,
+        "finalize": 5815337
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "cold",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 171697028,
+      "phases_ns": {
+        "parse": 7356124,
+        "verify": 4120,
+        "prepare": 1024419,
+        "execute": 0,
+        "commit": 0,
+        "footer": 157580072,
+        "finalize": 5732293
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6548237659,
+      "phases_ns": {
+        "parse": 129092389,
+        "verify": 613590859,
+        "prepare": 1296523,
+        "execute": 4708992401,
+        "commit": 845944081,
+        "footer": 230074207,
+        "finalize": 19247199
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "base",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7366037001,
+      "phases_ns": {
+        "parse": 123677176,
+        "verify": 550075264,
+        "prepare": 1263491,
+        "execute": 5549124089,
+        "commit": 854740822,
+        "footer": 267294365,
+        "finalize": 19861794
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6981765306,
+      "phases_ns": {
+        "parse": 128523382,
+        "verify": 625292755,
+        "prepare": 1043182,
+        "execute": 5135708984,
+        "commit": 832489018,
+        "footer": 239847692,
+        "finalize": 18860293
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 6121403954,
+      "phases_ns": {
+        "parse": 94202447,
+        "verify": 264398057,
+        "prepare": 1084766,
+        "execute": 4773127945,
+        "commit": 734089095,
+        "footer": 233704176,
+        "finalize": 20797468
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 7316735462,
+      "phases_ns": {
+        "parse": 96333701,
+        "verify": 268206508,
+        "prepare": 1087082,
+        "execute": 5836774504,
+        "commit": 800620356,
+        "footer": 287222577,
+        "finalize": 26490734
+      }
+    },
+    {
+      "rep": 1,
+      "variant": "base",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 8269939518,
+      "phases_ns": {
+        "parse": 103474861,
+        "verify": 254239801,
+        "prepare": 1143575,
+        "execute": 6723841068,
+        "commit": 858035579,
+        "footer": 293735241,
+        "finalize": 35469393
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 300361013,
+      "phases_ns": {
+        "parse": 10400997,
+        "verify": 7575,
+        "prepare": 1916706,
+        "execute": 0,
+        "commit": 0,
+        "footer": 277376730,
+        "finalize": 10659005
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "base",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 272183504,
+      "phases_ns": {
+        "parse": 12846381,
+        "verify": 8284,
+        "prepare": 2094454,
+        "execute": 0,
+        "commit": 0,
+        "footer": 246011396,
+        "finalize": 11222989
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 283779039,
+      "phases_ns": {
+        "parse": 9312091,
+        "verify": 6393,
+        "prepare": 1705683,
+        "execute": 0,
+        "commit": 0,
+        "footer": 261806137,
+        "finalize": 10948735
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 8551487079,
+      "phases_ns": {
+        "parse": 184263082,
+        "verify": 908030957,
+        "prepare": 1625139,
+        "execute": 5924659113,
+        "commit": 1077708546,
+        "footer": 424776899,
+        "finalize": 30423343
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7896838998,
+      "phases_ns": {
+        "parse": 154560613,
+        "verify": 737789098,
+        "prepare": 1402951,
+        "execute": 5764863731,
+        "commit": 938726120,
+        "footer": 278442093,
+        "finalize": 21054392
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "base",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 8020783346,
+      "phases_ns": {
+        "parse": 131340431,
+        "verify": 602045802,
+        "prepare": 1103049,
+        "execute": 6008695251,
+        "commit": 967064772,
+        "footer": 286391459,
+        "finalize": 24142582
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 7286847427,
+      "phases_ns": {
+        "parse": 98717480,
+        "verify": 262556377,
+        "prepare": 1311435,
+        "execute": 5844819256,
+        "commit": 770079738,
+        "footer": 285659805,
+        "finalize": 23703336
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "base",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 7857991907,
+      "phases_ns": {
+        "parse": 105290428,
+        "verify": 279377438,
+        "prepare": 1376994,
+        "execute": 6391816039,
+        "commit": 821411346,
+        "footer": 239026139,
+        "finalize": 19693523
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 6877040635,
+      "phases_ns": {
+        "parse": 104125888,
+        "verify": 289386296,
+        "prepare": 1247321,
+        "execute": 5340397111,
+        "commit": 837910892,
+        "footer": 277375159,
+        "finalize": 26597968
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "base",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6752312293,
+      "phases_ns": {
+        "parse": 114593464,
+        "verify": 264091247,
+        "prepare": 1190411,
+        "execute": 4792033932,
+        "commit": 1349803039,
+        "footer": 210777632,
+        "finalize": 19822568
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "vm",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5686352348,
+      "phases_ns": {
+        "parse": 118142250,
+        "verify": 238565536,
+        "prepare": 1395785,
+        "execute": 3966284996,
+        "commit": 1118677645,
+        "footer": 219075210,
+        "finalize": 24210926
+      }
+    },
+    {
+      "rep": 2,
+      "variant": "cold",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5125883128,
+      "phases_ns": {
+        "parse": 109138424,
+        "verify": 215796238,
+        "prepare": 1243139,
+        "execute": 3448916157,
+        "commit": 1097778512,
+        "footer": 232888593,
+        "finalize": 20122065
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6843137642,
+      "phases_ns": {
+        "parse": 130344179,
+        "verify": 536412890,
+        "prepare": 1053628,
+        "execute": 5054781445,
+        "commit": 824391045,
+        "footer": 275693780,
+        "finalize": 20460675
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "base",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7341235344,
+      "phases_ns": {
+        "parse": 137385162,
+        "verify": 763041220,
+        "prepare": 1357065,
+        "execute": 5349577479,
+        "commit": 850270511,
+        "footer": 222357454,
+        "finalize": 17246453
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6299898735,
+      "phases_ns": {
+        "parse": 125536649,
+        "verify": 556102067,
+        "prepare": 1146204,
+        "execute": 4521502062,
+        "commit": 844644546,
+        "footer": 230452490,
+        "finalize": 20514717
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 6514859715,
+      "phases_ns": {
+        "parse": 99543646,
+        "verify": 236739533,
+        "prepare": 1110503,
+        "execute": 5199259918,
+        "commit": 723089354,
+        "footer": 235571299,
+        "finalize": 19545462
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 6239209862,
+      "phases_ns": {
+        "parse": 92421159,
+        "verify": 229790779,
+        "prepare": 1012504,
+        "execute": 4837811426,
+        "commit": 731092680,
+        "footer": 322213638,
+        "finalize": 24867676
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "base",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459695102,
+      "bank_hash_ok": true,
+      "txns": 456,
+      "total_ns": 7769112627,
+      "phases_ns": {
+        "parse": 103195078,
+        "verify": 279919344,
+        "prepare": 1239394,
+        "execute": 6182631876,
+        "commit": 889916543,
+        "footer": 293168730,
+        "finalize": 19041662
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5706784296,
+      "phases_ns": {
+        "parse": 109535503,
+        "verify": 224847954,
+        "prepare": 1302538,
+        "execute": 3917423221,
+        "commit": 1184606071,
+        "footer": 248445523,
+        "finalize": 20623486
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "base",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 7034671521,
+      "phases_ns": {
+        "parse": 121716191,
+        "verify": 245732032,
+        "prepare": 1174406,
+        "execute": 4948432157,
+        "commit": 1437004800,
+        "footer": 258025187,
+        "finalize": 22586748
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "base",
+        "vm"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6168992512,
+      "phases_ns": {
+        "parse": 114934056,
+        "verify": 260096249,
+        "prepare": 1201108,
+        "execute": 4314551743,
+        "commit": 1226309527,
+        "footer": 233889414,
+        "finalize": 18010415
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 162957190,
+      "phases_ns": {
+        "parse": 7303102,
+        "verify": 4580,
+        "prepare": 1066229,
+        "execute": 0,
+        "commit": 0,
+        "footer": 148782924,
+        "finalize": 5800355
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 184244194,
+      "phases_ns": {
+        "parse": 7134064,
+        "verify": 4560,
+        "prepare": 1035943,
+        "execute": 0,
+        "commit": 0,
+        "footer": 169955526,
+        "finalize": 6114101
+      }
+    },
+    {
+      "rep": 3,
+      "variant": "base",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 164385652,
+      "phases_ns": {
+        "parse": 8966415,
+        "verify": 5107,
+        "prepare": 1267341,
+        "execute": 0,
+        "commit": 0,
+        "footer": 148783434,
+        "finalize": 5363355
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "cold",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5917611084,
+      "phases_ns": {
+        "parse": 115978797,
+        "verify": 235158192,
+        "prepare": 1091149,
+        "execute": 4045485012,
+        "commit": 1220814131,
+        "footer": 277253098,
+        "finalize": 21830705
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "vm",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6774612534,
+      "phases_ns": {
+        "parse": 129255708,
+        "verify": 247925432,
+        "prepare": 1917604,
+        "execute": 4725678755,
+        "commit": 1350816557,
+        "footer": 295721108,
+        "finalize": 23297370
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "base",
+      "order": [
+        "cold",
+        "vm",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5842967499,
+      "phases_ns": {
+        "parse": 117321503,
+        "verify": 264583215,
+        "prepare": 1024160,
+        "execute": 4076404405,
+        "commit": 1140785710,
+        "footer": 224629086,
+        "finalize": 18219420
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 162820278,
+      "phases_ns": {
+        "parse": 7241598,
+        "verify": 4657,
+        "prepare": 1206266,
+        "execute": 0,
+        "commit": 0,
+        "footer": 148683886,
+        "finalize": 5683871
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "base",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 167689086,
+      "phases_ns": {
+        "parse": 7015886,
+        "verify": 4720,
+        "prepare": 1036337,
+        "execute": 0,
+        "commit": 0,
+        "footer": 153867400,
+        "finalize": 5764743
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 164474293,
+      "phases_ns": {
+        "parse": 7625742,
+        "verify": 4389,
+        "prepare": 1095247,
+        "execute": 0,
+        "commit": 0,
+        "footer": 149822499,
+        "finalize": 5926416
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7082902846,
+      "phases_ns": {
+        "parse": 123263464,
+        "verify": 562669421,
+        "prepare": 992022,
+        "execute": 5272200862,
+        "commit": 867448224,
+        "footer": 236167774,
+        "finalize": 20161079
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7657561065,
+      "phases_ns": {
+        "parse": 123802250,
+        "verify": 542408628,
+        "prepare": 1030992,
+        "execute": 5666850272,
+        "commit": 1058619499,
+        "footer": 244446640,
+        "finalize": 20402784
+      }
+    },
+    {
+      "rep": 4,
+      "variant": "base",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7085920422,
+      "phases_ns": {
+        "parse": 123777502,
+        "verify": 576854069,
+        "prepare": 1074581,
+        "execute": 5259753638,
+        "commit": 840626323,
+        "footer": 261184002,
+        "finalize": 22650307
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6168966951,
+      "phases_ns": {
+        "parse": 127243188,
+        "verify": 279144148,
+        "prepare": 1425806,
+        "execute": 4285275671,
+        "commit": 1198473386,
+        "footer": 256469642,
+        "finalize": 20935110
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "base",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6014536811,
+      "phases_ns": {
+        "parse": 123704692,
+        "verify": 248910798,
+        "prepare": 1075239,
+        "execute": 4202261630,
+        "commit": 1171526395,
+        "footer": 247589307,
+        "finalize": 19468750
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "base",
+        "cold"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5657273857,
+      "phases_ns": {
+        "parse": 130545614,
+        "verify": 286249746,
+        "prepare": 1431012,
+        "execute": 3773244962,
+        "commit": 1205235370,
+        "footer": 240064734,
+        "finalize": 20502419
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 182347193,
+      "phases_ns": {
+        "parse": 8304004,
+        "verify": 5042,
+        "prepare": 1451277,
+        "execute": 0,
+        "commit": 0,
+        "footer": 166471372,
+        "finalize": 6115498
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 182701558,
+      "phases_ns": {
+        "parse": 7883875,
+        "verify": 5831,
+        "prepare": 1071490,
+        "execute": 0,
+        "commit": 0,
+        "footer": 167027240,
+        "finalize": 6713122
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "base",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 175434780,
+      "phases_ns": {
+        "parse": 7344071,
+        "verify": 6448,
+        "prepare": 1003739,
+        "execute": 0,
+        "commit": 0,
+        "footer": 160555202,
+        "finalize": 6525320
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "base",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6967865143,
+      "phases_ns": {
+        "parse": 138158176,
+        "verify": 602087538,
+        "prepare": 1123125,
+        "execute": 5171285344,
+        "commit": 826902700,
+        "footer": 211049608,
+        "finalize": 17258652
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "cold",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 5845617054,
+      "phases_ns": {
+        "parse": 132773305,
+        "verify": 515598683,
+        "prepare": 967442,
+        "execute": 4218702519,
+        "commit": 748107141,
+        "footer": 211729004,
+        "finalize": 17738960
+      }
+    },
+    {
+      "rep": 5,
+      "variant": "vm",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6195224791,
+      "phases_ns": {
+        "parse": 132634314,
+        "verify": 519385262,
+        "prepare": 1058889,
+        "execute": 4578944621,
+        "commit": 737751112,
+        "footer": 208038152,
+        "finalize": 17412441
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "base",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 152597871,
+      "phases_ns": {
+        "parse": 6758244,
+        "verify": 5595,
+        "prepare": 973629,
+        "execute": 0,
+        "commit": 0,
+        "footer": 139390594,
+        "finalize": 5469809
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "cold",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 154940498,
+      "phases_ns": {
+        "parse": 6606543,
+        "verify": 4722,
+        "prepare": 996966,
+        "execute": 0,
+        "commit": 0,
+        "footer": 141858421,
+        "finalize": 5473846
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "vm",
+      "order": [
+        "base",
+        "cold",
+        "vm"
+      ],
+      "slot": 459690636,
+      "bank_hash_ok": true,
+      "txns": 0,
+      "total_ns": 153661176,
+      "phases_ns": {
+        "parse": 6863437,
+        "verify": 5122,
+        "prepare": 1005191,
+        "execute": 0,
+        "commit": 0,
+        "footer": 140302990,
+        "finalize": 5484436
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "base",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 9206262551,
+      "phases_ns": {
+        "parse": 169213118,
+        "verify": 1820842535,
+        "prepare": 1488216,
+        "execute": 5968656900,
+        "commit": 940911810,
+        "footer": 282917729,
+        "finalize": 22232243
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "vm",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 7632077288,
+      "phases_ns": {
+        "parse": 142841009,
+        "verify": 619176376,
+        "prepare": 1271635,
+        "execute": 5694379481,
+        "commit": 916917175,
+        "footer": 237665485,
+        "finalize": 19826127
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "cold",
+      "order": [
+        "base",
+        "vm",
+        "cold"
+      ],
+      "slot": 459691084,
+      "bank_hash_ok": true,
+      "txns": 1106,
+      "total_ns": 6824396646,
+      "phases_ns": {
+        "parse": 137064968,
+        "verify": 604782558,
+        "prepare": 1157613,
+        "execute": 4913290609,
+        "commit": 891383059,
+        "footer": 257016348,
+        "finalize": 19701491
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "vm",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5882617241,
+      "phases_ns": {
+        "parse": 121997216,
+        "verify": 254436871,
+        "prepare": 1183907,
+        "execute": 4098961869,
+        "commit": 1143495787,
+        "footer": 242531736,
+        "finalize": 20009855
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "cold",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 5449836725,
+      "phases_ns": {
+        "parse": 122444884,
+        "verify": 240693130,
+        "prepare": 1136531,
+        "execute": 3646972038,
+        "commit": 1173409895,
+        "footer": 246207766,
+        "finalize": 18972481
+      }
+    },
+    {
+      "rep": 6,
+      "variant": "base",
+      "order": [
+        "vm",
+        "cold",
+        "base"
+      ],
+      "slot": 459690635,
+      "bank_hash_ok": true,
+      "txns": 446,
+      "total_ns": 6214759388,
+      "phases_ns": {
+        "parse": 124704028,
+        "verify": 263578680,
+        "prepare": 1263449,
+        "execute": 4364843093,
+        "commit": 1194613630,
+        "footer": 245305919,
+        "finalize": 20450589
+      }
+    }
+  ],
+  "cold_variant_pmu": [
+    {
+      "slot": 459690635,
+      "variant": "base",
+      "counts": {
+        "cpu_core/instructions/u": 81764187855,
+        "cpu_core/cycles/u": 24523071058,
+        "task-clock": 6072.33
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459690635,
+      "variant": "cold",
+      "counts": {
+        "cpu_core/instructions/u": 74470450609,
+        "cpu_core/cycles/u": 22765624059,
+        "task-clock": 5672.18
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459690635,
+      "variant": "vm",
+      "counts": {
+        "cpu_core/instructions/u": 80566228470,
+        "cpu_core/cycles/u": 24310387353,
+        "task-clock": 6170.16
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459691084,
+      "variant": "base",
+      "counts": {
+        "cpu_core/instructions/u": 95201242636,
+        "cpu_core/cycles/u": 30056376346,
+        "task-clock": 7629.23
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459691084,
+      "variant": "cold",
+      "counts": {
+        "cpu_core/instructions/u": 87749912921,
+        "cpu_core/cycles/u": 28124278741,
+        "task-clock": 7005.62
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459691084,
+      "variant": "vm",
+      "counts": {
+        "cpu_core/instructions/u": 93181333245,
+        "cpu_core/cycles/u": 29640974314,
+        "task-clock": 7421.25
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459695102,
+      "variant": "base",
+      "counts": {
+        "cpu_core/instructions/u": 99306519022,
+        "cpu_core/cycles/u": 27940469194,
+        "task-clock": 6933.46
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459695102,
+      "variant": "cold",
+      "counts": {
+        "cpu_core/instructions/u": 92462646057,
+        "cpu_core/cycles/u": 26586583200,
+        "task-clock": 6623.66
+      },
+      "bank_hash_ok": true
+    },
+    {
+      "slot": 459695102,
+      "variant": "vm",
+      "counts": {
+        "cpu_core/instructions/u": 98257182337,
+        "cpu_core/cycles/u": 27809559026,
+        "task-clock": 6898.37
+      },
+      "bank_hash_ok": true
+    }
+  ],
+  "sample_breakdown_pct": {
+    "459690635": {
+      "allocator_leaf": 25.138,
+      "memcpy leaf": 6.229,
+      "BLAKE3 or lattice": 20.517,
+      "lookup (includes preparation)": 21.517,
+      "load/prepareImage (excludes lookup-only)": 29.481,
+      "ELF/loader (includes its verifier)": 23.456,
+      "verifier": 7.762,
+      "Svm_decode only": 6.885,
+      "Decoded.prepare": 5.998,
+      "VM outer run": 39.46
+    },
+    "459690636": {
+      "allocator_leaf": 14.475,
+      "memcpy leaf": 1.284,
+      "BLAKE3 or lattice": 54.208
+    },
+    "459691084": {
+      "allocator_leaf": 27.231,
+      "memcpy leaf": 8.25,
+      "BLAKE3 or lattice": 11.35,
+      "lookup (includes preparation)": 16.187,
+      "load/prepareImage (excludes lookup-only)": 24.263,
+      "ELF/loader (includes its verifier)": 19.167,
+      "verifier": 6.481,
+      "VM outer run": 41.342,
+      "Decoded.prepare": 4.678,
+      "Svm_decode only": 5.249
+    }
+  },
+  "epoch_timings": [
+    {
+      "slot": 461375999,
+      "aligned": true,
+      "chain_step_ns": 8707402456,
+      "bank_hash": "1b68db7d3b97a47fd2d189454f72373598c0d071c6e7365caa554e195f380d38",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376000,
+      "aligned": true,
+      "chain_step_ns": 144291569397,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376000,
+      "aligned": false,
+      "chain_step_ns": 144220605537,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376001,
+      "aligned": false,
+      "chain_step_ns": 14349924758,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376001,
+      "aligned": true,
+      "chain_step_ns": 4125817905,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376002,
+      "aligned": true,
+      "chain_step_ns": 7537848273,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376002,
+      "aligned": false,
+      "chain_step_ns": 42604657566,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    }
+  ],
+  "feature_mismatch_counts": {
+    "461375999": {
+      "active": 0,
+      "activation_slot": 0
+    },
+    "461376000": {
+      "active": 0,
+      "activation_slot": 92
+    },
+    "461376001": {
+      "active": 0,
+      "activation_slot": 92
+    },
+    "461376002": {
+      "active": 0,
+      "activation_slot": 92
+    }
+  },
+  "epoch_repeat_profile": {
+    "461375999:aligned=true": {
+      "samples": 1153,
+      "cycles": 32951234068,
+      "median_depth": 6,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 18.72,
+        "ELF or loader": 14.01,
+        "verify instruction stream": 4.77,
+        "prepare decoded table": 4.03,
+        "VM step": 11.59,
+        "CPI": 6.58,
+        "lattice hash or BLAKE3": 5.12,
+        "wire or Ed25519": 2.22,
+        "epoch reward calculation": 0.0,
+        "epoch vote index": 0.0,
+        "BLS G1 subgroup multiplication": 0.0
+      },
+      "top_leaf_pct": {
+        "lean_dec_ref_cold": 6.83,
+        "mi_free": 4.54,
+        "lean_alloc_small_object_core": 4.11,
+        "__memmove_avx_unaligned_erms": 3.43,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 3.16,
+        "lp_svm_Std_DHashMap_Internal_Raw_u2080_contains___at___00Svm_Harness_BlockTest_setupCtxWith_spec__16___redArg": 3.14,
+        "lean_byte_array_hash": 2.75,
+        "lp_svm_Std_DHashMap_Internal_Raw_u2080_insert___at___00Svm_Harness_BlockTest_readEpochStakes_spec__0___redArg": 2.53,
+        "lp_svm_Std_DHashMap_Internal_Raw_u2080_insertIfNew___at___00Svm_Harness_BlockTest_setupCtxWith_spec__0___redArg": 2.34,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00Svm_Exec_ProgramCache_build_spec__3": 2.1,
+        "lp_svm_Std_DHashMap_Internal_AssocList_foldlM___at___00Svm_Harness_BlockTest_setupCtxWith_spec__14": 2.03,
+        "lp_svm_Svm_execFast": 1.86
+      }
+    },
+    "461376000:aligned=true": {
+      "samples": 19110,
+      "cycles": 561952379870,
+      "median_depth": 4.0,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 0.37,
+        "ELF or loader": 0.28,
+        "verify instruction stream": 0.11,
+        "prepare decoded table": 0.09,
+        "VM step": 0.14,
+        "CPI": 0.11,
+        "lattice hash or BLAKE3": 0.38,
+        "wire or Ed25519": 0.03,
+        "epoch reward calculation": 65.21,
+        "epoch vote index": 64.06,
+        "BLS G1 subgroup multiplication": 29.82
+      },
+      "top_leaf_pct": {
+        "lean_dec_ref_cold": 10.96,
+        "lp_svm_List_filterTR_loop___at___00Svm_Epoch_Weights_insert_spec__0": 8.89,
+        "lp_svm_Svm_Epoch_Weights_insert": 8.38,
+        "lean_alloc_small_object_core": 7.77,
+        "__memcmp_avx2_movbe": 6.59,
+        "mi_free": 4.94,
+        "l_List_reverseAux___redArg": 4.83,
+        "__gmpn_sbpi1_div_qr": 4.18,
+        "lp_svm___private_Svm_Spec_EpochRewards_0__Svm_Epoch_indexedVotes": 3.94,
+        "lean_sarray_eq_cold": 3.36,
+        "l___private_Init_Data_Array_Basic_0__Array_mapFinIdxMUnsafe_map___at___00Array_zipIdx_spec__0___redArg": 2.79,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 1.93
+      }
+    },
+    "461376001:aligned=true": {
+      "samples": 499,
+      "cycles": 14171809422,
+      "median_depth": 11,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 32.61,
+        "ELF or loader": 22.68,
+        "verify instruction stream": 9.27,
+        "prepare decoded table": 8.12,
+        "VM step": 15.83,
+        "CPI": 11.64,
+        "lattice hash or BLAKE3": 19.3,
+        "wire or Ed25519": 3.01,
+        "epoch reward calculation": 0.0,
+        "epoch vote index": 0.0,
+        "BLS G1 subgroup multiplication": 0.0
+      },
+      "top_leaf_pct": {
+        "lp_svm_Svm_SlotBank_put___lam__0___boxed": 6.59,
+        "lean_dec_ref_cold": 6.19,
+        "lean_alloc_small_object_core": 5.89,
+        "lp_svm_Svm_Crypto_Blake3_round": 4.86,
+        "__memcmp_avx2_movbe": 4.6,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 4.5,
+        "mi_free": 4.39,
+        "lean_apply_1": 4.02,
+        "__memmove_avx_unaligned_erms": 2.61,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Crypto_Blake3_permute_spec__0": 2.49,
+        "l_List_elem___at___00Lean_Meta_Occurrences_contains_spec__0": 2.44,
+        "lp_svm_Svm_verifyInstr": 2.15
+      }
+    },
+    "461376001:aligned=false": {
+      "samples": 1968,
+      "cycles": 56697895149,
+      "median_depth": 12.0,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 74.23,
+        "ELF or loader": 56.06,
+        "verify instruction stream": 17.87,
+        "prepare decoded table": 17.6,
+        "VM step": 18.83,
+        "CPI": 33.06,
+        "lattice hash or BLAKE3": 5.15,
+        "wire or Ed25519": 0.82,
+        "epoch reward calculation": 0.0,
+        "epoch vote index": 0.0,
+        "BLS G1 subgroup multiplication": 0.0
+      },
+      "top_leaf_pct": {
+        "lean_alloc_small_object_core": 14.11,
+        "lean_dec_ref_cold": 8.69,
+        "mi_free": 8.33,
+        "lp_svm_Svm_decode": 6.63,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 5.05,
+        "lp_svm_Svm_Elf_rd64Word": 4.86,
+        "l_List_elem___at___00Lean_Meta_Occurrences_contains_spec__0": 4.86,
+        "lp_svm_Svm_Elf_byteAt": 3.29,
+        "__memmove_avx_unaligned_erms": 2.61,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Elf_Loaded_textWordsFast_spec__0": 2.49,
+        "lean_free_object": 2.44,
+        "lp_svm_Svm_verifyInstr": 2.17
+      }
+    },
+    "461376002:aligned=false": {
+      "samples": 5718,
+      "cycles": 165572215038,
+      "median_depth": 13.0,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 76.85,
+        "ELF or loader": 58.66,
+        "verify instruction stream": 19.13,
+        "prepare decoded table": 17.46,
+        "VM step": 19.68,
+        "CPI": 39.6,
+        "lattice hash or BLAKE3": 2.4,
+        "wire or Ed25519": 0.81,
+        "epoch reward calculation": 0.0,
+        "epoch vote index": 0.0,
+        "BLS G1 subgroup multiplication": 0.0
+      },
+      "top_leaf_pct": {
+        "lean_alloc_small_object_core": 12.43,
+        "lean_dec_ref_cold": 9.45,
+        "mi_free": 8.02,
+        "lp_svm_Svm_decode": 6.89,
+        "lp_svm_Svm_Elf_rd64Word": 5.19,
+        "l_List_elem___at___00Lean_Meta_Occurrences_contains_spec__0": 5.05,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 4.05,
+        "lp_svm_Svm_Elf_byteAt": 3.46,
+        "lp_svm_Svm_verifyInstr": 3.1,
+        "lean_free_object": 2.94,
+        "__memmove_avx_unaligned_erms": 2.56,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Elf_Loaded_textWordsFast_spec__0": 2.52
+      }
+    },
+    "461376002:aligned=true": {
+      "samples": 1021,
+      "cycles": 29385711221,
+      "median_depth": 10,
+      "empty_stacks": 0,
+      "inclusive_pct": {
+        "image load, verify or decoded table": 21.82,
+        "ELF or loader": 16.53,
+        "verify instruction stream": 6.02,
+        "prepare decoded table": 5.01,
+        "VM step": 17.56,
+        "CPI": 14.74,
+        "lattice hash or BLAKE3": 14.51,
+        "wire or Ed25519": 4.19,
+        "epoch reward calculation": 0.0,
+        "epoch vote index": 0.0,
+        "BLS G1 subgroup multiplication": 0.0
+      },
+      "top_leaf_pct": {
+        "__memcmp_avx2_movbe": 6.28,
+        "mi_free": 5.32,
+        "lp_svm_Svm_SlotBank_put___lam__0___boxed": 4.99,
+        "__memmove_avx_unaligned_erms": 4.95,
+        "lean_dec_ref_cold": 4.81,
+        "lean_alloc_small_object_core": 4.3,
+        "lp_svm_Svm_stepPrepared___at___00Svm_runPreparedFuel_spec__0": 4.01,
+        "lp_svm_Svm_Crypto_Blake3_round": 3.41,
+        "lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)": 3.27,
+        "lp_svm_Svm_execFast": 2.6,
+        "lp_svm_Svm_decode": 2.3,
+        "lp_svm___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00Svm_Crypto_Blake3_permute_spec__0": 2.3
+      }
+    }
+  },
+  "epoch_profiled_repeat_timings": [
+    {
+      "slot": 461375999,
+      "aligned": true,
+      "chain_step_ns": 8301228619,
+      "bank_hash": "1b68db7d3b97a47fd2d189454f72373598c0d071c6e7365caa554e195f380d38",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376000,
+      "aligned": true,
+      "chain_step_ns": 137502451429,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376001,
+      "aligned": true,
+      "chain_step_ns": 3593863719,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376001,
+      "aligned": false,
+      "chain_step_ns": 14162369852,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376002,
+      "aligned": false,
+      "chain_step_ns": 41156880856,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    },
+    {
+      "slot": 461376002,
+      "aligned": true,
+      "chain_step_ns": 7341452721,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    }
+  ],
+  "epoch_transaction_counts": {
+    "461375999": 276,
+    "461376000": 58,
+    "461376001": 190,
+    "461376002": 479
+  },
+  "vote_index_comparisons": [
+    {
+      "order": "cf",
+      "slot": 461375999,
+      "indexed": true,
+      "chain_step_ns": 8258811809,
+      "bank_hash": "1b68db7d3b97a47fd2d189454f72373598c0d071c6e7365caa554e195f380d38",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "cf",
+      "slot": 461376000,
+      "indexed": false,
+      "chain_step_ns": 139504023731,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "cf",
+      "slot": 461376000,
+      "indexed": true,
+      "chain_step_ns": 48315790738,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "cf",
+      "slot": 461376001,
+      "indexed": true,
+      "chain_step_ns": 3528516334,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "cf",
+      "slot": 461376002,
+      "indexed": true,
+      "chain_step_ns": 7168378562,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "fc",
+      "slot": 461375999,
+      "indexed": true,
+      "chain_step_ns": 8178906510,
+      "bank_hash": "1b68db7d3b97a47fd2d189454f72373598c0d071c6e7365caa554e195f380d38",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "fc",
+      "slot": 461376000,
+      "indexed": true,
+      "chain_step_ns": 48102290843,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "fc",
+      "slot": 461376000,
+      "indexed": false,
+      "chain_step_ns": 137035724282,
+      "bank_hash": "08e7b3c0a68ea219c746cd6b21ff0d815e9daccb1baccbba022fd6d8635b04dc",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "fc",
+      "slot": 461376001,
+      "indexed": true,
+      "chain_step_ns": 3548363228,
+      "bank_hash": "6cdb0b6cbfb362fd653001f3d01b4d9e82218dcc4c10297031867015277a9478",
+      "all_chain_checks_ok": true
+    },
+    {
+      "order": "fc",
+      "slot": 461376002,
+      "indexed": true,
+      "chain_step_ns": 7196078956,
+      "bank_hash": "e3758ca64afd8af894ea3f01d632655b5f95f40df4ae49b407ae5aad1843e8d0",
+      "all_chain_checks_ok": true
+    }
+  ],
+  "production_replay": {
+    "stock_commit": "fc3b873",
+    "refined_commit": "bff3c3b",
+    "method": "Single sequential stock/refined pair, CPU 2 on 9i, one Lean thread, mainnet-chain; whole process through final output, each slot measured between flushed results (includes loading signed input).",
+    "local": [
+      {
+        "binary": "stock",
+        "total": 249.11,
+        "output": [
+          [
+            9.34,
+            "ok block-461375999.blockctx (overlap 0 accounts, known 1382633)"
+          ],
+          [
+            167.098,
+            "ok block-461376000.blockctx (overlap 1778 accounts, known 1382828)"
+          ],
+          [
+            18.157,
+            "ok block-461376001.blockctx (overlap 2473 accounts, known 1383528)"
+          ],
+          [
+            53.419,
+            "ok block-461376002.blockctx (overlap 3320 accounts, known 1385603)"
+          ],
+          [
+            1.096,
+            "mainnet-chain: 4 of 4 blocks, 0 mismatches"
+          ]
+        ]
+      },
+      {
+        "binary": "refined",
+        "total": 90.604,
+        "output": [
+          [
+            10.786,
+            "ok block-461375999.blockctx (overlap 0 accounts, known 1382633)"
+          ],
+          [
+            64.522,
+            "ok block-461376000.blockctx (overlap 1778 accounts, known 1382828)"
+          ],
+          [
+            4.708,
+            "ok block-461376001.blockctx (overlap 2473 accounts, known 1383528)"
+          ],
+          [
+            9.474,
+            "ok block-461376002.blockctx (overlap 3320 accounts, known 1385603)"
+          ],
+          [
+            1.114,
+            "mainnet-chain: 4 of 4 blocks, 0 mismatches"
+          ]
+        ]
+      }
+    ],
+    "devbox": {
+      "first_slot": 461375999,
+      "last_slot": 461376040,
+      "summary": "mainnet-chain: 42 of 42 blocks, 0 mismatches",
+      "seconds": 215.16
+    }
+  }
+}
