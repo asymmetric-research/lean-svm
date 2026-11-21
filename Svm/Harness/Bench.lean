@@ -51,8 +51,9 @@ def run (ctx side wire : ByteArray) : IO String := do
   let (parsed, parseNs) ← timed fun _ =>
     (do
       let s ← MainnetBlock.replaySide side
-      let setup ← MainnetBlock.withBls s (← BlockTest.setupCtx input false (fun _ => pure txns))
-      pure (setup, s) : Except String (BlockTest.Setup × MainnetBlock.Side))
+      let capture ← BlockCapture.decode input
+      let setup ← MainnetBlock.withBls s (capture.withTxns (← capture.replayBank) txns)
+      pure (setup, s) : Except String (BlockSetup × MainnetBlock.Side))
   let (setup, s) ← match parsed with
     | .ok x => pure x
     | .error e => throw (IO.userError e)

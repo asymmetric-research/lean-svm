@@ -6,9 +6,9 @@ open Svm Svm.Harness
 
 /-- A footer writes the clock PDA even when neither the sparse context nor
 any transaction mentions it. The next chained block must see that write. -/
-private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockTest.Setup) : IO Unit := do
+private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockSetup) : IO Unit := do
   let some clock := Alpenglow.clockAddress | throw (IO.userError "missing clock PDA")
-  unless !setup.keys.contains clock && setup.txns.isEmpty do throw (IO.userError "expected a sparse, empty block")
+  unless !setup.captured.keys.contains clock && setup.txns.isEmpty do throw (IO.userError "expected a sparse, empty block")
   let time := 1000000000
   let block : Block := ⟨[], setup.poh, some {producerTimeNanos := time}⟩
   let o ← IO.ofExcept ((Exec.executeBlock setup.programs setup.bank block).mapError reprStr)
@@ -46,7 +46,8 @@ def main (args : List String) : IO Unit := do
   let [name,ctx] := args | throw (IO.userError "expected vector name and uncompressed initial block context")
   let raw ← IO.FS.readBinFile ctx
   let some input := Pb.decode raw | throw (IO.userError "bad context")
-  let setup ← IO.ofExcept (BlockTest.setupCtx input (ownParent := name != "epoch"))
+  let capture ← IO.ofExcept (BlockCapture.decode input)
+  let setup ← IO.ofExcept (if name == "epoch" then capture.replaySetup else capture.fixtureSetup)
   if name == "epoch" then checkSparseFooterWrite raw setup
   let rows ← IO.FS.lines s!"scripts/epoch_vectors/{name}.expected"
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")

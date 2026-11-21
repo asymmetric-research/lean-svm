@@ -46,13 +46,14 @@ structure InstrEnv where
   /-- Every input account, including those outside the message (sysvars). -/
   allAccounts : Array AcctState
 
-def parseFeatures (m : Pb.Msg) : Except String FeatureSet := do
-  let ids := m.fixed64s 1
-  let feats ← ids.toList.mapM fun id =>
+def parseFeatureList (m : Pb.Msg) : Except String (List Feature) :=
+  (m.fixed64s 1).toList.mapM fun id =>
     match Feature.ofIdPrefix? (UInt64.ofNat id) with
-    | some f => pure f
+    | some f => .ok f
     | none => throw s!"unsupported feature id {id}"
-  pure (FeatureSet.ofList feats)
+
+def parseFeatures (m : Pb.Msg) : Except String FeatureSet :=
+  FeatureSet.ofList <$> parseFeatureList m
 
 def parseAcct (m : Pb.Msg) : Except String AcctState := do
   let some address := Pubkey.ofBytes? (m.bytes 1) | throw "bad account address"

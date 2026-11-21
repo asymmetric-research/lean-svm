@@ -41,6 +41,14 @@ The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<sl
 
 For mainnet replay across epochs, apply `tools/fd_oracle/epoch_dump.patch` after `replay_dump.patch` at the Firedancer pin and set `FD_DUMP_EPOCH_STATE=1` when capturing the initial bank. This opts into capturing all delegations, feature accounts, historical validator sets and genesis timing. Older sparse dumps can replay ordinary slots but cannot supply the missing epoch state.
 
+[`BlockCapture`](Svm/Harness/BlockCapture.lean) decodes what the context reports.
+An ordinary fixture supplies the whole test world: its bank synthesizes missing
+enabled feature accounts, except where a row explicitly reports zero lamports.
+A sparse replay seed never synthesizes those accounts or assumes it knows all
+stake keys. In a chain, the carried parent wins, including known deletions;
+the next dump fills only addresses the model has not seen. The fixture's
+current-transaction view of address lookup tables is a separate execution rule.
+
 To generate cases and compare the sBPF core against Firedancer's VM:
 
     scripts/vmdiff.sh <Firedancer checkout> [count] [seed]

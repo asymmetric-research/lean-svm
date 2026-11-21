@@ -154,10 +154,11 @@ def replaySide (bytes : ByteArray) : Except String Side := do
 /-- Give the stakes of the block context the BLS keys of the sidecar (the
 context does not carry them), after checking that both describe the same
 validators. -/
-def withBls (s : Side) (setup : BlockTest.Setup) : Except String BlockTest.Setup := do
+def withBls (s : Side) (setup : BlockSetup) (parentSource : Option EpochAccountSource := none) :
+    Except String BlockSetup := do
   -- A full epoch capture already contains the parent fork's ranked sets.
   -- A certificate may describe a different epoch from this block.
-  if setup.bank.epochInputs.featuresComplete then return setup
+  if setup.epochSource == .epochSnapshot || parentSource == some .epochSnapshot then return setup
   let keys : Std.HashMap ByteArray (Pubkey × Nat × ByteArray × Bool) :=
     s.validators.foldl (fun t (vote, node, stake, bls, ok) => t.insert vote.bytes (node, stake, bls, ok)) {}
   if keys.size ≠ setup.bank.leaderStakes.size then
@@ -168,7 +169,7 @@ def withBls (s : Side) (setup : BlockTest.Setup) : Except String BlockTest.Setup
       if node ≠ v.node || stake ≠ v.stake then throw "validator sets differ in an identity or a stake"
       else pure { v with blsPubkey := if ok then some bls else none }
     | none => throw "validator of the block context missing in the sidecar"
-  return { setup with bank := { setup.bank with leaderStakes := stakes }, leaderStakes := stakes }
+  return { setup with bank := { setup.bank with leaderStakes := stakes } }
 
 /-- Compare the footer plan the model derives on `b` with Firedancer's. -/
 def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
@@ -201,20 +202,19 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
     | _, _ => errs := errs.push "footer plan: finalization certificate present on one side only"
     return errs
 
-/-- Admit the packets inside `setupCtx`, after its fixture checks (as
-`dupCheck` and `traceBlock` do), so the executed transactions and `sigs` come
-from the same messages. -/
-private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) (haveEpochState := false) :
-    Except String (BlockTest.Setup × SignedDump.Admitted) := do
-  let (setup, a) ← BlockTest.setupCtxWith input false fun msgs => do
-    let a ← SignedDump.checkPackets wire msgs
-    pure (a.verified.txns.toArray, a)
-  return (← if haveEpochState then pure setup else withBls s setup, a)
+/-- Validate the replay seed before admitting packets. Both admission and
+the signature list use the transaction messages of the same capture. -/
+private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) (parentSource : Option EpochAccountSource := none) :
+    Except String (BlockSetup × SignedDump.Admitted) := do
+  let capture ← BlockCapture.decode input
+  let seed ← capture.replayBank
+  let a ← SignedDump.checkPackets wire capture.messages
+  return (← withBls s (capture.withTxns seed a.verified.txns.toArray) parentSource, a)
 
 /-- Two-phase wire replay: only the authenticated projection is executed.
 `Exec.wireBlock_eq_verified` relates this split (needed for the protobuf
 comparison) to the pure wire entry point. -/
-private def runChecked (setup : BlockTest.Setup) (a : SignedDump.Admitted) (bank : SlotBank)
+private def runChecked (setup : BlockSetup) (a : SignedDump.Admitted) (bank : SlotBank)
     (input : Pb.Msg) (footer : Option Footer) : Except String BlockTest.Run := do
   BlockTest.fromOutcome setup input (← (Exec.executeVerifiedBlock setup.programs bank a.verified
     setup.poh footer).mapError BlockTest.blockError)
@@ -242,12 +242,9 @@ private def checkUsing (run : Side → Pb.Msg → Except String BlockTest.Run)
       let some bankm := input.sub 6 | throw "bad bank"
       let some acctMsgs := input.subs 2 | throw "bad accounts"
       let pre ← acctMsgs.mapM parseAcct
-      let preTable : Std.HashMap ByteArray Account := pre.foldr (init := {}) fun a t =>
-        if a.lamports = 0 then t else
-          t.insert a.address.bytes { lamports := a.lamports, data := a.data.getD ByteArray.empty
-                                     owner := a.owner, executable := a.executable }
+      let accounts := CapturedAccounts.ofRows pre
       let explained := all.foldl (init := bankm.bytes 12) fun h (k, a) =>
-        LtHash.update h k (preTable[k.bytes]?.getD emptyAccount) (if a.lamports = 0 then emptyAccount else a)
+        LtHash.update h k ((accounts.lookup k).getD emptyAccount) (if a.lamports = 0 then emptyAccount else a)
       errs := errs.push (if explained = s.lthash then "Firedancer's lthash is explained by the dumped accounts"
         else "Firedancer's lthash is NOT explained by the dumped accounts")
       let dumped : Std.HashSet ByteArray := all.foldl (fun t (k, _) => t.insert k.bytes) {}
@@ -272,7 +269,8 @@ def check (ctx side wire : ByteArray) (post : Option ByteArray := none) :=
 
 def checkExecutionOnly (ctx side : ByteArray) (post : Option ByteArray := none) :=
   checkUsing (fun s input => do
-    let setup ← withBls s (← BlockTest.setupCtx input false)
+    let capture ← BlockCapture.decode input
+    let setup ← withBls s (← capture.replaySetup)
     BlockTest.runSpec setup setup.bank input s.footer) ctx side post
 
 /-! ## Chained replay
@@ -289,9 +287,35 @@ overlap. -/
 structure Chain where
   bank : SlotBank
   bankHash : ByteArray
+  /-- Authority of the initial bank. A later sparse dump cannot downgrade a
+  carried snapshot, nor can a later full dump replace the carried epoch state. -/
+  epochSource : EpochAccountSource
   /-- The state of every account an earlier block had in view (`none`: it
   does not exist). -/
   known : Std.HashMap ByteArray (Option Account) := {}
+
+/-- Only unobserved addresses are filled from the next dump. A known deletion
+is an authoritative `none` and wins even over a reported live account. -/
+def parentLookup (known : Std.HashMap ByteArray (Option Account)) (captured : CapturedAccounts)
+    (k : Pubkey) : Option Account :=
+  match known[k.bytes]? with
+  | some state => state
+  | none => captured.lookup k
+
+theorem parentLookup_known {known : Std.HashMap ByteArray (Option Account)} {captured} {k : Pubkey} {state}
+    (h : known[k.bytes]? = some state) :
+    parentLookup known captured k = state := by simp [parentLookup, h]
+
+theorem parentLookup_unseen {known : Std.HashMap ByteArray (Option Account)} {captured} {k : Pubkey}
+    (h : known[k.bytes]? = none) :
+    parentLookup known captured k = captured.lookup k := by simp [parentLookup, h]
+
+/-- Continue the model's bank. The dump supplies a slot number and fallback
+account observations, never the fork's epoch state, fees, hashes or capitalization. -/
+def Chain.replayChild (c : Chain) (slot : Nat) (captured : CapturedAccounts) : SlotBank :=
+  let child := c.bank.child c.bankHash slot
+  let lookup := parentLookup c.known captured
+  { child with account := lookup, parentAccount := lookup }
 
 structure ChainStep where
   chain : Chain
@@ -308,9 +332,10 @@ def sameAccount (a b : Account) : Bool :=
 private structure Pending where
   side : Side
   input : Pb.Msg
-  setup : BlockTest.Setup
+  setup : BlockSetup
   admitted : SignedDump.Admitted
   bank : SlotBank
+  epochSource : EpochAccountSource
   known : Std.HashMap ByteArray (Option Account)
   errs : Array String
   overlap : Nat
@@ -319,7 +344,8 @@ private structure Pending where
 private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String Pending := do
   let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  let (setup, admitted) ← checkedSetup s input wire (prev.any (·.bank.epochInputs.featuresComplete))
+  let parentSource := prev.map Chain.epochSource
+  let (setup, admitted) ← checkedSetup s input wire parentSource
   let mut errs : Array String := #[]
   let mut overlap := 0
   let mut diverged := 0
@@ -329,14 +355,18 @@ private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except
     | some c =>
       if setup.bank.parentSlot ≠ c.bank.slot then
         throw s!"chain broken: block {setup.bank.slot} builds on slot {setup.bank.parentSlot}, the chain is at {c.bank.slot}"
-      for (k, a) in setup.accounts do
+      for (k, reported) in setup.captured.observed do
         if let some st := known[k]? then
           overlap := overlap + 1
-          if !(st.map (sameAccount · a)).getD false then
+          let agrees := match st, reported with
+            | none, none => true
+            | some actual, some expected => sameAccount actual expected
+            | _, _ => false
+          if !agrees then
             diverged := diverged + 1
             if diverged ≤ 5 then
-              errs := errs.push s!"before the block, account {BlockTest.hex k}: model lamports {(st.map (·.lamports)).getD 0} size {(st.map (·.data.size)).getD 0}, dump lamports {a.lamports} size {a.data.size}"
-      let child := c.bank.child c.bankHash setup.bank.slot
+              errs := errs.push s!"before the block, account {BlockTest.hex k}: model lamports {(st.map (·.lamports)).getD 0} size {(st.map (·.data.size)).getD 0}, dump lamports {(reported.map (·.lamports)).getD 0} size {(reported.map (·.data.size)).getD 0}"
+      let child := c.replayChild setup.bank.slot setup.captured
       if child.capitalization ≠ setup.bank.capitalization then
         errs := errs.push s!"before the block, capitalization {child.capitalization}, dump {setup.bank.capitalization}"
       if child.lthash ≠ setup.bank.lthash then errs := errs.push "before the block, lthash differs from the dump's"
@@ -344,16 +374,11 @@ private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except
         errs := errs.push "before the block, blockhash queue differs from the dump's"
       if child.lamportsPerSignature ≠ setup.bank.lamportsPerSignature then
         errs := errs.push s!"before the block, lamports per signature {child.lamportsPerSignature}, dump {setup.bank.lamportsPerSignature}"
-      let accounts := setup.accounts
-      let lookup (k : Pubkey) : Option Account :=
-        match known[k.bytes]? with
-        | some st => st
-        | none => accounts[k.bytes]?
-      pure { child with account := lookup, parentAccount := lookup }
-  return ⟨s, input, setup, admitted, bank, known, errs, overlap, diverged⟩
+      pure child
+  return ⟨s, input, setup, admitted, bank, parentSource.getD setup.epochSource, known, errs, overlap, diverged⟩
 
 private def Pending.finish (p : Pending) (o : BlockOutcome) : Except String ChainStep := do
-  let ⟨s, input, setup, _, bank, known, errs, overlap, diverged⟩ := p
+  let ⟨s, input, setup, _, bank, epochSource, known, errs, overlap, diverged⟩ := p
   let r ← BlockTest.fromOutcome setup input o
   let mut errs := errs
   if r.o.bankHash ≠ s.bankHash then
@@ -367,11 +392,11 @@ private def Pending.finish (p : Pending) (o : BlockOutcome) : Except String Chai
   -- this block's capture or transactions. A deletion must override later dumps.
   let remember := fun (t : Std.HashMap ByteArray (Option Account)) (k : Pubkey) =>
     if t.contains k.bytes then t else t.insert k.bytes (bank.account k)
-  let known := setup.keys.foldl remember known
+  let known := setup.captured.keys.foldl remember known
   let known := r.o.results.foldl (fun t o => o.keys.foldl remember t) known
   let some written := r.o.bank.writtenKeys | throw "chain lost account write journal"
   let known := written.foldl (init := known) fun t k => t.insert k.bytes (r.o.bank.account k)
-  return ⟨⟨{r.o.bank with writtenKeys := none}, r.o.bankHash, known⟩, errs, overlap, diverged⟩
+  return ⟨⟨{r.o.bank with writtenKeys := none}, r.o.bankHash, epochSource, known⟩, errs, overlap, diverged⟩
 
 /-- Run one step with only this slot's candidates, starting from the carried bank. -/
 def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
@@ -446,7 +471,7 @@ were not rejected. -/
 def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) × Array String) := do
   let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
+  let (setup, _) ← checkedSetup s input wire
   let prepared ← setup.bank.prepareBlock.mapError BlockTest.blockError
   let programs := setup.programs.forFeatures prepared.features
   let mut b := prepared
@@ -495,8 +520,8 @@ def traceBlock (ctx side wire : ByteArray) (pre : Std.HashMap ByteArray (Array A
         let off := diffs.headD n
         some s!"txn {i} {BlockTest.hex (sig.extract 0 8)}: before it, account {BlockTest.hex a.address.bytes} lamports {got.lamports}/{a.lamports} size {got.data.size}/{data.size} owner {BlockTest.hex (got.owner.bytes.extract 0 8)}/{BlockTest.hex (a.owner.bytes.extract 0 8)}; {diffs.length} bytes differ, first off {off}: {BlockTest.hex (got.data.extract off (off + 32))} / {BlockTest.hex (data.extract off (off + 32))}; {(diffs.take 24).map fun j => (j, got.data.get! j, data.get! j)}"
       else none
-  let setup ← withBls s (← BlockTest.setupCtx input false (SignedDump.admit wire))
-  let r ← (BlockTest.runBank setup setup.bank input (ownParent := false) (footer := s.footer) (probe := probe)).mapError
+  let (setup, _) ← checkedSetup s input wire
+  let r ← (BlockTest.runBank setup setup.bank input .parentSlot (footer := s.footer) (probe := probe)).mapError
     (Sum.elim id BlockTest.blockError)
   return r.trace
 

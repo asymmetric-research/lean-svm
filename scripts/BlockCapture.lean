@@ -1,0 +1,78 @@
+import Svm.Harness.MainnetBlock
+
+/-! Exercise the same captured rows as a fixture, sparse dump, and epoch
+snapshot. Only the fixture convention may fill an unreported feature. -/
+open Svm Svm.Harness
+
+def main (args : List String) : IO Unit := do
+  let [path] := args | throw (IO.userError "expected the epoch vector's initial context")
+  let some input := Pb.decode (← IO.FS.readBinFile path) | throw (IO.userError "invalid context")
+  let capture ← IO.ofExcept (BlockCapture.decode input)
+  let .epoch _ ns year := capture.header | throw (IO.userError "expected full epoch header")
+  match BlockCapture.decode (input.filter (·.1 != 104)) with
+  | .error "incomplete epoch capture header" => pure ()
+  | _ => throw (IO.userError "expected an incomplete epoch header error")
+
+  let omitted := Feature.reenable_sbpf_v0_execution
+  let absent := Feature.disable_sbpf_v0_execution
+  let stake := Pubkey.systemProgram
+  let row (key owner : Pubkey) (n : Nat) (data : ByteArray := .empty) : AcctState :=
+    ⟨key, n, false, owner, some data⟩
+  let sysvars := capture.accountRows.filter fun a =>
+    a.address == Pubkey.sysvarRent || a.address == Pubkey.sysvarEpochSchedule
+  let rows := sysvars ++ #[row absent.address Pubkey.featureProgram 0,
+    row absent.address Pubkey.featureProgram 100, -- the first observation wins
+    row Pubkey.sysvarLastRestartSlot Pubkey.sysvarOwner 1 (SlotBank.le 8 7),
+    row stake Pubkey.stakeProgram 42]
+  let ordinary := {capture with header := .ordinary [omitted, absent] ns, accountRows := rows}
+  let fixture ← IO.ofExcept ordinary.fixtureBank
+  let replay ← IO.ofExcept ordinary.replayBank
+  unless fixture.epochSource == .fixtureConvention && replay.epochSource == .sparseDump &&
+      fixture.bank.epochInputs.featuresComplete && !replay.bank.epochInputs.featuresComplete &&
+      fixture.bank.epochInputs.stakeKeys == some #[stake] && replay.bank.epochInputs.stakeKeys.isNone do
+    throw (IO.userError "fixture assumptions leaked into sparse replay")
+  unless (fixture.bank.get omitted.address).owner == Pubkey.featureProgram &&
+      !(fixture.captured.observed.contains omitted.address.bytes) && (replay.bank.account omitted.address).isNone &&
+      (fixture.bank.account absent.address).isNone && fixture.captured.observed.contains absent.address.bytes do
+    throw (IO.userError "confused an unreported feature with an explicitly absent one")
+  unless fixture.bank.hardForks.isEmpty && replay.bank.hardForks == [(7, 1)] do
+    throw (IO.userError "last-restart hint applied to the wrong bank")
+
+  let full := {ordinary with header := .epoch (Array.replicate Feature.all.size 0) ns year}
+  let fullFixture ← IO.ofExcept full.fixtureBank
+  let fullReplay ← IO.ofExcept full.replayBank
+  for seed in [fullFixture, fullReplay] do
+    unless seed.epochSource == .epochSnapshot && seed.bank.epochInputs.featuresComplete &&
+        seed.bank.epochInputs.stakeKeys == some #[stake] && seed.bank.features.active omitted &&
+        (seed.bank.account omitted.address).isNone do
+      throw (IO.userError "full epoch input was synthesized or lost its authority")
+
+  -- A sidecar with no validator keys cannot initialize this sparse bank.
+  -- The full snapshot (or a parent already carrying it) supplies its own keys.
+  let noKeys : MainnetBlock.Side :=
+    { slot := capture.slot, bankHash := .empty, lthash := .empty, capitalization := 0, footer := none, post := #[] }
+  let sparseSetup := ordinary.withTxns replay #[]
+  match MainnetBlock.withBls noKeys sparseSetup with
+  | .error e => unless e.startsWith "validator sets differ" do throw (IO.userError e)
+  | .ok _ => throw (IO.userError "sparse bootstrap accepted a missing validator table")
+  let _ ← IO.ofExcept (MainnetBlock.withBls noKeys (full.withTxns fullReplay #[]))
+  let _ ← IO.ofExcept (MainnetBlock.withBls noKeys sparseSetup (some .epochSnapshot))
+
+  -- The capture reports the stake live and the feature absent. The model
+  -- already knows the opposite about both keys. Only the restart sysvar is new.
+  let carried := {emptyAccount with lamports := 23}
+  let chain : MainnetBlock.Chain :=
+    { bank := {fullReplay.bank with capitalization := 999}, bankHash := SlotBank.zeros 32
+      epochSource := .epochSnapshot
+      known := (({} : Std.HashMap _ _).insert stake.bytes none).insert absent.address.bytes (some carried) }
+  let child := chain.replayChild (chain.bank.slot+1) replay.captured
+  unless (child.account stake).isNone && (child.get absent.address).lamports == 23 &&
+      (child.get Pubkey.sysvarLastRestartSlot).data == SlotBank.le 8 7 && child.capitalization == 999 &&
+      child.epochInputs.featuresComplete do
+    throw (IO.userError "sparse dump replaced carried state or resurrected a deletion")
+  let post := child.put absent.address {carried with lamports := 24}
+  let parentRead := fun (view : BlockTest.LookupTableView) =>
+    (((view.txnBank post).parentAccount absent.address).map (·.lamports)).getD 0
+  unless parentRead .currentTransaction == 24 && parentRead .parentSlot == 23 do
+    throw (IO.userError "lookup tables read the wrong parent view")
+  IO.println "Block capture: fixture, sparse replay, epoch snapshot, carried deletions and parent lookup views matched"

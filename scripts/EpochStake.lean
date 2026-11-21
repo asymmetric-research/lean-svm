@@ -33,7 +33,7 @@ private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : 
 def main : IO Unit := do
   -- PrevVoteAccount protobuf: address (field 1), stake (field 3).
   let row (key stake : UInt8) := ByteArray.mk #[10, 32, key] ++ SlotBank.zeros 31 ++ ⟨#[24, stake]⟩
-  let stakes ← IO.ofExcept (BlockTest.readEpochStakes
+  let stakes ← IO.ofExcept (readEpochStakes
     #[(17, .bytes (row 7 37)), (17, .bytes (row 8 64)), (18, .bytes (row 7 9))])
   let bank : SlotBank :=
     { features := .ofList [.enable_get_epoch_stake_syscall], epochStakes := stakes, slot := 2, parentSlot := 1

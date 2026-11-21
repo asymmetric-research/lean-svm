@@ -111,7 +111,7 @@ structure Inputs where
   -- Initial, terminal, taper, foundation, and foundation term from genesis.
   inflation : Option (Array Float) := none
   plan : Option (Array (Array Payout)) := none
-  /-- Feature accounts were supplied by the snapshot (including known absences). -/
+  /-- The bank knows the state of all feature accounts, including absences. -/
   featuresComplete : Bool := false
   /-- The T−3 through T−5 validator sets for earlier certified slots. -/
   previousLeaders : List (Nat × Array VoteStake) := []
