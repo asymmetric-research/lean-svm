@@ -1,8 +1,28 @@
-import Svm.Harness.BlockTest
+import Svm.Harness.MainnetBlock
 
 /-! Run a single initial bank through the reward boundary. No later block
 context is loaded: the expected file contains only Firedancer observations. -/
 open Svm Svm.Harness
+
+/-- A footer writes the clock PDA even when neither the sparse context nor
+any transaction mentions it. The next chained block must see that write. -/
+private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockTest.Setup) : IO Unit := do
+  let some clock := Alpenglow.clockAddress | throw (IO.userError "missing clock PDA")
+  unless !setup.keys.contains clock && setup.txns.isEmpty do throw (IO.userError "expected a sparse, empty block")
+  let time := 1000000000
+  let block : Block := ⟨[], setup.poh, some {producerTimeNanos := time}⟩
+  let o ← IO.ofExcept ((Exec.executeBlock setup.programs setup.bank block).mapError reprStr)
+  let some leader := o.bank.leader | throw (IO.userError "missing leader")
+  let le := SlotBank.le
+  -- FDFOOT01 for a timestamp-only footer: no signers, post-accounts or validator tables.
+  let side := "FDFOOT01".toUTF8 ++ le 8 setup.bank.slot ++ o.bankHash ++ o.bank.lthash ++
+    le 8 o.bank.capitalization ++ le 1 1 ++ le 8 time ++ o.bankHash ++ le 1 1 ++
+    SlotBank.zeros (1+7*8+1+2*8) ++ leader.vote.bytes ++ SlotBank.zeros (3*4+2)
+  let st ← IO.ofExcept (MainnetBlock.chainStep none ctx side "SVMWIRE1".toUTF8)
+  unless st.errs.isEmpty do throw (IO.userError s!"sparse footer replay: {st.errs}")
+  let some (some carried) := st.chain.known[clock.bytes]? | throw (IO.userError "footer write lost between blocks")
+  unless carried.data == le 8 time && carried.lamports == Alpenglow.clockLamports do
+    throw (IO.userError "stale clock PDA after footer")
 
 /-- At the boundary a reward can use the prior validator set at the same
 time as a finalization certificate uses the new one. The budget for both
@@ -24,8 +44,10 @@ private def checkFooterEpochs (b : SlotBank) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   let [name,ctx] := args | throw (IO.userError "expected vector name and uncompressed initial block context")
-  let some input := Pb.decode (← IO.FS.readBinFile ctx) | throw (IO.userError "bad context")
+  let raw ← IO.FS.readBinFile ctx
+  let some input := Pb.decode raw | throw (IO.userError "bad context")
   let setup ← IO.ofExcept (BlockTest.setupCtx input (ownParent := name != "epoch"))
+  if name == "epoch" then checkSparseFooterWrite raw setup
   let rows ← IO.FS.lines s!"scripts/epoch_vectors/{name}.expected"
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")
   let mut b := setup.bank

@@ -340,30 +340,23 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
         | some st => st
         | none => accounts[k.bytes]?
       pure { child with account := lookup, parentAccount := lookup }
-  let r ← runChecked setup admitted bank input s.footer
+  let r ← runChecked setup admitted { bank with writtenKeys := some [] } input s.footer
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
   if r.o.bank.capitalization ≠ s.capitalization then
     errs := errs.push s!"capitalization {r.o.bank.capitalization}, expected {s.capitalization}"
+  if r.o.bank.lthash ≠ s.lthash then errs := errs.push "lthash differs"
   errs := errs ++ planDiffs r.o.bank s ++ r.trace
-  -- Everything this block had in view is the model's from now on.
-  let keys := setup.accounts.fold (init := #[]) fun acc k _ => acc.push k
-  let keys := keys ++ setup.keys.map (·.bytes)
-    ++ r.o.results.foldl (fun (acc : Array ByteArray) o => acc ++ o.keys.map (·.bytes)) #[]
-  -- The boundary can create sysvars, migration targets and collector
-  -- accounts absent from the dump's pre-state (and every transaction).
-  let keys := if bank.epoch == bank.parentEpoch then keys else Id.run do
-    let targets := #[Pubkey.featureProgram, Pubkey.slashingProgram, Pubkey.associatedTokenProgram]
-    let pd := targets.filterMap (LoaderV3.programDataAddress Pubkey.bpfLoaderUpgradeable)
-    let created := #[Pubkey.sysvarStakeHistory, Pubkey.sysvarEpochRewards, Pubkey.incinerator,
-      Pubkey.loaderV4, Pubkey.zkTokenProofProgram, Pubkey.zkElGamalProofProgram] ++ targets
-    return keys ++ created.map (·.bytes) ++ pd ++ (#[Epoch.inflationAddress, Epoch.weightsAddress].filterMap id).map (·.bytes)
-      ++ r.o.bank.epochInputs.t1.map (·.collector.bytes)
-  let known := keys.foldl (init := known) fun t k =>
-    match Pubkey.ofBytes? k with
-    | some key => t.insert k (r.o.bank.account key)
-    | none => t
-  return { chain := { bank := r.o.bank, bankHash := r.o.bankHash, known }
+  -- Remember newly observed pre-state, then overlay the model's actual writes.
+  -- A historical certificate signer or reward recipient need not appear in
+  -- this block's capture or transactions. A deletion must override later dumps.
+  let remember := fun (t : Std.HashMap ByteArray (Option Account)) (k : Pubkey) =>
+    if t.contains k.bytes then t else t.insert k.bytes (bank.account k)
+  let known := setup.keys.foldl remember known
+  let known := r.o.results.foldl (fun t o => o.keys.foldl remember t) known
+  let some written := r.o.bank.writtenKeys | throw "chain lost account write journal"
+  let known := written.foldl (init := known) fun t k => t.insert k.bytes (r.o.bank.account k)
+  return { chain := { bank := { r.o.bank with writtenKeys := none }, bankHash := r.o.bankHash, known }
            errs, overlap, diverged }
 
 /-- Probe a copy against each successive committed bank without inserting

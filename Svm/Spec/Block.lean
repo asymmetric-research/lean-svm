@@ -118,7 +118,7 @@ status cache, recent hash queue or the parent bank's account view. -/
 def takeEpoch (b e : SlotBank) : SlotBank :=
   { b with account := e.account, lthash := e.lthash, capitalization := e.capitalization,
            rent := e.rent, features := e.features, epochInputs := e.epochInputs,
-           epochStakes := e.epochStakes, leaderStakes := e.leaderStakes }
+            epochStakes := e.epochStakes, leaderStakes := e.leaderStakes, writtenKeys := e.writtenKeys }
 
 /-- Shared start of spec execution, checked replay and step-by-step diagnostics. -/
 def prepareBlock (b : SlotBank) : BlockResult SlotBank := do

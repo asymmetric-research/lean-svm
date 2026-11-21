@@ -68,6 +68,9 @@ structure SlotBank where
   signatureCount : Nat := 0
   executionFees : Nat := 0
   priorityFees : Nat := 0
+  /-- Optional journal of addresses written in this slot (including deletions).
+  Sparse chained replay uses it to retain writes outside the input capture. -/
+  writtenKeys : Option (List Pubkey) := none
 
 namespace SlotBank
 
@@ -90,6 +93,7 @@ def put (b : SlotBank) (key : Pubkey) (a : Account) : SlotBank :=
     else inputs
   { b with
     epochInputs := inputs
+    writtenKeys := b.writtenKeys.map (key :: ·)
     account := fun k => if k = key then new else b.account k
     lthash := LtHash.update b.lthash key (old.getD emptyAccount) (new.getD emptyAccount) }
 

@@ -49,7 +49,7 @@ def SlotBank.child (b : SlotBank) (bankHash : ByteArray) (slot : Nat) : SlotBank
            epochInputs.height := b.epochInputs.height.map (·+1)
            parentBankHash := bankHash, parentSignatureCount := b.signatureCount
            signatureCount := 0, executionFees := 0, priorityFees := 0
-           cost := {} }
+           cost := {}, writtenKeys := b.writtenKeys.map fun _ => [] }
 
 /-- Process a chain of blocks, given with their slots, each on the bank the
 previous one left.  `b` is the finished bank the first block builds on and
