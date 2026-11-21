@@ -149,6 +149,10 @@ def CapturedAccounts.ofRows (rows : Array AcctState) : CapturedAccounts :=
 def CapturedAccounts.lookup (a : CapturedAccounts) (k : Pubkey) : Option Account :=
   a.observed[k.bytes]?.join
 
+def CapturedAccounts.store (a : CapturedAccounts) : AccountStore :=
+  a.keys.foldl (init := {}) fun s k =>
+    match a.lookup k with | some v => s.put k v | none => s
+
 /-- Why a starting bank can (or cannot) enumerate epoch accounts. This is
 provenance in the harness; `Epoch.Inputs` only needs the resulting capability. -/
 inductive EpochAccountSource where
@@ -167,10 +171,10 @@ structure BlockSetup extends BankSeed where
   poh : ByteArray
 
 private def BlockCapture.bankSeed (c : BlockCapture) (accounts : CapturedAccounts)
-    (lookup : Pubkey → Option Account) (source : EpochAccountSource) (hardForks : List (Nat × Nat)) :
+    (store : AccountStore) (source : EpochAccountSource) (hardForks : List (Nat × Nat)) :
     Except String BankSeed := do
-  let some rent := (lookup Pubkey.sysvarRent).map (·.data) | throw "block context lacks rent"
-  let some scheduleAccount := lookup Pubkey.sysvarEpochSchedule | throw "block context lacks an epoch schedule"
+  let some rent := (store.lookup Pubkey.sysvarRent).map (·.data) | throw "block context lacks rent"
+  let some scheduleAccount := store.lookup Pubkey.sysvarEpochSchedule | throw "block context lacks an epoch schedule"
   let some epochSchedule := EpochSchedule.decode scheduleAccount.data | throw "invalid epoch schedule"
   let pEpoch := EpochSchedule.epochOf epochSchedule c.parentSlot
   let prev := c.votes.previous.zipIdx.toList.filterMap fun (vs, i) =>
@@ -183,7 +187,7 @@ private def BlockCapture.bankSeed (c : BlockCapture) (accounts : CapturedAccount
     | .epochSnapshot | .fixtureConvention => true
   let bank : SlotBank :=
     { features := c.header.features c.slot, slot := c.slot, parentSlot := c.parentSlot
-      account := lookup, parentAccount := lookup, rent, epochSchedule, hardForks
+      parentStore := store, rent, epochSchedule, hardForks
       slotParamsDefault := { nsPerSlot := ns }, blockhashQueue := c.queue, feeRateGovernor := c.fees
       lamportsPerSignature := c.lamportsPerSignature, capitalization := c.capitalization, lthash := c.lthash
       parentBankHash := c.parentBankHash, parentSignatureCount := c.parentSignatureCount
@@ -191,7 +195,7 @@ private def BlockCapture.bankSeed (c : BlockCapture) (accounts : CapturedAccount
       epochInputs := { height := some c.height, t1 := c.votes.t1, t2 := c.votes.t2, t3 := c.votes.t3
                        previousLeaders := prev, genesisSlotsPerYear := year, inflation := some c.inflation
                        featuresComplete := coversEpochAccounts
-                       stakeKeys := if coversEpochAccounts then some accounts.stakeKeys else none } }
+                       stakeOrder := if coversEpochAccounts then some accounts.stakeKeys else none } }
   return ⟨bank, accounts, source⟩
 
 /-- Fixtures provide the whole test world. Only an ordinary fixture needs
@@ -199,17 +203,17 @@ synthetic accounts for enabled features; an explicit absence always wins. -/
 def BlockCapture.fixtureBank (c : BlockCapture) : Except String BankSeed := do
   let accounts := CapturedAccounts.ofRows c.accountRows
   match c.header with
-  | .epoch .. => c.bankSeed accounts accounts.lookup .epochSnapshot []
+  | .epoch .. => c.bankSeed accounts accounts.store .epochSnapshot []
   | .ordinary enabled _ =>
     let features := FeatureSet.ofList enabled
-    let mut table := accounts.observed
+    let mut store := accounts.store
     for f in Feature.all do
-      if features.active f && !table.contains f.address.bytes then
+      if features.active f && !accounts.observed.contains f.address.bytes then
         let account : Account :=
           { owner := Pubkey.featureProgram, executable := false, lamports := 100000000
             data := (ByteArray.mk #[1]) ++ SlotBank.zeros 8 }
-        table := table.insert f.address.bytes (some account)
-    c.bankSeed accounts (fun k => table[k.bytes]?.join) .fixtureConvention []
+        store := store.put f.address account
+    c.bankSeed accounts store .fixtureConvention []
 
 /-- A replay seed uses only observed accounts. Hard forks aren't captured:
 the parent's last-restart sysvar stands in for them at bootstrap. Later slots
@@ -219,7 +223,7 @@ def BlockCapture.replayBank (c : BlockCapture) : Except String BankSeed := do
   let forks := ((accounts.lookup Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map
     fun a => (loadLE a.data 0 8, 1)
   let source := match c.header with | .epoch .. => .epochSnapshot | .ordinary .. => .sparseDump
-  c.bankSeed accounts accounts.lookup source forks
+  c.bankSeed accounts accounts.store source forks
 
 def BlockCapture.withTxns (c : BlockCapture) (seed : BankSeed) (txns : Array Txn) : BlockSetup :=
   let accounts := seed.captured.observed.fold (init := #[]) fun acc _ a =>

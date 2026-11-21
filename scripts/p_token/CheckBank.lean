@@ -15,14 +15,14 @@ private def makeBank (elf : ByteArray) : SlotBank := Id.run do
     (key 1, account (tokenData 10)), (key 2, account (tokenData 0 (key 6))),
     (key 3, account (mintData 15)), (key 5, account (tokenData 5 (key 6) (key 3) none true)),
     (Pubkey.sysvarRent, { data := rentData, lamports := 1, owner := Pubkey.sysvarOwner, executable := false })]
-  let lookup := fun k => (rows.find? (·.1 == k)).map Prod.snd
   let initial : SlotBank :=
-    { features := features 0, slot := 10, parentSlot := 9, account := fun _ => none, parentAccount := lookup
+    { features := features 0, slot := 10, parentSlot := 9
       rent := rentData, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := (rows.map (·.2.lamports)).sum, lthash := LtHash.zero
       parentBankHash := zeros 32, parentSignatureCount := 0 }
-  return rows.foldl (fun bank (k, a) => bank.put k a) initial
+  let bank := rows.foldl (fun bank (k, a) => bank.put k a) initial
+  return {bank with parentStore := bank.accounts, changes := ∅}
 
 private def transaction (amounts : Array Nat) (destination : Nat) : Txn :=
   { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 2
@@ -40,17 +40,14 @@ private def check (bank : SlotBank) (amounts : Array Nat) (error : Option TxnErr
       throw (IO.userError s!"incorrect compute charge for {amounts}")
   let post ← IO.ofExcept ((bank.commit tx outcome).mapError reprStr)
   let tokens := post.programAccounts tokenId
-  let old := bank.programAccounts tokenId
   unless accountEq (post.get (key 1)) (account (tokenData (10-debit))) &&
          accountEq (post.get (key 2)) (account (tokenData debit (key 6))) &&
          accountEq (post.get (key 5)) (bank.get (key 5)) &&
          accountEq (post.get (key 3)) (bank.get (key 3)) &&
          (post.get (key 4)).lamports + tx.signatureFee == (bank.get (key 4)).lamports do
     throw (IO.userError s!"incorrect committed account or fee for {amounts}")
-  let holders := #[key 1, key 5]
-  let next := AccountTable.insertKey (AccountTable.insertKey holders (key 1)) (key 2)
   unless Ledger.issued? tokens tokenId (key 3) == some 15 &&
-         Ledger.circulating tokens tokenId (key 3) next == Ledger.circulating old tokenId (key 3) holders do
+         Ledger.bankCirculating bank tokenId (key 3) == 15 && Ledger.bankCirculating post tokenId (key 3) == 15 do
     throw (IO.userError s!"incorrect bank supply for {amounts}")
 
 /-- The runtime loads each transaction from the bank left by the preceding

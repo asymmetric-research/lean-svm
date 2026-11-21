@@ -5,32 +5,9 @@ the runtime's actual transaction loop. -/
 namespace Svm
 namespace SlotBank
 
-private theorem Live.commitSteps {b : SlotBank} (live : b.Live) (o : TxnOutcome) (slots : List Nat) :
-    (slots.foldl (commitStep o) b).Live := by
-  induction slots generalizing b with
-  | nil => exact live
-  | cons i rest ih =>
-    apply ih
-    unfold commitStep
-    split
-    · exact Live.put live _ _
-    · exact live
-
-private theorem Live.rollback {b : SlotBank} (live : b.Live) (o : TxnOutcome) : (b.rollback o).Live := by
-  unfold SlotBank.rollback
-  repeat' first | exact live | apply Live.put | split
-
-/-- Every commit preserves the bank convention that stored accounts have
-positive lamports, including nonce and fee writes on rollback. -/
-theorem Live.commit {b next : SlotBank} (live : b.Live) {tx : Txn} {o : TxnOutcome}
-    (hc : b.commit tx o = .ok next) : next.Live := by
-  intro k a found
-  rw [commit_ok_accounts hc, commitAccounts_account_cases] at found
-  split at found
-  · exact live k a found
-  · split at found
-    · exact live.commitSteps o _ k a found
-    · exact live.rollback o k a found
+/-- Positivity is intrinsic to every finite bank, including commit results. -/
+theorem Live.commit {b next : SlotBank} (_live : b.Live) {tx : Txn} {o : TxnOutcome}
+    (_hc : b.commit tx o = .ok next) : next.Live := next.live
 
 end SlotBank
 

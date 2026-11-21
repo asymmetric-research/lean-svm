@@ -16,6 +16,7 @@ run_cmd do
       ``Svm.Exec.ProgramHistory.select_lookup_eq, ``Svm.Exec.ProgramHistory.select_features_ne,
       ``Svm.Exec.ProgramHistory.count_le, ``Svm.Exec.ProgramHistory.bytes_le,
       ``Svm.Exec.executeBlockCarrying_eq, ``Svm.Exec.executeVerifiedCarrying_eq, ``Svm.Exec.wireBlock_eq_carrying,
+      ``Svm.Harness.MainnetBlock.Chain.replayChild_lookup,
       ``Svm.Harness.MainnetBlock.chainStepCarrying_eq, ``Svm.Harness.MainnetBlock.chainTraceCarrying_eq])
     fun names src rule => if `Svm |>.isPrefixOf src then names.push rule.thmName else names
   for name in proofs do

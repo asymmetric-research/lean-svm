@@ -23,7 +23,8 @@ private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockSetup) : IO U
     SlotBank.zeros (1+7*8+1+2*8) ++ leader.vote.bytes ++ SlotBank.zeros (3*4+2)
   let st ← IO.ofExcept (MainnetBlock.chainStep none ctx side "SVMWIRE1".toUTF8)
   unless st.errs.isEmpty do throw (IO.userError s!"sparse footer replay: {st.errs}")
-  let some (some carried) := st.chain.known[clock.bytes]? | throw (IO.userError "footer write lost between blocks")
+  unless st.chain.known.contains clock.bytes do throw (IO.userError "footer write lost between blocks")
+  let some carried := st.chain.bank.account clock | throw (IO.userError "missing clock PDA after footer")
   unless carried.data == le 8 time && carried.lamports == Alpenglow.clockLamports do
     throw (IO.userError "stale clock PDA after footer")
 

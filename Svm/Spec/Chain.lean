@@ -39,18 +39,27 @@ def executeBlock (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
   let b ← b.prepareBlock
   let (b, results) ← executeBlockTxns b blk.txns
   let b ← b.applyFooter blk.footer
-  let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
-  return { bank := b, bankHash, results }
+  match b.finalize blk.blockhash with
+  | none => throw (.failed .finalize)
+  | some (bank, bankHash) => return { bank, bankHash, results }
 
 /-- The bank of a later slot, built on a finished bank:
 it sees the finished bank's accounts as its parent state and starts with
 empty per-slot counters (Firedancer `fd_banks_clone_from_parent`). -/
 def SlotBank.child (b : SlotBank) (bankHash : ByteArray) (slot : Nat) : SlotBank :=
-  { b with slot, parentSlot := b.slot, parentAccount := b.account
+  { b with slot, parentSlot := b.slot, parentStore := b.accounts, changes := ∅
            epochInputs.height := b.epochInputs.height.map (·+1)
            parentBankHash := bankHash, parentSignatureCount := b.signatureCount
            signatureCount := 0, executionFees := 0, priorityFees := 0
-           cost := {}, writtenKeys := b.writtenKeys.map fun _ => [] }
+           cost := {} }
+
+@[simp] theorem SlotBank.child_parentAccount (b : SlotBank) (hash : ByteArray) (slot : Nat) (k : Pubkey) :
+    (b.child hash slot).parentAccount k = b.account k := b.lookup_accounts k
+
+@[simp] theorem SlotBank.child_account (b : SlotBank) (hash : ByteArray) (slot : Nat) (k : Pubkey) :
+    (b.child hash slot).account k = b.account k := by
+  simpa only [SlotBank.account, SlotBank.child, AccountDelta.lookup, Std.ExtTreeMap.getElem?_empty]
+    using b.lookup_accounts k
 
 /-- Process a chain of blocks, given with their slots, each on the bank the
 previous one left.  `b` is the finished bank the first block builds on and

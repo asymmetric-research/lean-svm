@@ -29,7 +29,18 @@ def inflationAddress := pda "vote_reward_account"
 def lookupValidator (validators : Array Validator) (key : Pubkey) := validators.find? (·.vote == key)
 
 def delegations (bank : SlotBank) : Option (Array Delegation) := do
-  return (← bank.epochInputs.stakeKeys).filterMap fun key => (bank.account key).bind (delegation? key)
+  let order ← bank.epochInputs.stakeOrder
+  let mut named : AddressMap Unit := ∅
+  let mut result := #[]
+  for k in order do
+    if !named.contains k then
+      named := named.insert k ()
+      if let some d := (bank.account k).bind (delegation? k) then result := result.push d
+  -- Ordering hints cannot hide or duplicate a live delegation.
+  for (k, a) in bank.accounts.entries do
+    if !named.contains k then
+      if let some d := delegation? k a then result := result.push d
+  return result
 
 def rateEpoch (bank : SlotBank) :=
   if bank.features.active .reduce_stake_warmup_cooldown then
@@ -39,7 +50,7 @@ def rateEpoch (bank : SlotBank) :=
 abbrev Weights := PubkeyMap Nat
 
 /-- Preserve the replay model's traversal order for validator snapshots and
-the account-write journal: ascending first address byte, newest update first
+reward writes: ascending first address byte, newest update first
 among ties. This order is independent of the map used for lookup. -/
 def Weights.visitOrder (weights : Weights) : List Pubkey :=
   let firstByte (key : Pubkey) := key.bytes[0]'(by rw [key.size_eq]; decide)

@@ -5,8 +5,8 @@ open Svm
 /-- No clock/rent sysvars: a block that gets through wire admission must
 reach the distinct execution error `.prepare`. -/
 private def bank : SlotBank :=
-  { features := .ofList [], slot := 1, parentSlot := 0, account := fun _ => none,
-    parentAccount := fun _ => none, epochStakes := .unavailable, rent := .empty, epochSchedule := {},
+  { features := .ofList [], slot := 1, parentSlot := 0,
+    epochStakes := .unavailable, rent := .empty, epochSchedule := {},
     blockhashQueue := #[], feeRateGovernor := ⟨0, 0, 0, 0, 0⟩, lamportsPerSignature := 0,
     capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
 

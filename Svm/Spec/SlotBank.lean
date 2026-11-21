@@ -3,6 +3,7 @@ import Svm.Spec.Txn.Encoding
 import Svm.Spec.Hash.LtHash
 import Svm.Spec.Leaders
 import Svm.Spec.EpochStake
+import Svm.Spec.Runtime.AccountStore
 
 namespace Svm
 
@@ -30,10 +31,10 @@ structure SlotBank where
   features : FeatureSet
   slot : Nat
   parentSlot : Nat
-  /-- The accounts that exist (hold lamports). -/
-  account : Pubkey → Option Account
-  /-- The accounts as the parent slot left them. -/
-  parentAccount : Pubkey → Option Account
+  /-- Frozen for the slot, including address lookup table reads. -/
+  parentStore : AccountStore := {}
+  /-- Changes relative to the parent, including explicit deletions. -/
+  changes : AccountDelta := ∅
   /-- Rent parameters (bincode `Rent`). -/
   rent : ByteArray
   epochSchedule : EpochSchedule
@@ -69,11 +70,15 @@ structure SlotBank where
   signatureCount : Nat := 0
   executionFees : Nat := 0
   priorityFees : Nat := 0
-  /-- Optional journal of addresses written in this slot (including deletions).
-  Sparse chained replay uses it to retain writes outside the input capture. -/
-  writtenKeys : Option (List Pubkey) := none
 
 namespace SlotBank
+
+def parentAccount (b : SlotBank) := b.parentStore.lookup
+def account (b : SlotBank) := b.changes.lookup b.parentStore
+def accounts (b : SlotBank) := b.changes.applyTo b.parentStore
+
+@[simp] theorem lookup_accounts (b : SlotBank) (k : Pubkey) : b.accounts.lookup k = b.account k :=
+  AccountDelta.lookup_applyTo ..
 
 def le (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
 
@@ -83,20 +88,29 @@ def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
 empty. -/
 def get (b : SlotBank) (key : Pubkey) : Account := (b.account key).getD emptyAccount
 
-/-- Store an account state, keeping the lattice hash current.  An account
-without lamports ceases to exist. -/
-def put (b : SlotBank) (key : Pubkey) (a : Account) : SlotBank :=
-  let old := b.account key
-  let new := if a.lamports = 0 then none else some a
+/-- Publish a write and its updated hash together. The epoch traversal hint
+retains the insertion order for newly stake-owned keys. -/
+def applyWrite (b : SlotBank) (key : Pubkey) (a : Account) (old : Option Account) (hash : ByteArray) : SlotBank :=
   let inputs := b.epochInputs
   let inputs := if a.owner == Pubkey.stakeProgram && (old.map (·.owner)) != some Pubkey.stakeProgram then
-      {inputs with stakeKeys := inputs.stakeKeys.map fun ks => if ks.contains key then ks else ks.push key}
+      {inputs with stakeOrder := inputs.stakeOrder.map fun ks => if ks.contains key then ks else ks.push key}
     else inputs
   { b with
     epochInputs := inputs
-    writtenKeys := b.writtenKeys.map (key :: ·)
-    account := fun k => if k = key then new else b.account k
-    lthash := LtHash.update b.lthash key (old.getD emptyAccount) (new.getD emptyAccount) }
+    changes := b.changes.insert key a.live?, lthash := hash }
+
+/-- A zero-lamport write deletes the address. -/
+def put (b : SlotBank) (key : Pubkey) (a : Account) : SlotBank :=
+  let old := b.account key
+  b.applyWrite key a old (LtHash.update b.lthash key (old.getD emptyAccount) (a.stored?.getD emptyAccount))
+
+theorem account_put (b : SlotBank) (k q : Pubkey) (a : Account) :
+    (b.put k a).account q = if q = k then a.stored? else b.account q := by
+  by_cases h : q = k
+  · subst q; simp only [put, applyWrite, account, AccountDelta.lookup, Std.ExtTreeMap.getElem?_insert_self,
+      Account.map_live?, ite_true]
+  · simp only [put, applyWrite, account, AccountDelta.lookup, Std.ExtTreeMap.getElem?_insert,
+      Std.LawfulEqCmp.compare_eq_iff_eq, ite_eq_right (Ne.symm h), ite_eq_right h]
 
 /-- Firedancer `fd_accdb_svm_close_rw`: a write by the runtime itself, which
 may create or destroy lamports. -/

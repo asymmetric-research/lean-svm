@@ -22,43 +22,9 @@ theorem failed_commit_preserves_account (b : SlotBank) (n : Nat) (o : TxnOutcome
     (hfee : o.keys[0]? ≠ some k)
     (hnonce : ∀ nonce, o.nonce = some nonce → o.keys[nonce.index]? ≠ some k) :
     (b.commitAccounts n o).account k = b.account k := by
-  have hput : ∀ (b' : SlotBank) (idx : Nat) (key : Pubkey) (a : Account),
-      o.keys[idx]? = some key → o.keys[idx]? ≠ some k →
-      (b'.put key a).account k = b'.account k := by
-    intro b' idx key a hk hne
-    apply SlotBank.put_account_ne
-    intro heq
-    subst heq
-    exact hne hk
-  have hnonce' : ∀ b' : SlotBank,
-      (match o.nonce with
-      | some nonce =>
-        match o.keys[nonce.index]?, o.before[nonce.index]? with
-        | some key, some a => b'.put key { a with data := nonce.advancedData, lamports := if nonce.index = 0 then o.feePayerLamports else a.lamports }
-        | _, _ => b'
-      | none => b').account k = b'.account k := by
-    intro b'
-    split
-    · rename_i nonce hn
-      split
-      · rename_i key a hk _
-        exact hput b' nonce.index key _ hk (hnonce nonce hn)
-      · rfl
-    · rfl
-  unfold SlotBank.commitAccounts
+  rw [SlotBank.commitAccounts_account_cases]
   split
   · rfl
-  · rfl
-  all_goals
-    simp only [herr, Bool.false_eq_true, ↓reduceIte]
-    unfold SlotBank.rollback
-    simp only []
-    split
-    · exact hnonce' b
-    · split
-      · rename_i key a hk _
-        rw [hput _ 0 key _ hk hfee]
-        exact hnonce' b
-      · exact hnonce' b
+  · simpa [herr] using b.rollback_account o k hfee hnonce
 
 end Svm.Examples.PToken

@@ -10,7 +10,7 @@ testDriver = "tests"
 warningAsError = true
 
 # Layering (enforced by scripts/check_layers.sh):
-#   Spec      imports nothing outside Svm.Spec
+#   Spec      imports Svm.Spec; AccountStore uses Std's extensional finite map
 #   Proof     imports Spec
 #   Exec      imports Spec and proves its executable refinements
 #   Conformance / Harness may import Exec (testing only, may do IO)

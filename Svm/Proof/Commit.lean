@@ -15,8 +15,7 @@ outcome:
 * a failed one stores only its fee payer and its nonce account (`rollback`;
   `commitAccounts_failed_lamports`, `commitAccounts_failed_nonce`);
 * in every case an account the transaction does not name is untouched
-  (`commit_account`, proved in `Svm/Spec/BlockTxns.lean`, where the
-  compiled block fold relies on it), and so is one it names but may not write
+  (`commit_account` in `Svm/Spec/BlockTxns.lean`), and so is one it names but may not write
   (`commit_unwritten`, `commit_failed_untouched`).
 
 Storing the accounts leaves the status cache and the blockhash queue alone
@@ -27,9 +26,6 @@ transactions with disjoint accounts be executed in any order.
 -/
 
 namespace Svm
-
-/-- Account value committed by the bank. A zero-lamport write deletes its key. -/
-def Account.stored? (a : Account) : Option Account := if a.lamports = 0 then none else some a
 
 /-- A slot's effect on its bank key, including missing and read-only slots. -/
 def TxnOutcome.storedAt (o : TxnOutcome) (i : Nat) (old : Option Account) : Option Account :=
@@ -44,7 +40,7 @@ namespace SlotBank
 theorem put_account_self (b : SlotBank) (key : Pubkey) (a : Account) :
     ((b.put key a).account key).getD emptyAccount = emptyAccount ∨
     ((b.put key a).account key).getD emptyAccount = a := by
-  by_cases h : a.lamports = 0 <;> simp [put, h]
+  by_cases h : a.lamports = 0 <;> simp [account_put, Account.stored?, h]
 
 /-! ## A successful transaction: `commitStep` -/
 
@@ -54,7 +50,7 @@ private theorem commitStep_at (o : TxnOutcome) (b : SlotBank) {i : Nat} {key : P
   | none => cases post : o.after[i]? <;> simp [commitStep, TxnOutcome.storedAt, slot, post, write]
   | some w =>
     cases w <;> cases post : o.after[i]? <;>
-      simp [commitStep, TxnOutcome.storedAt, slot, post, write, put, Account.stored?]
+      simp [commitStep, TxnOutcome.storedAt, slot, post, write, account_put]
 
 private theorem commitStep_other (o : TxnOutcome) (b : SlotBank) (i : Nat) {key : Pubkey}
     (apart : o.keys[i]? ≠ some key) : (commitStep o b i).account key = b.account key := by
@@ -122,7 +118,7 @@ theorem commitAccounts_account_cases (b : SlotBank) (num : Nat) (o : TxnOutcome)
   unfold commitAccounts
   split
   · rename_i h; simp [h]
-  · rename_i h; simp [h]
+  · rename_i h; simp [h, account]
   all_goals
     rename_i h
     simp only [h, reduceCtorEq, or_self, ite_false]
@@ -131,7 +127,7 @@ theorem commitAccounts_account_cases (b : SlotBank) (num : Nat) (o : TxnOutcome)
 theorem commitAccounts_noop_account (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
     (hstage : o.stage = .noop) : (b.commitAccounts sigs o).account = b.account := by
   unfold commitAccounts
-  simp [hstage]
+  simp [hstage, account]
 
 /-- The accounts after committing a successful transaction. -/
 theorem commitAccounts_success_account (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
@@ -140,6 +136,7 @@ theorem commitAccounts_success_account (b : SlotBank) (sigs : Nat) (o : TxnOutco
       = ((List.range o.keys.size).foldl (commitStep o) b).account := by
   unfold commitAccounts
   simp only [hstage, herr, Option.isNone_none, ite_true]
+  rfl
 
 /-- Committing a failed transaction that used a durable nonce leaves the
 nonce account either gone or holding the advanced data. -/
@@ -162,9 +159,10 @@ theorem commitAccounts_failed_nonce (b : SlotBank) (sigs : Nat) (o : TxnOutcome)
                                                lamports := if n.index = 0 then o.feePayerLamports else acct.lamports } with h | h
     · exact Or.inl h
     · exact Or.inr (by rw [h])
-  unfold commitAccounts rollback
+  rw [commitAccounts_account_cases]
+  unfold rollback
   rcases hstage with hs | hs <;> simp only [hs, herr, hn, hk, hb, Bool.false_eq_true, ite_false, Option.map_some,
-    Option.some.injEq]
+    Option.some.injEq, reduceCtorEq, or_self]
   all_goals
     by_cases hz : n.index = 0
     · simp only [hz, ite_true]
@@ -198,7 +196,7 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
   have self : ∀ (b' : SlotBank) (k : Pubkey) (a : Account),
       (((b'.put k a).account k).getD emptyAccount).lamports = a.lamports := by
     intro b' k a
-    by_cases h : a.lamports = 0 <;> simp [put, h, emptyAccount]
+    by_cases h : a.lamports = 0 <;> simp [account_put, Account.stored?, h, emptyAccount]
   -- The fee payer step, on any bank.
   have payer : ∀ b' : SlotBank,
       (((b'.put k0 { a0 with lamports := o.feePayerLamports }).account o.keys[j]!).getD emptyAccount).lamports
@@ -208,8 +206,9 @@ theorem commitAccounts_failed_lamports (b : SlotBank) (sigs : Nat) (o : TxnOutco
     · subst hj0; rw [hk0']; simp [self]
     · simp only [hj0, ite_false]
       rw [put_account_ne _ _ _ _ (hk0' ▸ getBang_ne_of_nodup hnodup hj0 hj hpos)]
-  unfold commitAccounts rollback
-  rcases hstage with hs | hs <;> simp only [hs, herr, Bool.false_eq_true, ite_false]
+  rw [commitAccounts_account_cases]
+  unfold rollback
+  rcases hstage with hs | hs <;> simp only [hs, herr, Bool.false_eq_true, ite_false, reduceCtorEq, or_self]
   all_goals
     cases hn : o.nonce with
     | none =>

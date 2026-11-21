@@ -61,8 +61,6 @@ def run (ctx side wire : ByteArray) : IO String := do
     setup.bank.prepareBlock.map fun b => (b, setup.programs.forFeatures b.features)
   let (prepared, cache) ← IO.ofExcept (prepared.mapError BlockTest.blockError)
   let mut b := prepared
-  let base := prepared.account
-  let mut over := Stored.empty
   let mut rows : Array String := #[]
   let mut execNs := 0
   let mut commitNs := 0
@@ -71,12 +69,8 @@ def run (ctx side wire : ByteArray) : IO String := do
     let (r, e) ← timed fun _ => Exec.executeTxn cache bank tx
     let r ← IO.ofExcept (r.mapError fun g => BlockTest.blockError (.gap g))
     let b0 := b
-    let over0 := over
-    let (res, c) ← timed fun _ =>
-      (b0.commit tx r).map fun next => over0.rebase base next r.keys
-    let (over', b') ← IO.ofExcept (res.mapError (BlockTest.blockError ∘ Halt.failed))
-    b := b'
-    over := over'
+    let (res, c) ← timed fun _ => b0.commit tx r
+    b := ← IO.ofExcept (res.mapError (BlockTest.blockError ∘ Halt.failed))
     execNs := execNs + e
     commitNs := commitNs + c
     rows := rows.push <| "{" ++ ", ".intercalate

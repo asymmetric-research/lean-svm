@@ -99,6 +99,14 @@ Epoch weights and vote snapshots use a finite `PubkeyMap` in the spec.
 preserves both key order and lookup at every address. Rollover and resumed
 payouts use this replacement; each vote snapshot is indexed once.
 
+`SlotBank.accounts` is the finite store of live accounts. Its enumeration is
+duplicate-free and its lookup agrees with `bank.account` at every address.
+A slot reads through its write delta over a frozen parent; a zero-lamport
+write records an explicit deletion. Chained sparse replay carries a set of
+known addresses so a later dump cannot undo that deletion. For a complete
+bank, `AccountStore.total_put` gives the change to any natural-valued account
+sum, and `Ledger.bankCirculating` counts mint holdings without a holder list.
+
 For ZK ElGamal, `Multiscalar.sum253_eq_linearCombination` gives the radix
 schedule's meaning as `Σ [kᵢ]Pᵢ` in a commutative additive monoid for
 253-bit scalars. `Exec.ZkMultiscalar.msm_eq` is a separate, unconditional

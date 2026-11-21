@@ -92,7 +92,7 @@ private theorem put_foreign {b : SlotBank} {program key : Pubkey} {a : Account}
   by_cases atKey : k = key
   · subst k
     rw [original]
-    by_cases zero : a.lamports = 0 <;> simp [programAccounts, put, zero, foreign]
+    by_cases zero : a.lamports = 0 <;> simp [programAccounts, account_put, Account.stored?, zero, foreign]
   · simp only [programAccounts, put_account_ne b key k a atKey]
 
 /-- The rollback writes only at the payer and nonce slots. Prove both

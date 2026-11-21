@@ -116,9 +116,9 @@ def prepare (b : SlotBank) : Option SlotBank := do
 /-- Epoch processing publishes account and epoch fields, not the transaction
 status cache, recent hash queue or the parent bank's account view. -/
 def takeEpoch (b e : SlotBank) : SlotBank :=
-  { b with account := e.account, lthash := e.lthash, capitalization := e.capitalization,
+  { b with changes := e.changes, lthash := e.lthash, capitalization := e.capitalization,
            rent := e.rent, features := e.features, epochInputs := e.epochInputs,
-            epochStakes := e.epochStakes, leaderStakes := e.leaderStakes, writtenKeys := e.writtenKeys }
+           epochStakes := e.epochStakes, leaderStakes := e.leaderStakes }
 
 /-- Shared start of spec execution, checked replay and step-by-step diagnostics. -/
 def prepareBlock (b : SlotBank) : BlockResult SlotBank := do

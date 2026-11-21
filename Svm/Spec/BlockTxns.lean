@@ -43,7 +43,7 @@ namespace SlotBank
 
 theorem put_account_ne (b : SlotBank) (key k : Pubkey) (a : Account) (h : k ≠ key) :
     (b.put key a).account k = b.account k := by
-  simp [put, h]
+  simp [account_put, h]
 
 theorem foldl_commitStep_account (o : TxnOutcome) (k : Pubkey)
     (hk : ∀ i : Nat, o.keys[i]? = some k → o.writable[i]? ≠ some true) :

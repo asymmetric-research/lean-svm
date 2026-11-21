@@ -61,16 +61,14 @@ def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : Lookup
     Except (String ⊕ Halt BlockError) Run := do
   let prepared ← bank.prepareBlock.mapError Sum.inr
   let programs := setup.programs.forFeatures prepared.features
-  let base := prepared.account
-  let (b, results, trace, _) ← setup.txns.zipIdx.foldlM
-      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Stored.empty))
-      fun (b, rs, tr, over) (tx, i) => do
+  let (b, results, trace) ← setup.txns.zipIdx.foldlM
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String)))
+      fun (b, rs, tr) (tx, i) => do
     let tr := tr ++ probe i (setup.sigs.getD i ByteArray.empty) b
     let r ← (Exec.executeTxn programs (view.txnBank b) tx).mapError (Sum.inr ∘ Halt.gap)
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
-    let next ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
-    let (over, b) := over.rebase base next r.keys
+    let b ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
     -- Lamports are conserved by every included transaction
     -- (`Svm/Proof/Conservation.lean`).
     let tr :=
@@ -86,7 +84,7 @@ def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : Lookup
           tr.push s!"txn {i}: its durable nonce is still usable after the transaction"
         else tr
       | none => tr
-    return (b, rs.push r, tr, over)
+    return (b, rs.push r, tr)
   let b ← (b.applyFooter footer).mapError Sum.inr
   let some (b, bankHash) := b.finalize setup.poh
     | throw (.inr (.failed .finalize))

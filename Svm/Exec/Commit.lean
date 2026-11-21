@@ -17,7 +17,7 @@ namespace Svm.Exec
 open SlotBank
 
 /-- The state `put` stores: an account without lamports does not exist. -/
-def stored (a : Account) : Option Account := if a.lamports = 0 then none else some a
+abbrev stored := Account.stored?
 
 /-- The lattice hash `put` subtracts for an address whose state was `old`. -/
 def oldHash (old : Option Account) (key : Pubkey) : ByteArray := LtHash.ofAccount key (old.getD emptyAccount)
@@ -27,23 +27,13 @@ def newHash (key : Pubkey) (a : Account) : ByteArray := LtHash.ofAccount key ((s
 
 /-- `SlotBank.put` with both hashes supplied. -/
 def putHashed (b : SlotBank) (key : Pubkey) (a : Account) (hOld hNew : ByteArray) : SlotBank :=
-  let old := b.account key
-  let new := stored a
-  let inputs := b.epochInputs
-  let inputs := if a.owner == Pubkey.stakeProgram && (old.map (·.owner)) != some Pubkey.stakeProgram then
-      {inputs with stakeKeys := inputs.stakeKeys.map fun ks => if ks.contains key then ks else ks.push key}
-    else inputs
-  { b with
-    epochInputs := inputs
-    writtenKeys := b.writtenKeys.map (key :: ·)
-    account := fun k => if k = key then new else b.account k
-    lthash := LtHash.add (LtHash.sub b.lthash hOld) hNew }
+  b.applyWrite key a (b.account key) (LtHash.add (LtHash.sub b.lthash hOld) hNew)
 
 theorem put_eq_putHashed (b : SlotBank) (key : Pubkey) (a : Account) :
     b.put key a = putHashed b key a (oldHash (b.account key) key) (newHash key a) := rfl
 
 theorem put_account (b : SlotBank) (key k : Pubkey) (a : Account) :
-    (b.put key a).account k = if k = key then stored a else b.account k := rfl
+    (b.put key a).account k = if k = key then stored a else b.account k := b.account_put ..
 
 /-- Writes, applied in order. -/
 def putAll (b : SlotBank) (ws : List (Pubkey × Account)) : SlotBank :=

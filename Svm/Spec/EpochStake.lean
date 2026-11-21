@@ -2,7 +2,7 @@ import Svm.Spec.Txn.Cost
 import Svm.Spec.Leaders
 
 /-! Epoch snapshots and the stake history arithmetic (`fd_stakes.c`).
-`stakeKeys = none` denotes a sparse account dump, not an empty stake set. -/
+`stakeOrder = none` denotes a sparse account dump, not an empty stake set. -/
 namespace Svm.Epoch
 
 def u64Max : Nat := 2^64-1
@@ -108,7 +108,9 @@ structure Payout where
 structure Inputs where
   -- SIMD-0149 concerns the snapshot encoding. Replay consumes decoded stake
   -- accounts and vote snapshots; it does not read or write bank snapshot archives.
-  stakeKeys : Option (Array Pubkey) := none
+  /-- Preferred stake traversal order in a complete world; membership comes
+  from the live account store. Sparse replay lacks this capability. -/
+  stakeOrder : Option (Array Pubkey) := none
   height : Option Nat := none
   t1 : Array Validator := #[]
   t2 : Array Validator := #[]

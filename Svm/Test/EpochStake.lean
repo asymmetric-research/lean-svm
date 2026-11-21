@@ -55,9 +55,20 @@ def run : IO Unit := do
     #[(17, .bytes (row 7 37)), (17, .bytes (row 8 64)), (18, .bytes (row 7 9))])
   let bank : SlotBank :=
     { features := .ofList [.enable_get_epoch_stake_syscall], epochStakes := stakes, slot := 2, parentSlot := 1
-      account := fun _ => none, parentAccount := fun _ => none, rent := .empty, epochSchedule := {}
+      rent := .empty, epochSchedule := {}
       blockhashQueue := #[], feeRateGovernor := ⟨0,0,0,0,0⟩, lamportsPerSignature := 0,
       capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
+  -- A complete store may have a partial traversal hint. Keep first
+  -- occurrences in hint order, then visit the remaining live delegations.
+  let stake := {emptyAccount with owner := Pubkey.stakeProgram, lamports := 1, data := SlotBank.le 4 2 ++ SlotBank.zeros 193}
+  let k := Pubkey.sysvarRent
+  let q := Pubkey.zero
+  let withStake := (bank.put k stake).put q stake
+  unless (Epoch.delegations withStake).isNone do throw (IO.userError "sparse stakes treated as complete")
+  let withStake := {withStake with epochInputs.stakeOrder := some #[k, k]}
+  unless (Epoch.delegations withStake).map (·.map (·.key)) == some #[k, q] &&
+      (Epoch.delegations (withStake.put k emptyAccount)).map (·.map (·.key)) == some #[q] do
+    throw (IO.userError "stake order hid, duplicated or resurrected a delegation")
   expect bank none (some 101)
   expect bank (some 7) (some 37)
   expect bank (some 9) (some 0)

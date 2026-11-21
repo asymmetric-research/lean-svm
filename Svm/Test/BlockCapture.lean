@@ -31,7 +31,7 @@ def run : IO Unit := do
   let replay ← IO.ofExcept ordinary.replayBank
   unless fixture.epochSource == .fixtureConvention && replay.epochSource == .sparseDump &&
       fixture.bank.epochInputs.featuresComplete && !replay.bank.epochInputs.featuresComplete &&
-      fixture.bank.epochInputs.stakeKeys == some #[stake] && replay.bank.epochInputs.stakeKeys.isNone do
+      fixture.bank.epochInputs.stakeOrder == some #[stake] && replay.bank.epochInputs.stakeOrder.isNone do
     throw (IO.userError "fixture assumptions leaked into sparse replay")
   unless (fixture.bank.get omitted.address).owner == Pubkey.featureProgram &&
       !(fixture.captured.observed.contains omitted.address.bytes) && (replay.bank.account omitted.address).isNone &&
@@ -45,7 +45,7 @@ def run : IO Unit := do
   let fullReplay ← IO.ofExcept full.replayBank
   for seed in [fullFixture, fullReplay] do
     unless seed.epochSource == .epochSnapshot && seed.bank.epochInputs.featuresComplete &&
-        seed.bank.epochInputs.stakeKeys == some #[stake] && seed.bank.features.active omitted &&
+        seed.bank.epochInputs.stakeOrder == some #[stake] && seed.bank.features.active omitted &&
         (seed.bank.account omitted.address).isNone do
       throw (IO.userError "full epoch input was synthesized or lost its authority")
 
@@ -60,13 +60,15 @@ def run : IO Unit := do
   let _ ← IO.ofExcept (MainnetBlock.withBls noKeys (full.withTxns fullReplay #[]))
   let _ ← IO.ofExcept (MainnetBlock.withBls noKeys sparseSetup (some .epochSnapshot))
 
-  -- The capture reports the stake live and the feature absent. The model
-  -- already knows the opposite about both keys. Only the restart sysvar is new.
+  -- Deleting an already absent stake is still an authoritative write. The
+  -- next capture disagrees about it and the feature, and supplies an unseen sysvar.
   let carried := {emptyAccount with lamports := 23}
+  let start := {fullReplay.bank with parentStore := (fullReplay.bank.parentStore.erase stake).erase Pubkey.sysvarLastRestartSlot}
+  let bank := (start.put stake emptyAccount).put absent.address carried
   let chain : MainnetBlock.Chain :=
-    { bank := {fullReplay.bank with capitalization := 999}, bankHash := SlotBank.zeros 32
+    { bank := {bank with capitalization := 999}, bankHash := SlotBank.zeros 32
       epochSource := .epochSnapshot
-      known := (({} : Std.HashMap _ _).insert stake.bytes none).insert absent.address.bytes (some carried) }
+      known := bank.changes.foldl (fun keys k _ => keys.insert k.bytes) {} }
   let child := chain.replayChild (chain.bank.slot+1) replay.captured
   unless (child.account stake).isNone && (child.get absent.address).lamports == 23 &&
       (child.get Pubkey.sysvarLastRestartSlot).data == SlotBank.le 8 7 && child.capitalization == 999 &&

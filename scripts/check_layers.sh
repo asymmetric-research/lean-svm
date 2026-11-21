@@ -6,7 +6,8 @@ fail=0
 check() { # check <dir> <allowed import regex>
   while IFS= read -r line; do
     echo "layering violation: $line"; fail=1
-  done < <(grep -rnE '^import ' "$1" | grep -vE "import ($2)(\.|$| )" || true)
+  done < <(grep -rnE '^import ' "$1" | grep -vE "import ($2)(\.|$| )" |
+    grep -vE '^Svm/Spec/Runtime/AccountStore\.lean:[0-9]+:import Std\.Data\.ExtTreeMap$' || true)
 }
 check Svm/Spec  'Svm\.Spec'
 check Svm/Exec  'Svm\.Spec|Svm\.Exec|Std|Lean'
