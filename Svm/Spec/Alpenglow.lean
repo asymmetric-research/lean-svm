@@ -264,16 +264,20 @@ def bytesLt (a b : ByteArray) : Bool :=
     let y := b.get! i
     if x < y then some true else if x > y then some false else none).getD false
 
+/-- Reject every participant in a duplicate BLS key or node identity.
+Both uniqueness tests are over the same candidate set. -/
+def uniqueRankCandidates (cands : List VoteStake) : List VoteStake :=
+  cands.filter fun v =>
+    (cands.filter fun w => w.blsPubkey = v.blsPubkey).length = 1
+      && (cands.filter fun w => w.node = v.node).length = 1
+
 /-- Firedancer `fd_vote_stakes_finalize`: the validators of an epoch in rank
 order.  A validator takes part if it has stake and a valid BLS key, and
 shares neither that key nor its identity with another such validator.  They
 are ranked by stake, the larger first, then by BLS key. -/
 def ranked (stakes : Array VoteStake) : Array VoteStake :=
   let cands := stakes.toList.filter fun v => v.stake ≠ 0 && v.blsPubkey.isSome
-  let unique := cands.filter fun v =>
-    (cands.filter fun w => w.blsPubkey = v.blsPubkey).length = 1
-      && (cands.filter fun w => w.node = v.node).length = 1
-  (unique.mergeSort fun a b =>
+  ((uniqueRankCandidates cands).mergeSort fun a b =>
     a.stake > b.stake || (a.stake = b.stake &&
       !bytesLt (b.blsPubkey.getD .empty) (a.blsPubkey.getD .empty))).toArray
 

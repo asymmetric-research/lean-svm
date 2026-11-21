@@ -2,6 +2,7 @@ import Svm.Exec.Runtime
 import Svm.Exec.Commit
 import Svm.Exec.Leaders
 import Svm.Exec.EpochRewards
+import Svm.Exec.Alpenglow
 import Svm.Spec.WireBlock
 
 /-! Keep the slot's writes in a bounded array of buckets, with the initial

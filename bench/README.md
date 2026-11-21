@@ -56,3 +56,6 @@ measures verified-image reuse and peak memory on 42 consecutive signed blocks.
 
 The [epoch map benchmark](profiles/20261121-epoch-maps/README.md) compares
 linear and bucketed address maps on four signed blocks spanning rollover.
+
+The [Alpenglow ranking benchmark](profiles/20261121-alpenglow-ranked/README.md)
+measures counted validator uniqueness on certificate-bearing blocks.

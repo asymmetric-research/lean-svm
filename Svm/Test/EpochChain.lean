@@ -27,6 +27,18 @@ private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockSetup) : IO U
   unless carried.data == le 8 time && carried.lamports == Alpenglow.clockLamports do
     throw (IO.userError "stale clock PDA after footer")
 
+/-- Votes 1/2 share a node and 2/3 share a BLS key: all three lose their ranks.
+An ineligible row, on the other hand, cannot disqualify a candidate. -/
+private def checkCertificateRanks : IO Unit := do
+  let addr (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
+  let row (vote node bls : UInt8) : VoteStake :=
+    { vote := addr vote, node := addr node, blsPubkey := some ⟨Array.replicate 48 bls⟩
+      stake := 10, blockRevenueCollector := addr vote }
+  let stakes := #[row 1 1 1, row 2 1 2, row 3 3 2, row 4 4 9, row 5 5 8,
+                  { row 6 4 8 with stake := 0 }, { row 7 5 8 with blsPubkey := none }]
+  unless (Alpenglow.ranked stakes).map (·.vote) == #[addr 5, addr 4] do
+    throw (IO.userError "incorrect duplicate exclusion or BLS tie-break in certificate ranks")
+
 /-- At the boundary a reward can use the prior validator set at the same
 time as a finalization certificate uses the new one. The budget for both
 comes from the processing bank. -/
@@ -109,6 +121,7 @@ def run (name : String) : IO Unit := do
   let setup ← IO.ofExcept (if name == "epoch" then capture.replaySetup else capture.fixtureSetup)
   if name == "epoch" then
     checkSparseFooterWrite raw setup
+    checkCertificateRanks
     checkVoteMaps
     checkVotePayments setup.bank
     checkCreditUpdates setup.bank
