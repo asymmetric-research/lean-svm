@@ -169,7 +169,7 @@ def setupCtxWith {α : Type} (input : Pb.Msg) (ownParent : Bool)
       -- A dumped block does not carry the hard forks; the last restart slot
       -- the parent stored stands in for them.
       hardForks := if ownParent then [] else
-        ((store Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map (loadLE ·.data 0 8) }
+        ((store Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map fun a => (loadLE a.data 0 8, 1) }
   if bank.lthash.size ≠ LtHash.size || bank.parentBankHash.size ≠ 32 then throw "bad parent hashes"
   let (txns, extra) ← readTxns txms
   return ({ bank, programs, txns, sigs := txms.map fun m => (m.bytesAll 4).getD 0 .empty, poh := bankm.bytes 10

@@ -101,7 +101,7 @@ def updateSlotHashes (b : SlotBank) : Option SlotBank := do
 /-- Firedancer `fd_sysvar_last_restart_slot_update`: written only when it
 changes. -/
 def updateLastRestartSlot (b : SlotBank) : SlotBank :=
-  let want := (b.hardForks.filter (· ≤ b.slot)).foldl max 0
+  let want := (b.hardForks.filter (·.1 ≤ b.slot)).foldl (fun m f => max m f.1) 0
   let have? := (b.account Pubkey.sysvarLastRestartSlot).bind fun a =>
     if a.data.size = 8 then some (loadLE a.data 0 8) else none
   if have? = some want then b else b.setSysvar Pubkey.sysvarLastRestartSlot (le 8 want)
@@ -376,10 +376,15 @@ def burnIncinerator (b : SlotBank) : SlotBank :=
   | some a => b.putTracked Pubkey.incinerator { a with lamports := 0 }
   | none => b
 
-/-- Firedancer `fd_hashes_hash_bank`. -/
+/-- Firedancer `fd_hashes_hash_bank`, then `fd_hashes_apply_hard_forks`: a
+slot that crosses hard forks (parent slot < fork slot ≤ slot) also hashes in
+how many restarts it crosses. -/
 def bankHash (b : SlotBank) (blockhash : ByteArray) : ByteArray :=
-  Crypto.Sha256.hash
+  let h := Crypto.Sha256.hash
     (Crypto.Sha256.hash (b.parentBankHash ++ le 8 b.signatureCount ++ blockhash) ++ b.lthash)
+  let crossed := (b.hardForks.foldl (init := 0) fun n (s, c) =>
+    if b.parentSlot < s && s ≤ b.slot then n + c else n) % 2 ^ 64
+  if crossed = 0 then h else Crypto.Sha256.hash (h ++ le 8 crossed)
 
 /-- Firedancer `fd_runtime_block_execute_finalize` without a block footer:
 the bank after the slot, and its bank hash. -/

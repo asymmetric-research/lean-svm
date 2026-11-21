@@ -51,8 +51,9 @@ structure SlotBank where
   lthash : ByteArray
   parentBankHash : ByteArray
   parentSignatureCount : Nat
-  /-- Slots of the cluster restarts so far. -/
-  hardForks : List Nat := []
+  /-- The cluster's hard forks so far: slot and number of restarts at it
+  (Firedancer `fd_hard_fork_t`, Agave `HardForks`). -/
+  hardForks : List (Nat × Nat) := []
   /-- The staked vote accounts the leader schedule of the current epoch is
   drawn from (the stakes of two epochs ago). -/
   leaderStakes : Array VoteStake := #[]
