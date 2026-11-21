@@ -56,6 +56,7 @@ def budget (b : SlotBank) (cap : Nat) : Option Nat := do
   let lo := start b
   let hi := EpochSchedule.firstSlotOf b.epochSchedule b.epoch
   let slots := EpochSchedule.slotsIn b.epochSchedule b.epoch
+  -- SIMD-0607 uses integer decay; SIMD-0550 changes the taper at its own activation.
   if b.features.active .remove_runtime_float_ops then
     let decay : Nat → Nat → Nat → Nat → Nat := fun from_ to_ rate taper =>
       (segments b from_ to_).foldl (fun r (n,p) => fixedDecay r taper p.nsPerSlot n) rate

@@ -68,7 +68,7 @@ def readyProgram (f : FeatureSet) (acct : Account) : Option ReadyProgram :=
 
 /-- Firedancer `fd_deploy_program`: an ELF may be deployed if it loads
 under the deployment rules and passes the verifier.  `requireV3` restricts
-deployment to sBPF v3+ (`disable_sbpf_v0_v1_v2_deployment`).
+deployment to sBPF v3+ (SIMD-0500, `disable_sbpf_v0_v1_v2_deployment`).
 
 `f` supplies the versions and syscall registry at the visibility slot.
 The VM itself uses the memory configuration of the executing slot. -/

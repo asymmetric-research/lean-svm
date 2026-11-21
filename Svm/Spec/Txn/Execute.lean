@@ -418,6 +418,8 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
   match (if tx.isWritableInMessage 0 then validateFeePayer bank rent feePayer
             (min (signatureFee + priorityFee) (2 ^ 64 - 1)) else .error .accountNotFound) with
   | .error e =>
+    -- SIMD-0290: an invalid payer on the blockhash path can yield an
+    -- included no-op; durable nonce transactions still reject.
     if bank.features.active .relax_fee_payer_constraint && nonce.isNone then
       .ok { base with stage := .noop, error := some e, computeUnitsLeft := 0
                       loadedAccountsDataSize := budget.loadedAccountsDataSizeLimit }

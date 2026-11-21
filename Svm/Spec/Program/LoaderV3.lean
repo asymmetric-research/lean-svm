@@ -61,7 +61,7 @@ inductive Instruction where
 
 /-- Firedancer `fd_bpf_instruction_decode` (bincode
 `UpgradeableLoaderInstruction`); trailing bytes are ignored.  Without
-`unbound_loader_v3_instruction_data` only the first `PACKET_DATA_SIZE`
+SIMD-0648 (`unbound_loader_v3_instruction_data`) only the first `PACKET_DATA_SIZE`
 bytes are decoded. -/
 def decode (unbound : Bool) (data : ByteArray) : Option Instruction := do
   let r : Bincode.Rd := { b := if unbound then data else data.extract 0 System.packetDataSize }
@@ -309,6 +309,8 @@ def deployWithMaxDataLen (env : Env) (loader : Pubkey) (maxDataLen : Nat) : M Un
   setLamports instr 3 0
   let signerWritable (key : Pubkey) : CpiMeta := { key, isWritable := true, isSigner := true }
   let (data, metas) ←
+    -- SIMD-0684 uses SIMD-0312's prefunded creation path for ProgramData;
+    -- the payer supplies only the missing rent-exempt balance.
     if env.features.active .loader_v3_allow_prefunded_programdata then do
       let topUp := rentExemptMinimum rent programDataLen - (← acctAt instr 1).lamports
       pure (le 13 4 ++ le topUp 8 ++ le programDataLen 8 ++ loader.bytes,
@@ -537,6 +539,8 @@ def process (env : Env) : M Unit := do
   | .setAuthorityChecked => setAuthorityChecked instr
   | .close => close instr env loader
   | .extendProgram n =>
+    -- SIMD-0685 disables the instruction; SIMD-0431 constrains extensions
+    -- on the earlier path where the instruction is still available.
     if env.features.active .loader_v3_remove_extend_program then fail .invalidInstructionData
     extendProgram instr env loader n
   | .extendProgramChecked _ | .migrate => fail .invalidInstructionData

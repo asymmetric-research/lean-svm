@@ -22,6 +22,8 @@ def migrate (b : SlotBank) (program buffer : Pubkey) (digest : Nat) (fromV2 : Bo
   let elf := src.data.extract 37 src.data.size
   let endPos := elf.data.foldl (fun (p : Nat × Nat) x => (p.1+1, if x != 0 then p.1+1 else p.2)) (0,0)
   let hash := (Crypto.Sha256.hash (elf.extract 0 endPos.2)).foldl (fun n x => n*256+x.toNat) 0
+  -- SIMD-0690: the pinned Firedancer feature map assumes hash validation
+  -- for these migrations based on gate ordering; this check is unconditional.
   if hash != digest || (fromV2 && !deployable b.features elf false) then return b
   let d := SlotBank.le 4 3 ++ SlotBank.le 8 b.slot ++ SlotBank.zeros 33 ++ elf
   if a.lamports+src.lamports+da.lamports ≥ 2^64 || b.rentExempt 36+b.rentExempt d.size ≥ 2^64 then return b

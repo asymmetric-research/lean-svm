@@ -104,6 +104,7 @@ def calculate (b : SlotBank) (rewarded total : Nat) (ds : Array Delegation) (es 
     let weight := w.getD s.vote.bytes 0
     let v := currentVote s.vote
     let pending := (v.map (·.pending)).getD 0
+    -- SIMD-0123 distributes the validator's pending block revenue by effective stake.
     let fees := if b.features.active .block_revenue_sharing then min pending (pending*st.effective/weight) else 0
     let mut obs := s.observed
     let mut points := 0

@@ -20,7 +20,7 @@ SIMD-0388 adds operations on the BLS12-381 groups `G1` and `G2`, with point
 decompression and the pairing (`sol_curve_decompress`,
 `sol_curve_pairing_map`).
 
-The same operations on secp256r1, with point decompression, once
+SIMD-0565 adds operations on secp256r1, with point decompression, once
 `secp256r1_syscall_enabled` is active (curve id 7; bit 7 selects big
 endian).  Points are 64 bytes, x ‖ y, and 64 zero bytes are the point at
 infinity (`Svm/Spec/Crypto/Secp256r1.lean`).

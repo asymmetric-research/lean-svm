@@ -34,7 +34,7 @@ def restoreFeatures (bank : SlotBank) (activate : Bool) : Except Gap SlotBank :=
     let rent := ((le 8 rate.toNat ++ le 8 (1.0 : Float).toBits.toNat).push 50)
     b := ({b with rent}).setSysvar Pubkey.sysvarRent rent
   -- SIMD-0437: each of the five reductions sets an absolute rate.
-  -- The separate 6960 reset is not a sixth reduction.
+  -- The separate SIMD-0438 safeguard restores 6960; it is not a sixth reduction.
   for (gate,n) in #[(Feature.set_lamports_per_byte_to_6333,6333),(.set_lamports_per_byte_to_5080,5080),
       (.set_lamports_per_byte_to_2575,2575),(.set_lamports_per_byte_to_1322,1322),
       (.set_lamports_per_byte_to_696,696),(.set_lamports_per_byte_to_6960,6960)] do
@@ -56,6 +56,7 @@ def restoreFeatures (bank : SlotBank) (activate : Bool) : Except Gap SlotBank :=
     b := migrate b Pubkey.featureProgram Pubkey.featureBuffer 0x31f88b89d328b48bfcd98cf2fc18fe2e9806d8132caae9d500c4f2ec334f5331 false
   if f.active .enshrine_slashing_program then
     b := migrate b Pubkey.slashingProgram Pubkey.slashingBuffer 0x9260b9ac8dfa1a6ed1022380a713bec7b75979ae136e91f9a86795b51c6c489f false
+  -- SIMD-0567 replaces the associated token program, not the SIMD-0266 Token program.
   if just .replace_ata_with_p_ata then
     b := migrate b Pubkey.associatedTokenProgram Pubkey.pataBuffer 0x4e008052b0a7ac695482474946700abe70e9cfd03d178aa8887b02674e7f7d9e true
   return b
