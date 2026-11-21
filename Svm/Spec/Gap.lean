@@ -4,7 +4,6 @@ namespace Svm
 inductive Gap where
   | syscall (name : String)
   | epochStake
-  | zkElGamal
   | voteV5
   | voteUpdateLocation
   | genesis

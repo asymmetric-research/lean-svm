@@ -3,6 +3,7 @@ import Svm.Proof.Exec.Serialize
 import Svm.Proof.Exec.System
 import Svm.Proof.Exec.Vote
 import Svm.Proof.Exec.LoaderV3
+import Svm.Proof.Exec.ZkElGamal
 import Svm.Spec.Runtime.Executor
 
 /-!
@@ -232,7 +233,8 @@ theorem dispatch_keeps (hP : CtxInv (SystemWrite nx) P) {invoke : Invoker} (hinv
                 repeat' split
                 all_goals exact (Vote.process_inv hP instr _ ⟨htop, hns hne⟩).keep_of_eq (by assumption) h'
               · split
-                · exact h'
+                · rename_i hkzk
+                  exact ZkElGamal.execute_keeps hP _ _ instr ⟨htop, hns (hkzk ▸ (by decide : Pubkey.zkElGamalProofProgram ≠ Pubkey.systemProgram))⟩ cu h'
                 · exact h
   · exact h
 

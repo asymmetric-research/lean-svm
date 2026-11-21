@@ -9,6 +9,7 @@ lake build
 lake env lean scripts/ExecAudit.lean
 lake env lean --run scripts/EpochStake.lean
 python3 scripts/test_gap.py
+lake env lean --run scripts/ZkElGamal.lean
 python3 scripts/test_wire.py
 scripts/test_wire_oracles.sh "$FD"
 scripts/test_slot_limits.sh "$FD"

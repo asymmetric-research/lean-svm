@@ -8,6 +8,7 @@ import Svm.Spec.Program.System
 import Svm.Spec.Program.LoaderV3
 import Svm.Spec.Program.Vote
 import Svm.Spec.Program.Precompile
+import Svm.Spec.Program.ZkElGamal
 
 /-!
 # Instruction execution
@@ -306,7 +307,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
           { txn := s.txn, cu := s.cu, result := .ofHost result }
         else if k = Pubkey.zkElGamalProofProgram then
-          { txn := t', cu, result := if instr.data.isEmpty then .error .invalidInstructionData else .gap .zkElGamal }
+          ZkElGamal.execute env.features t' instr cu
         else unsupported
   | _, _ => unsupported
 

@@ -6,7 +6,6 @@ instance : ToString Gap where
   toString
     | .syscall name => s!"syscall {name}"
     | .epochStake => "sol_get_epoch_stake: missing epoch stake data"
-    | .zkElGamal => "zk elgamal proof program"
     | .voteV5 => "vote state v5"
     | .voteUpdateLocation => "vote UpdateLocation"
     | .genesis => "genesis slot"

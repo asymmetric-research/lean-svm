@@ -24,6 +24,10 @@ This command builds everything, checks import layering and the no-`sorry` rule, 
 
 The fixture suites need a checkout of `firedancer-io/test-vectors` at the commit in Firedancer's `contrib/test/test-vectors-commit-sha.txt`. `blockdump` exports post-states from block fixtures in `<src>` to `<dst>` for `gen_chain.py`.
 
+The native ZK ElGamal proof program supports context close and all twelve verification instructions, with inline or account-backed proof data. To compare errors, compute units and account writes against the pinned ZK fixtures:
+
+    .lake/build/bin/svm-test instrfx <test-vectors>/instr/fixtures/zk_sdk
+
 The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<slot>.blockctx`, `block-<slot>.footer` and the signed packets in `block-<slot>.wire` (see [bench/README.md](bench/README.md)):
 
     svm-test mainnet [--execution-only] [--dup] <dump-dir | blockctx>
