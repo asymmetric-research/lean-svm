@@ -189,6 +189,49 @@ theorem wireBlock_eq_verified {rs} (c : ProgramCache) (bank : SlotBank) (vs : Wi
   rw [executeVerifiedBlock_eq]
   exact Svm.executeWireBlock_of_verified (vs.verifyPackets_eq 0)
 
+/-- A successful step publishes a history for its successor. It is not a
+field of the bank; a rejected block or modelling gap publishes nothing. -/
+def executeBlockCarrying (old : Option ProgramHistory) (seed : ProgramCache)
+    (bank : SlotBank) (blk : Block) : BlockResult (BlockOutcome × ProgramHistory) := do
+  let b ← bank.prepareBlock
+  let (cache, next) := ProgramHistory.select old seed b.features
+  let (b, results) ← blockTxns cache b blk.txns
+  let b ← b.applyFooter blk.footer
+  let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
+  return (⟨b, bankHash, results⟩, next)
+
+theorem executeBlockCarrying_eq (old seed bank blk) :
+    (executeBlockCarrying old seed bank blk).map Prod.fst = Svm.executeBlock bank blk := by
+  unfold executeBlockCarrying Svm.executeBlock
+  simp only [blockTxns_eq, bind, Except.bind]
+  cases bank.prepareBlock with
+  | error => rfl
+  | ok b =>
+    simp only
+    cases executeBlockTxns b blk.txns with
+    | error => rfl
+    | ok pair =>
+      obtain ⟨b', rs⟩ := pair
+      simp only
+      cases b'.applyFooter blk.footer with
+      | error => rfl
+      | ok b'' => simp only; cases b''.finalize blk.blockhash <;> rfl
+
+def executeVerifiedCarrying {rs} (old : Option ProgramHistory) (seed : ProgramCache)
+    (bank : SlotBank) (vs : Wire.VerifiedPackets rs) (hash : ByteArray) (footer : Option Footer) :=
+  executeBlockCarrying old seed bank ⟨vs.txns, hash, footer⟩
+
+theorem executeVerifiedCarrying_eq {rs} (old seed bank) (vs : Wire.VerifiedPackets rs) (hash footer) :
+    (executeVerifiedCarrying old seed bank vs hash footer).map Prod.fst =
+      Svm.executeVerifiedBlock bank vs hash footer :=
+  executeBlockCarrying_eq ..
+
+theorem wireBlock_eq_carrying {rs} (old seed bank) (vs : Wire.VerifiedPackets rs) (hash footer) :
+    Svm.executeWireBlock bank ⟨rs, hash, footer⟩ =
+      ((executeVerifiedCarrying old seed bank vs hash footer).map Prod.fst).mapError .ofExecution := by
+  rw [executeVerifiedCarrying_eq]
+  exact Svm.executeWireBlock_of_verified (vs.verifyPackets_eq 0)
+
 def blockFast (b : SlotBank) := Exec.executeBlock ⟨b.features, {}⟩ b
 
 @[csimp] theorem executeBlock_eq_fast : Svm.executeBlock = blockFast := by

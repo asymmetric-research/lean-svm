@@ -53,6 +53,45 @@ private def checkCacheChange (b : SlotBank) : IO Unit := do
   unless (c.lookup enabled changed).isNone do throw (IO.userError "cached program survived redeployment")
   IO.println "Program cache: disable, reenable and changed ELF matched"
 
+private def checkHistory (b : SlotBank) : IO Unit := do
+  let good := b.get (key 3)
+  let f := b.features
+  let seed (a : Account) := Exec.ProgramCache.build f #[a]
+  let (c, h) := Exec.ProgramHistory.select none (seed good) f
+  unless (c.lookup f good).isSome do throw (IO.userError "invalid history primer")
+  let disabled : FeatureSet := {f with active := fun g =>
+    if g == .disable_sbpf_v0_execution then true
+    else if g == .reenable_sbpf_v0_execution then false else f.active g}
+  let (c, rejected) := Exec.ProgramHistory.select (some h) (seed good) disabled
+  unless (c.lookup disabled good).isNone do throw (IO.userError "cross-slot feature disable ignored")
+  let (c, _) := Exec.ProgramHistory.select (some rejected) (seed good) f
+  unless (c.lookup f good).isSome do throw (IO.userError "cross-slot reenable kept cached rejection")
+  -- Same fingerprint, changed source; then a return to the older fork. A
+  -- cached success must not mask the bad ELF, nor its rejection the good one.
+  let bad := {good with data := good.data.set! 0 0}
+  let (c, other) := Exec.ProgramHistory.select (some h) (seed bad) f
+  unless (c.lookup f bad).isNone do throw (IO.userError "wrong fork's cached success")
+  let (c, _) := Exec.ProgramHistory.select (some other) (seed good) f
+  unless (c.lookup f good).isSome do throw (IO.userError "wrong fork's cached rejection")
+  let changedOwner := {good with owner := Pubkey.bpfLoaderUpgradeable}
+  let (c, _) := Exec.ProgramHistory.select (some h) (seed changedOwner) f
+  unless (c.lookup f changedOwner).isNone do throw (IO.userError "wrong cached owner")
+  -- A full bucket of colliding candidates evicts the valid image. Eviction
+  -- affects retained hints only, not the next slot's ability to execute it.
+  let full := Exec.ProgramCache.build f (#[good] ++ Array.replicate Exec.ProgramHistory.maxEntries bad)
+  let (_, evicted) := Exec.ProgramHistory.select (some h) full f
+  unless evicted.entries.length == Exec.ProgramHistory.maxEntries &&
+      evicted.entries.all (·.source.data != good.data) do throw (IO.userError "expected capacity eviction")
+  let (c, _) := Exec.ProgramHistory.select (some evicted) (seed good) f
+  unless (c.lookup f good).isSome do throw (IO.userError "evicted valid image lost")
+  -- Hit the byte limit independently of the entry limit. The sources are
+  -- shared in this test; each deployment is still charged its full length.
+  let large := {good with data := SlotBank.zeros (1024*1024)}
+  let n := Exec.ProgramHistory.maxSourceBytes / large.data.size
+  let (_, limited) := Exec.ProgramHistory.select none (Exec.ProgramCache.build f (Array.replicate (n+1) large)) f
+  unless limited.entries.length == n do throw (IO.userError "expected eviction by source bytes")
+  IO.println "Cross-slot cache: feature change, fork switch, owner, collision and both retention limits matched"
+
 /-- The reward certificate at slot 10 must name slot 2. With the same clock,
 leader and epoch budget, changing only the certified slot must reject the block. -/
 private def checkRewardCertificate (b : SlotBank) : IO Unit := do
@@ -78,6 +117,7 @@ def main (args : List String) : IO Unit := do
   let b := makeBank (← IO.FS.readBinFile path)
   let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile query}
   checkCacheChange b
+  checkHistory b
   checkRewardCertificate b
   let invalid := {transfer false with recentBlockhash := zeros 31}
   let block (txs : List Txn) : Block := ⟨txs, zeros 32, none⟩

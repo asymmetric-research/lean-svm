@@ -75,6 +75,11 @@ features. A bank does not supply a loader. Replay selects the cache after
 block preparation: a change to either the active flags or their activation
 slots invalidates cached images, and lookups still check the program's
 owner and bytes.
+`mainnet-chain` can reuse a prior slot's image on these same conditions.
+It retains at most 256 candidate entries and 32 MiB of source data; decoded
+images and allocator overhead are additional. `ProgramHistory.select_lookup_eq`
+relates lookup to the loader spec, and `MainnetBlock.chainTraceCarrying_eq`
+proves that carrying the cache preserves the entire checked replay trace.
 `Svm.Exec.EpochRewards.calculate_eq` proves that indexing the three vote
 snapshots once produces the same ordered payouts and vote rewards as
 `Svm.Epoch.calculate`, both at rollover and when reconstructing a payout plan.

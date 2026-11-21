@@ -305,8 +305,18 @@ def sameAccount (a b : Account) : Bool :=
   a.lamports == b.lamports && a.owner == b.owner && a.executable == b.executable
     && a.data.size == b.data.size && hash a.data == hash b.data
 
-/-- Run the next dumped block on the chain (`none`: this is the first). -/
-def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
+private structure Pending where
+  side : Side
+  input : Pb.Msg
+  setup : BlockTest.Setup
+  admitted : SignedDump.Admitted
+  bank : SlotBank
+  known : Std.HashMap ByteArray (Option Account)
+  errs : Array String
+  overlap : Nat
+  diverged : Nat
+
+private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String Pending := do
   let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let (setup, admitted) ← checkedSetup s input wire (prev.any (·.bank.epochInputs.featuresComplete))
@@ -340,7 +350,12 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
         | some st => st
         | none => accounts[k.bytes]?
       pure { child with account := lookup, parentAccount := lookup }
-  let r ← runChecked setup admitted { bank with writtenKeys := some [] } input s.footer
+  return ⟨s, input, setup, admitted, bank, known, errs, overlap, diverged⟩
+
+private def Pending.finish (p : Pending) (o : BlockOutcome) : Except String ChainStep := do
+  let ⟨s, input, setup, _, bank, known, errs, overlap, diverged⟩ := p
+  let r ← BlockTest.fromOutcome setup input o
+  let mut errs := errs
   if r.o.bankHash ≠ s.bankHash then
     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
   if r.o.bank.capitalization ≠ s.capitalization then
@@ -356,8 +371,72 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
   let known := r.o.results.foldl (fun t o => o.keys.foldl remember t) known
   let some written := r.o.bank.writtenKeys | throw "chain lost account write journal"
   let known := written.foldl (init := known) fun t k => t.insert k.bytes (r.o.bank.account k)
-  return { chain := { bank := { r.o.bank with writtenKeys := none }, bankHash := r.o.bankHash, known }
-           errs, overlap, diverged }
+  return ⟨⟨{r.o.bank with writtenKeys := none}, r.o.bankHash, known⟩, errs, overlap, diverged⟩
+
+/-- Run one step with only this slot's candidates, starting from the carried bank. -/
+def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
+  let p ← beginStep prev ctx side wire
+  let o ← (Exec.executeVerifiedBlock p.setup.programs {p.bank with writtenKeys := some []}
+    p.admitted.verified p.setup.poh p.side.footer).mapError BlockTest.blockError
+  p.finish o
+
+/-- Same admission, parent account view, post-state checks and write journal.
+Only the auxiliary image history crosses the boundary outside the chain state. -/
+def chainStepCarrying (old : Option Exec.ProgramHistory) (prev : Option Chain) (ctx side wire : ByteArray) :
+    Except String (ChainStep × Exec.ProgramHistory) := do
+  let p ← beginStep prev ctx side wire
+  let (o, next) ← (Exec.executeVerifiedCarrying old p.setup.programs {p.bank with writtenKeys := some []}
+    p.admitted.verified p.setup.poh p.side.footer).mapError BlockTest.blockError
+  return (← p.finish o, next)
+
+/-- One-step simulation for every prior history, including an unrelated fork:
+erasing the auxiliary cache preserves the whole checked chain step or its error. -/
+theorem chainStepCarrying_eq (old prev ctx side wire) :
+    (chainStepCarrying old prev ctx side wire).map Prod.fst = chainStep prev ctx side wire := by
+  unfold chainStepCarrying chainStep
+  cases beginStep prev ctx side wire with
+  | error => rfl
+  | ok p =>
+    let b := {p.bank with writtenKeys := some []}
+    have h := Exec.executeVerifiedCarrying_eq old p.setup.programs b p.admitted.verified p.setup.poh p.side.footer
+    simp only [bind, Except.bind, Exec.executeVerifiedBlock_eq]
+    rw [← h]
+    cases hc : Exec.executeVerifiedCarrying old p.setup.programs b p.admitted.verified p.setup.poh p.side.footer with
+    | error => rfl
+    | ok pair =>
+      obtain ⟨o, next⟩ := pair
+      simp only [Except.mapError, Except.map]
+      cases p.finish o <;> rfl
+
+/-- The observable trace of a streamed replay. The `Chain` in a step is
+always used as the next parent; the only other state is private to `step`. -/
+def chainTrace {σ : Type}
+    (step : σ → Option Chain → ByteArray → ByteArray → ByteArray → Except String (ChainStep × σ))
+    (state : σ) (prev : Option Chain) : List (ByteArray × ByteArray × ByteArray) → Except String (List ChainStep)
+  | [] => .ok []
+  | (ctx, side, wire) :: rest => do
+    let (st, next) ← step state prev ctx side wire
+    return st :: (← chainTrace step next (some st.chain) rest)
+
+/-- Induction over arbitrary signed captures, with no validity, cache-hit
+or feature-stability hypotheses. The two runs have identical bank states,
+diagnostics and journals at every successful step and the same first error. -/
+theorem chainTraceCarrying_eq (inputs old prev) :
+    chainTrace (fun h p c s w => (chainStepCarrying h p c s w).map fun (st, next) => (st, some next))
+      old prev inputs =
+    chainTrace (fun (_ : Unit) p c s w => (chainStep p c s w).map fun st => (st, ())) () prev inputs := by
+  induction inputs generalizing old prev with
+  | nil => rfl
+  | cons block rest ih =>
+    obtain ⟨ctx, side, wire⟩ := block
+    have he := chainStepCarrying_eq old prev ctx side wire
+    simp only [chainTrace, ← he]
+    cases chainStepCarrying old prev ctx side wire with
+    | error => rfl
+    | ok pair =>
+      obtain ⟨st, next⟩ := pair
+      exact congrArg (fun r : Except String (List ChainStep) => do return st :: (← r))
+        (ih (some next) (some st.chain))
 
 /-- Probe a copy against each successive committed bank without inserting
 the copy into the real block. A copy must not be executed: it is rejected

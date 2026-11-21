@@ -166,16 +166,18 @@ def main (args : List String) : IO UInt32 := do
     let names := (← System.FilePath.readDir dir).map (·.fileName) |>.filter (·.endsWith ".blockctx")
     let names := names.qsort (· < ·)
     let mut chain : Option MainnetBlock.Chain := none
+    let mut history : Option Exec.ProgramHistory := none
     let mut failed := 0
     let mut done := 0
     for n in names do
       let ctx ← IO.FS.readBinFile (dir ++ "/" ++ n)
       let side ← IO.FS.readBinFile (dir ++ "/" ++ (dropEnd n ".blockctx".length) ++ ".footer")
-      match MainnetBlock.chainStep chain ctx side (← readWire (dir ++ "/" ++ n)) with
+      match MainnetBlock.chainStepCarrying history chain ctx side (← readWire (dir ++ "/" ++ n)) with
       | .error e => IO.eprintln s!"stop at {n}: {e}"; break
-      | .ok st =>
+      | .ok (st, next) =>
         done := done + 1
         chain := some st.chain
+        history := some next
         if st.errs.isEmpty then IO.println s!"ok {n} (overlap {st.overlap} accounts, known {st.chain.known.size})"
         else
           failed := failed + 1
