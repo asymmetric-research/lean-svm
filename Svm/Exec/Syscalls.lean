@@ -1,5 +1,6 @@
 import Svm.Exec.Specialize
 import Svm.Exec.Syscall
+import Svm.Exec.Ed25519
 import Svm.Spec.Runtime.Executor
 
 namespace Svm.Exec.Syscalls
@@ -19,6 +20,12 @@ compile_for_exec Sys.getEpochRewards as getEpochRewards
 compile_for_exec Sys.getSysvar as getSysvar
 compile_for_exec Sys.getReturnData as getReturnData
 compile_for_exec Sys.getProcessedSiblingInstruction as sibling
+compile_for_exec Svm.derivePda as derivePda
+compile_for_exec Sys.createProgramAddress as createProgramAddress
+compile_for_exec Sys.tryFindProgramAddress as tryFindProgramAddress
+compile_for_exec Sys.translateSigners as translateSigners
+compile_for_exec Sys.invokeSignedCore as invokeSignedCore
+compile_for_exec Sys.invokeSigned as invokeSigned
 compile_for_exec Sys.table as table
 compile_for_exec Sys.byName? as byName
 private def call (f : FeatureSet) (cfg : MemCfg) (invoke : Invoker) (key : U32) (s : VmState) (ctx : InvokeCtx) :

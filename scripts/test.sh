@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 scripts/check_layers.sh
 lake build
 lake env lean scripts/ExecAudit.lean
+lake env lean --run scripts/Ed25519.lean
 lake env lean --run scripts/EpochStake.lean
 epoch_ctx="$(mktemp)"
 trap 'rm -f "$epoch_ctx"' EXIT

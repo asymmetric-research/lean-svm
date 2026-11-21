@@ -9,6 +9,9 @@ specification once the equivalence of the supplied operation is known. -/
 
 namespace Svm.Exec
 
+compile_for_exec Precompile.ed25519 as ed25519Precompile
+compile_for_exec Precompile.execute as precompile
+
 -- Do not export private sparse eliminators when Lean realizes equation
 -- lemmas for imported matchers. Proof modules realize those lemmas too.
 set_option backward.match.sparseCases false
