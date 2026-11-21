@@ -112,28 +112,17 @@ private def updateStakeHistory (bank : SlotBank) (rewarded : Nat) (stakes : Arra
              deactivating := (sum.deactivating + contribution.deactivating) % 2 ^ 64 }
   return insertHistory previous ⟨sum, rewarded⟩
 
-private structure EpochWeights where
-  current : Weights := {}
-  rewarded : Weights := {}
-
-private def collectEpochStakes (bank : SlotBank) (rewarded : Nat) (stakes : Array Delegation)
-    (stakeHistory : Array Entry) : EpochWeights := Id.run do
+def effectiveWeights (bank : SlotBank) (epoch : Nat) (stakes : Array Delegation)
+    (stakeHistory : Array Entry) : Weights :=
   let rateChange := rateEpoch bank
-  let mut weights : EpochWeights := {}
-  for stake in stakes do
-    let key := stake.vote.bytes
-    let currentStake := (status stake bank.epoch rateChange stakeHistory).effective
-    let rewardedStake := (status stake rewarded rateChange stakeHistory).effective
-    weights := { current := weights.current.insert key (weights.current.getD key 0 + currentStake)
-                 rewarded := weights.rewarded.insert key (weights.rewarded.getD key 0 + rewardedStake) }
-  return weights
+  PubkeyMap.sumBy stakes fun stake => (stake.vote, (status stake epoch rateChange stakeHistory).effective)
 
 /-- SIMD-0357: require a BLS key and enough balance for rent plus the ticket;
 at the 2,000-validator cutoff, omit everyone tied with the 2,001st account. -/
 private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Except Gap (Array Validator) := do
   let mut validators := #[]
-  for (bytes, stake) in amounts.entries do
-    let some key := Pubkey.ofBytes? bytes | continue
+  for key in amounts.visitOrder do
+    let stake := amounts.getD key 0
     let account := bank.get key
     if stake == 0 || account.owner != Pubkey.voteProgram then continue
     if account.data.size == Vote.stateV5Size then throw .voteV5
@@ -163,7 +152,7 @@ private def writeDelegatedWeights (bank : SlotBank) (rewarded : Nat) (validators
   let sorted := validators.toList.mergeSort fun left right => !Leaders.keyLt right.vote left.vote
   let header := le 8 rewarded ++ le 8 validators.size
   let data := sorted.foldl (fun bytes validator =>
-    bytes ++ validator.vote.bytes ++ le 8 (weights.getD validator.vote.bytes 0)) header
+    bytes ++ validator.vote.bytes ++ le 8 (weights.getD validator.vote 0)) header
   let some key := weightsAddress | throw .newEpoch
   return bank.putTracked key { emptyAccount with lamports := max 1 (bank.rentExempt (16 + 40 * maxValidators)), data }
 
@@ -203,7 +192,7 @@ private def sweepPendingDelegatorRewards (bank : SlotBank) (current older : Arra
       continue
     let pending := loadLE account.data 136 8
     if pending == 0 then continue
-    let noWeight := (lookupValidator current validator.vote).isSome && weights.getD validator.vote.bytes 0 == 0
+    let noWeight := (lookupValidator current validator.vote).isSome && weights.getD validator.vote 0 == 0
     let charge := if noWeight then 0 else pending
     swept := swept + charge
     next := next.putTracked validator.vote { account with lamports := account.lamports - charge, data := storeLE account.data 136 0 8 }
@@ -222,17 +211,16 @@ def payVotes (bank : SlotBank) (validators : Array Validator) (votes : Weights) 
   let mut distributed := 0
   -- SIMD-0232 routes inflation commissions to collectors independently of block fees.
   let custom := bank.features.active .custom_commission_collector
-  let mut collectors : Weights := {}
-  for validator in validators do
-    let amount := votes.getD validator.vote.bytes 0
-    if amount != 0 then
-      let key := if custom then validator.collector else validator.vote
-      collectors := collectors.insert key.bytes (collectors.getD key.bytes 0 + amount)
-      distributed := distributed + amount
-  for (bytes, total) in collectors.entries do
-    let some key := Pubkey.ofBytes? bytes | continue
-    let self := !custom || ((lookupValidator validators key).any fun vote => vote.collector == key && votes.getD bytes 0 != 0)
-    let reward := if self then votes.getD bytes 0 else total
+  let allocations := validators.filterMap fun vote => do
+    let amount := votes.getD vote.vote 0
+    guard (amount != 0)
+    return (if custom then vote.collector else vote.vote, amount)
+  let collectors : Weights := PubkeyMap.sumBy allocations id
+  for key in collectors.visitOrder do
+    let total := collectors.getD key 0
+    distributed := distributed + total
+    let self := !custom || ((lookupValidator validators key).any fun vote => vote.collector == key && votes.getD key 0 != 0)
+    let reward := if self then votes.getD key 0 else total
     let account := next.get key
     let balance := account.lamports + reward
     if balance > u64Max then continue
@@ -269,16 +257,16 @@ private def updateInflationAccount (bank : SlotBank) (previous : InflationRecord
     ⟨#[1]⟩ ++ previous.data.extract 0 24
   return bank.putTracked previous.key { emptyAccount with lamports := max 1 (bank.rentExempt data.size), data }
 
-private def rotateSnapshots (bank : SlotBank) (rewarded : Nat) (previousLeaders : Array VoteStake)
+def rotateSnapshots (bank : SlotBank) (rewarded : Nat) (previousLeaders : Array VoteStake)
     (current older oldest : Array Validator) (plan : Array (Array Payout)) : SlotBank :=
-  let stakes := current.foldl (fun (weights : Weights) validator => weights.insert validator.vote.bytes validator.stake) {}
+  let stakes := PubkeyMap.ofArray current fun validator => (validator.vote, validator.stake)
   let totalStake := current.foldl (fun total validator => total + validator.stake) 0
   let previous := ((rewarded, previousLeaders) :: bank.epochInputs.previousLeaders).filter
     (fun (epoch, _) => epoch + 3 ≥ bank.epoch)
   let inputs := { bank.epochInputs with t1 := current, t2 := older, t3 := oldest
                                         plan := some plan, previousLeaders := previous }
   { bank with leaderStakes := older.map (·.toVoteStake)
-              epochStakes := .known totalStake (some fun key => stakes.getD key.bytes 0)
+              epochStakes := .known totalStake (some fun key => stakes.getD key 0)
               epochInputs := inputs }
 
 def rollover (parent : SlotBank) : Except Gap SlotBank := do
@@ -287,19 +275,20 @@ def rollover (parent : SlotBank) : Except Gap SlotBank := do
   let bank ← restoreFeatures parent true
   let rewarded := bank.parentEpoch
   let stakeHistory ← updateStakeHistory bank rewarded stakes
-  let weights := collectEpochStakes bank rewarded stakes stakeHistory
+  let currentWeights := effectiveWeights bank bank.epoch stakes stakeHistory
+  let rewardedWeights := effectiveWeights bank rewarded stakes stakeHistory
 
   -- SIMD-0525 scales the SIMD-0357 admission ticket with the effective slot duration.
   let ticket := bank.slotParams.maxBlockUnits * 80 / 3
-  let validators ← readVotes bank weights.current ticket
-  let bank ← writeDelegatedWeights bank rewarded validators weights.rewarded
+  let validators ← readVotes bank currentWeights ticket
+  let bank ← writeDelegatedWeights bank rewarded validators rewardedWeights
   let bank := chargeValidatorAdmission bank validators ticket
 
   let inflation ← readInflationAccount bank rewarded
   let older := bank.epochInputs.t1
   let oldest := if bank.epoch == rewarded + 1 then bank.epochInputs.t2 else #[]
-  let rewards := calculate bank rewarded inflation.totalRewards stakes stakeHistory weights.rewarded validators older oldest
-  let (bank, swept) := sweepPendingDelegatorRewards bank validators oldest weights.rewarded
+  let rewards := calculate bank rewarded inflation.totalRewards stakes stakeHistory rewardedWeights validators older oldest
+  let (bank, swept) := sweepPendingDelegatorRewards bank validators oldest rewardedWeights
   let payments := payVotes bank validators rewards.votes
   let (bank, plan) ← initEpochRewardsSysvar payments height inflation.totalRewards swept rewards.payouts
 

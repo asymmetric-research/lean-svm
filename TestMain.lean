@@ -4,6 +4,7 @@ import Svm.Test.EpochStake
 import Svm.Test.BlockCapture
 import Svm.Test.EpochChain
 import Svm.Test.Gap
+import Svm.Test.SipHash
 import Svm.Test.ZkElGamal
 
 /-! The `lake test` driver. It runs the tests in `Svm/Test`, which need
@@ -24,6 +25,7 @@ def tests : List (String × IO Unit) :=
    ("EpochChain.epoch", EpochChain.run "epoch"),
    ("EpochChain.resume", EpochChain.run "resume"),
    ("Gap", Gap.run),
+   ("SipHash", SipHash.run),
    ("ZkElGamal", ZkElGamal.run)]
 
 def main (args : List String) : IO UInt32 := do

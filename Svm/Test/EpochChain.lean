@@ -59,12 +59,26 @@ private def checkVotePayments (bank : SlotBank) : IO Unit := do
   let bank := (bank.put self account).put ineligible account
   let bank := bank.put Pubkey.incinerator {emptyAccount with lamports := 1}
   let vs := #[validator self self, validator (key 12) ineligible, validator (key 13) Pubkey.incinerator]
-  let votes := ((({} : Epoch.Weights).insert self.bytes 3).insert (key 12).bytes 5).insert (key 13).bytes 7
+  let votes := PubkeyMap.ofArray #[(self, 3), (key 12, 5), (key 13, 7)] id
   let payments := Epoch.payVotes bank vs votes
   unless payments.distributed == 15 && payments.credited == 3 &&
       (payments.bank.get self).lamports == 53 && (payments.bank.get ineligible).lamports == 50 &&
       (payments.bank.get Pubkey.incinerator).lamports == 8 do
     throw (IO.userError "vote distribution and capitalization credit disagree")
+
+/-- Equal first bytes are not equal votes. Updating one of them moves it
+ahead of its neighbor in the snapshot and account-write traversal. -/
+private def checkVoteMaps : IO Unit := do
+  let key (first last : UInt8) : Pubkey := ⟨⟨(Array.replicate 31 first).push last⟩, rfl⟩
+  let a := key 3 1
+  let b := key 3 2
+  let c := key 1 1
+  let rows := #[(a, 10), (b, 7), (c, 0), (a, 5)]
+  let weights : Epoch.Weights := PubkeyMap.sumBy rows id
+  let snapshot := PubkeyMap.ofArray rows id
+  unless weights.visitOrder == [c, a, b] && weights.get? a == some 15 && snapshot.get? a == some 5 &&
+      weights.get? b == some 7 && weights.get? c == some 0 && weights.get? (key 3 0) == none do
+    throw (IO.userError "vote map lost update order, weight, or a colliding address")
 
 /-- A zero-lamport payout can still have to write credits. It is distinct
 from an omitted payout, including when the validator's weight is zero. -/
@@ -76,7 +90,7 @@ private def checkCreditUpdates (bank : SlotBank) : IO Unit := do
   let check (delegation : Epoch.Delegation) (total weight : Nat) (expected : Option (Nat × Nat × Nat)) := do
     let validator : Epoch.Validator := { (default : Epoch.Validator) with
       vote := stake.vote, credits := #[{ epoch := 1, credits := 7, prevCredits := 4 }], commission := 0, pending := 20 }
-    let weights := ({} : Epoch.Weights).insert stake.vote.bytes weight
+    let weights := PubkeyMap.ofArray #[(stake.vote, weight)] id
     let rewards := Epoch.calculate bank 1 total #[delegation] #[] weights #[validator] #[] #[]
     let actual := rewards.payouts.map fun payout => (payout.credits, payout.inflation, payout.blockFees)
     unless actual.toList == expected.toList do throw (IO.userError s!"expected {expected}, got {actual}")
@@ -95,6 +109,7 @@ def run (name : String) : IO Unit := do
   let setup ← IO.ofExcept (if name == "epoch" then capture.replaySetup else capture.fixtureSetup)
   if name == "epoch" then
     checkSparseFooterWrite raw setup
+    checkVoteMaps
     checkVotePayments setup.bank
     checkCreditUpdates setup.bank
   let rows ← IO.FS.lines (← dataFile s!"epoch/{name}.expected")

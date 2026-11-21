@@ -53,3 +53,6 @@ replay through an epoch boundary, with hardware counters and checked A/B runs.
 
 The [cross-slot cache benchmark](profiles/20261121-cross-slot/README.md)
 measures verified-image reuse and peak memory on 42 consecutive signed blocks.
+
+The [epoch map benchmark](profiles/20261121-epoch-maps/README.md) compares
+linear and bucketed address maps on four signed blocks spanning rollover.

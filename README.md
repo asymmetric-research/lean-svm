@@ -94,9 +94,10 @@ It retains at most 256 candidate entries and 32 MiB of source data; decoded
 images and allocator overhead are additional. `ProgramHistory.select_lookup_eq`
 relates lookup to the loader spec, and `MainnetBlock.chainTraceCarrying_eq`
 proves that carrying the cache preserves the entire checked replay trace.
-`Svm.Exec.EpochRewards.calculate_eq` proves that indexing the three vote
-snapshots once produces the same ordered payouts and vote rewards as
-`Svm.Epoch.calculate`, both at rollover and when reconstructing a payout plan.
+Epoch weights and vote snapshots use a finite `PubkeyMap` in the spec.
+`Svm.Exec.PubkeyMap.ofArrayWith_eq` proves that building the bucketed index
+preserves both key order and lookup at every address. Rollover and resumed
+payouts use this replacement; each vote snapshot is indexed once.
 
 `Svm.executeWireBlock` authenticates ordered legacy, v0 or v1 packets
 before executing a block. On success, `executeWireBlock_packet` relates
