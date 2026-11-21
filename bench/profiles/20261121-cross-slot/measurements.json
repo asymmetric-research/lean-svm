@@ -1,0 +1,64 @@
+{
+  "commits": {
+    "stock": "24c71a0fd09153d16a4057239b389b400cb82797",
+    "carried": "7823b8d53b8efd4e83957b62bc2601bcc1bc0243"
+  },
+  "hostname": "all-fra1-seceng-dev-liam2.nodes.asymmetric.re",
+  "cpu": "AMD EPYC 9375F 32-Core Processor",
+  "pinned_logical_cpu": 0,
+  "lean_threads": 1,
+  "slot_range_inclusive": [
+    461375999,
+    461376040
+  ],
+  "input_manifest_sha256": "ca1a5b9887d7645c618c2627fea59390ce173fb4e09cafb3ffcc270852d66fdd",
+  "binaries_sha256": {
+    "stock": "eb71abb38672d9685440324d668d0e904c4f19a8dd639147ab9e17f2f8a9043c",
+    "carried": "a5e00fd6c25f07e99b7c750f57d9920422cb4153fb3f27d0587261ddcd9ef84c",
+    "stock-count": "86cc696bd99a64aa341f60b69d3abdf886f5a5bcd12475b30b3509e2c8200d29",
+    "carried-count": "c22be214b1d0938836c2f6e37da65c2f3257d4f127d58ac2843641902a30f113"
+  },
+  "timings": [
+    {
+      "variant": "stock",
+      "elapsed_seconds": 218.15,
+      "max_rss_KiB": 3520736,
+      "matched_blocks": 42
+    },
+    {
+      "variant": "carried",
+      "elapsed_seconds": 202.6,
+      "max_rss_KiB": 3578008,
+      "matched_blocks": 42
+    },
+    {
+      "variant": "carried",
+      "elapsed_seconds": 202.73,
+      "max_rss_KiB": 3577604,
+      "matched_blocks": 42
+    },
+    {
+      "variant": "stock",
+      "elapsed_seconds": 216.64,
+      "max_rss_KiB": 3518272,
+      "matched_blocks": 42
+    }
+  ],
+  "diagnostics": {
+    "stock": {
+      "slots": 0,
+      "prepares": 3523,
+      "distinct_slot_images_reused": 0,
+      "reused_image_reads": 0,
+      "reused_rejection_reads": 0
+    },
+    "carried": {
+      "slots": 42,
+      "prepares": 2450,
+      "distinct_slot_images_reused": 1073,
+      "reused_image_reads": 15995,
+      "reused_rejection_reads": 0
+    }
+  },
+  "all_six_replay_logs_identical": true
+}

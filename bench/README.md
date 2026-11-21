@@ -48,3 +48,6 @@ block. The sum of median block times fell from 15.25 to 11.82 s; all
 The [post-Ed25519 performance study](profiles/20261121-post-ed25519/README.md)
 compares fresh-process replay, reuse of verified programs, and continuous
 replay through an epoch boundary, with hardware counters and checked A/B runs.
+
+The [cross-slot cache benchmark](profiles/20261121-cross-slot/README.md)
+measures verified-image reuse and peak memory on 42 consecutive signed blocks.
