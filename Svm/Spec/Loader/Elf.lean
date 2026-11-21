@@ -246,7 +246,9 @@ structure StrictInfo where
   phdr0 : Phdr
   bytecode : Phdr
 
-/-- Firedancer `fd_sbpf_elf_peek_strict`. -/
+/-- SIMD-0189 strict headers. The document permits `p_offset ≤ file.len()`;
+Firedancer `fd_sbpf_elf_peek_strict` and `solana-sbpf`'s strict ELF parser
+require `p_offset < file.len()`, even for a zero-length segment. -/
 def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
   let sz := b.size
   if sz < ehdrSz then throw .outOfBounds

@@ -13,7 +13,7 @@ followed by the instruction data and the program id.  Three layouts exist:
 
 * legacy: one contiguous writable buffer, each account followed by 10 KiB of
   growth space;
-* `virtual_address_space_adjustments`: the same bytes, split into one
+* SIMD-0460 (`virtual_address_space_adjustments`): the same bytes, split into one
   metadata region and one data region per account, the latter writable only
   if the program may change the account;
 * additionally `account_data_direct_mapping`: account data is not copied;
@@ -170,6 +170,8 @@ def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
       let mut m : AccMeta := { originalDataLen := acc.data.size }
       preLens := preLens.set! i acc.data.size
       let flag (b : Bool) : ByteArray := ByteArray.mk #[if b then 1 else 0]
+      -- SIMD-0267: both ABIs serialize rent_epoch as u64::MAX,
+      -- regardless of the account's historical rent epoch.
       if v0 then
         s := s.push (ByteArray.mk #[0xff])
         s := s.push (flag ia.isSigner)
@@ -210,6 +212,8 @@ def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
   let instrDataAddr := s.vaddr
   s := s.push instr.data
   s := s.push programKey.bytes
+  -- SIMD-0449: ABIv1 alone appends a pointer for each account position,
+  -- including duplicates, after the program ID.
   if !v0 && cfg.directAccountPointers then
     let cur := s.vaddr
     s := s.push (zeros (alignUp cur bpfAlignOfU128 - cur))

@@ -31,7 +31,7 @@ the memory layout of their arguments (`CpiAbi`).  The steps:
 7. copy what the callee changed back into the caller's memory
    (`updateCallerAccount`, `updateCallerRegion`).
 
-Only the behaviour with `syscall_parameter_address_restrictions` is
+Only the SIMD-0459 behaviour with `syscall_parameter_address_restrictions` is
 defined (see `Svm.Spec.Mainnet`): the pointers in an `AccountInfo` must be
 the ones the loader serialized.
 
@@ -45,7 +45,8 @@ namespace Svm.Sys
 def invokeUnits : Nat := 946
 /-- `FD_RUNTIME_CPI_MAX_INSTR_DATA_LEN`. -/
 def maxCpiInstrDataLen : Nat := 10 * 1024
-/-- `FD_CPI_MAX_ACCOUNT_INFOS`. -/
+/-- SIMD-0339: 255 account infos inclusive. Their CU cost uses the fixed
+`accountInfoByteSize`, not the serialized size of the caller's C or Rust layout. -/
 def maxCpiAccountInfos : Nat := 255
 /-- `FD_CPI_MAX_SIGNER_CNT`. -/
 def maxCpiSigners : Nat := 16

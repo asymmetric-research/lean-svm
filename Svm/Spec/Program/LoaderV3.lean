@@ -362,6 +362,8 @@ def upgrade (env : Env) (loader : Pubkey) : M Unit := do
   -- The program-data account: its new size and balance, and the authority.
   let pd ← acctAt instr 0
   let programDataLen ←
+    -- SIMD-0433: on upgrade the ProgramData allocation follows the new ELF
+    -- length (plus metadata); the old allocation is not a lower bound.
     if env.features.active .loader_v3_set_program_data_to_elf_length then do
       let n := satAdd programdataMetadataSize elfLen
       if n > maxPermittedDataLength then fail .invalidAccountData
@@ -497,7 +499,7 @@ def extendProgram (env : Env) (loader : Pubkey) (additional : Nat) : M Unit := d
   let oldLen := pd.data.size
   let newLen := satAdd oldLen additional
   if newLen > maxPermittedDataLength then fail .invalidRealloc
-  -- Extensions are at least `minimumExtendProgramBytes`, or exactly up to
+  -- SIMD-0431: extensions are at least `minimumExtendProgramBytes`, or exactly up to
   -- the maximum size.
   if additional < minimumExtendProgramBytes && additional ≠ maxPermittedDataLength - oldLen then
     fail .invalidArgument

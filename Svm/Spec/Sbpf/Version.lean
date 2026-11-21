@@ -26,23 +26,27 @@ def geV3 : SbpfVersion → Bool
   | v3 | v4 => true
   | _ => false
 
-/-! SIMD-0166 -/
+/-! SIMD-0166: v1 and v2 programs adjust r10 themselves. SIMD-0377 v3
+uses fixed frames again, without the v0 gaps. -/
 def manualStackFrameBump (v : SbpfVersion) : Bool := v == v1 || v == v2
 def stackFrameGaps (v : SbpfVersion) : Bool := v == v0
 
-/-! SIMD-0174 -/
+/-! SIMD-0174 describes its arithmetic changes as "v2 or higher".
+Firedancer's `fd_sbpf_enable_pqr_enabled` and the sbpf crate's `enable_pqr` select
+v2 only: SIMD-0377 reuses that opcode space for JMP32 in v3. -/
 def enablePqr (v : SbpfVersion) : Bool := v == v2
 def explicitSignExtensionOfResults (v : SbpfVersion) : Bool := v == v2
 def swapSubRegImmOperands (v : SbpfVersion) : Bool := v == v2
 def disableNeg (v : SbpfVersion) : Bool := v == v2
 
-/-! SIMD-0173 -/
+/-! SIMD-0173 likewise says "v2 or higher"; the loader's version predicates
+select v2 for these encodings. In particular v3 `callx` uses dst, not src. -/
 def callxUsesSrcReg (v : SbpfVersion) : Bool := v == v2
 def disableLddw (v : SbpfVersion) : Bool := v == v2
 def disableLe (v : SbpfVersion) : Bool := v == v2
 def moveMemoryIxClasses (v : SbpfVersion) : Bool := v == v2
 
-/-! SIMD-0178 -/
+/-! SIMD-0178: v3 distinguishes a syscall hash from a PC-relative call. -/
 def staticSyscalls (v : SbpfVersion) : Bool := v.geV3
 
 /-! SIMD-0189 -/

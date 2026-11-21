@@ -23,6 +23,7 @@ def decode (v : SbpfVersion) (r : RawInstr) : Option Instr :=
   let j32 := v.enableJmp32
   let on (c : Bool) (x : Instr) : Option Instr := if c then some x else none
   -- Slots shared between JMP32 (v3+) and PQR (v2).
+  -- SIMD-0174 / SIMD-0377: the same byte denotes PQR in v2 and JMP32 in v3.
   let shared (c : Cond) (src : Operand) (q : Instr) : Option Instr :=
     if j32 then some (.jmp .w32 c d src o) else if pqr then some q else none
   match r.opc.toNat with

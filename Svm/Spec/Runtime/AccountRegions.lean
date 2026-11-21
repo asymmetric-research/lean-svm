@@ -9,7 +9,7 @@ rather than in the transaction's account table:
 
 * with `account_data_direct_mapping`, the account's data: the data region
   *is* the account's data (Firedancer points the region at the account);
-* with `virtual_address_space_adjustments`, the account's length after a
+* with SIMD-0460 (`virtual_address_space_adjustments`), the account's length after a
   store past the end of its region grew both
   (`fd_vm_handle_input_mem_region_oob`), and the transaction's running
   total of such growth.

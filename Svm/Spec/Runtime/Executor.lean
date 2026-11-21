@@ -182,6 +182,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
       heap := ByteArray.mk (Array.replicate env.heapSize 0)
       input := sr.inputRegions t instr
       resizeDelta := t.resizeDelta }
+  -- SIMD-0321: point r2 at the instruction bytes, past their length prefix.
   let r2 := if f.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0
   let s := p.initState cu mem (UInt64.ofNat r2)
   let ctx : InvokeCtx :=
@@ -193,6 +194,7 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
     let isSyscallErr := match flt with | .syscallError _ => true | _ => false
+    -- SIMD-0182: a VM fault exhausts the meter; a syscall error keeps the actual remainder.
     let cu := if f.active .deplete_cu_meter_on_vm_failure && !isSyscallErr then 0 else s'.cu
     let av : Option (Nat × Nat × Bool) := match flt with
       | .accessViolation v n st => some (v.toNat, n, st)
@@ -254,6 +256,8 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
         let lenv : LoaderV3.Env := { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke }
         let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
         return { txn := s.txn, cu := s.cu, result := .ofHost result }
+    -- SIMD-0093 disables Loader v2 management instructions, not execution
+    -- of programs already owned by Loader v2 (the image path below).
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits
       else if programKey = Pubkey.bpfLoaderDeprecated then deprecatedLoaderUnits else 0
     match consumeCu cu cost with
