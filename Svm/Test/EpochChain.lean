@@ -58,8 +58,8 @@ private def checkFooterEpochs (b : SlotBank) : IO Unit := do
   unless reward.signers == [(old.vote,3)] && reward.totalStake == 3 && reward.maxReward == budget.1 &&
       final.signers == [new.vote] && plan.leaderVote == new.vote do throw (IO.userError "footer mixed epoch snapshots")
 
-/-- All three votes earn rewards. One collector is ineligible, and a credit
-to the incinerator does not count towards the next capitalization budget. -/
+/-- One collector is ineligible. Two votes pay the incinerator, whose
+combined credit does not count towards the next capitalization budget. -/
 private def checkVotePayments (bank : SlotBank) : IO Unit := do
   let key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
   let validator (vote collector : Pubkey) : Epoch.Validator :=
@@ -71,16 +71,20 @@ private def checkVotePayments (bank : SlotBank) : IO Unit := do
   let account := {emptyAccount with lamports := 50, owner := Pubkey.voteProgram}
   let bank := (bank.put self account).put ineligible account
   let bank := bank.put Pubkey.incinerator {emptyAccount with lamports := 1}
-  let vs := #[validator self self, validator (key 12) ineligible, validator (key 13) Pubkey.incinerator]
-  let votes := PubkeyMap.ofArray #[(self, 3), (key 12, 5), (key 13, 7)] id
+  let vs := #[validator self self, validator (key 12) ineligible, validator (key 13) Pubkey.incinerator,
+              validator (key 15) Pubkey.incinerator]
+  let votes := PubkeyMap.ofArray #[(self, 3), (key 12, 5), (key 13, 2), (key 15, 5)] id
   let payments := Epoch.payVotes bank vs votes
-  unless payments.distributed == 15 && payments.credited == 3 &&
-      (payments.bank.get self).lamports == 53 && (payments.bank.get ineligible).lamports == 50 &&
-      (payments.bank.get Pubkey.incinerator).lamports == 8 do
-    throw (IO.userError "vote distribution and capitalization credit disagree")
+  let reversed := Epoch.payVotes bank vs.reverse votes
+  for p in [payments, reversed] do
+    unless p.distributed == 15 && p.credited == 3 && (p.bank.get self).lamports == 53 &&
+        (p.bank.get ineligible).lamports == 50 && (p.bank.get Pubkey.incinerator).lamports == 8 do
+      throw (IO.userError "vote distribution and capitalization credit disagree")
+  unless payments.bank.lthash == reversed.bank.lthash && payments.bank.capitalization == reversed.bank.capitalization do
+    throw (IO.userError "collector traversal order changed bank accounting")
 
-/-- Equal first bytes are not equal votes. Updating one of them moves it
-ahead of its neighbor in the snapshot and account-write traversal. -/
+/-- Repeated votes add their weights and keep their last snapshot value.
+Addresses with the same prefix remain distinct. -/
 private def checkVoteMaps : IO Unit := do
   let key (first last : UInt8) : Pubkey := ⟨⟨(Array.replicate 31 first).push last⟩, rfl⟩
   let a := key 3 1
@@ -89,9 +93,9 @@ private def checkVoteMaps : IO Unit := do
   let rows := #[(a, 10), (b, 7), (c, 0), (a, 5)]
   let weights : Epoch.Weights := PubkeyMap.sumBy rows id
   let snapshot := PubkeyMap.ofArray rows id
-  unless weights.visitOrder == [c, a, b] && weights.get? a == some 15 && snapshot.get? a == some 5 &&
+  unless decide (weights.keys.Perm [a, b, c]) && weights.get? a == some 15 && snapshot.get? a == some 5 &&
       weights.get? b == some 7 && weights.get? c == some 0 && weights.get? (key 3 0) == none do
-    throw (IO.userError "vote map lost update order, weight, or a colliding address")
+    throw (IO.userError "vote map lost a key, weight, or snapshot value")
 
 /-- A zero-lamport payout can still have to write credits. It is distinct
 from an omitted payout, including when the validator's weight is zero. -/

@@ -118,10 +118,11 @@ def effectiveWeights (bank : SlotBank) (epoch : Nat) (stakes : Array Delegation)
   PubkeyMap.sumBy stakes fun stake => (stake.vote, (status stake epoch rateChange stakeHistory).effective)
 
 /-- SIMD-0357: require a BLS key and enough balance for rent plus the ticket;
-at the 2,000-validator cutoff, omit everyone tied with the 2,001st account. -/
+at the 2,000-validator cutoff, omit everyone tied with the 2,001st account.
+Return the selected validators in vote-address order. -/
 private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Except Gap (Array Validator) := do
   let mut validators := #[]
-  for key in amounts.visitOrder do
+  for key in amounts.keys do
     let stake := amounts.getD key 0
     let account := bank.get key
     if stake == 0 || account.owner != Pubkey.voteProgram then continue
@@ -145,13 +146,13 @@ private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Exc
     let byStake := validators.toList.mergeSort fun left right => left.stake ≥ right.stake
     let cutoff := byStake[maxValidators]!.stake
     validators := validators.filter (·.stake > cutoff)
-  return validators
+  return (validators.toList.mergeSort fun left right => !Leaders.keyLt right.vote left.vote).toArray
 
+/-- Encode the vote-address-ordered snapshot from `readVotes`. -/
 private def writeDelegatedWeights (bank : SlotBank) (rewarded : Nat) (validators : Array Validator)
     (weights : Weights) : Except Gap SlotBank := do
-  let sorted := validators.toList.mergeSort fun left right => !Leaders.keyLt right.vote left.vote
   let header := le 8 rewarded ++ le 8 validators.size
-  let data := sorted.foldl (fun bytes validator =>
+  let data := validators.foldl (fun bytes validator =>
     bytes ++ validator.vote.bytes ++ le 8 (weights.getD validator.vote 0)) header
   let some key := weightsAddress | throw .newEpoch
   return bank.putTracked key { emptyAccount with lamports := max 1 (bank.rentExempt (16 + 40 * maxValidators)), data }
@@ -216,7 +217,7 @@ def payVotes (bank : SlotBank) (validators : Array Validator) (votes : Weights) 
     guard (amount != 0)
     return (if custom then vote.collector else vote.vote, amount)
   let collectors : Weights := PubkeyMap.sumBy allocations id
-  for key in collectors.visitOrder do
+  for key in collectors.keys do
     let total := collectors.getD key 0
     distributed := distributed + total
     let self := !custom || ((lookupValidator validators key).any fun vote => vote.collector == key && votes.getD key 0 != 0)

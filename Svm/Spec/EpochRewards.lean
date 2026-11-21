@@ -49,13 +49,6 @@ def rateEpoch (bank : SlotBank) :=
 
 abbrev Weights := PubkeyMap Nat
 
-/-- Preserve the replay model's traversal order for validator snapshots and
-reward writes: ascending first address byte, newest update first
-among ties. This order is independent of the map used for lookup. -/
-def Weights.visitOrder (weights : Weights) : List Pubkey :=
-  let firstByte (key : Pubkey) := key.bytes[0]'(by rw [key.size_eq]; decide)
-  weights.keys.reverse.mergeSort fun left right => firstByte left ≤ firstByte right
-
 def readWeights (bank : SlotBank) (epoch : Nat) : Option Weights := do
   let account ← bank.account (← weightsAddress)
   let count := loadLE account.data 8 8
