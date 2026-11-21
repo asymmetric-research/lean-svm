@@ -37,3 +37,10 @@ not an improvement.
 
 Times vary with the machine; compare runs from the same host.  `--cpu N`
 chooses the core the process is pinned to.
+
+The paired `ed25519-{before,after}` runs on `9i` measure the proved
+replacements in `Svm/Exec/Ed25519.lean`: three interleaved repetitions per
+binary, on CPU 2. Median wire admission fell from 0.91 to 0.20 s on the
+446-transaction block and from 2.32 to 0.51 s on the 1,106-transaction
+block. The sum of median block times fell from 15.25 to 11.82 s; all
+18 bank hashes matched.
