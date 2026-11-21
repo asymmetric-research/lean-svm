@@ -138,10 +138,11 @@ never derive them from a vote account after the boundary. -/
 def distribute (b : SlotBank) : Except Gap SlotBank := do
   let k := Pubkey.sysvarEpochRewards
   let data := (b.get k).data
-  if data.size < 81 || data.get! 80 != 1 then return b
+  let some rewards := EpochRewardsSysvar.decode data | return b
+  if !rewards.active then return b
   let some height := b.epochInputs.height | throw .partitionedRewards
-  let start := loadLE data 0 8
-  let count := loadLE data 8 8
+  let start := rewards.distributionStartHeight
+  let count := rewards.partitionCount
   if count == 0 || count > 43200 || start+count > u64Max then return b
   let mut next := b
   if height < start+count then
@@ -151,8 +152,8 @@ def distribute (b : SlotBank) : Except Gap SlotBank := do
         let some ds := delegations b | throw .partitionedRewards
         let some w := readWeights b (b.epoch-1) | throw .partitionedRewards
         let some es := history (b.get Pubkey.sysvarStakeHistory).data | throw .partitionedRewards
-        let r := calculate b (b.epoch-1) (loadLE data 64 8) ds es w b.epochInputs.t1 b.epochInputs.t2 b.epochInputs.t3
-        pure (partitionPlan r.payouts (data.extract 16 48) count)
+        let r := calculate b (b.epoch-1) rewards.totalRewards ds es w b.epochInputs.t1 b.epochInputs.t2 b.epochInputs.t3
+        pure (partitionPlan r.payouts rewards.parentBlockhash count)
     next := {next with epochInputs.plan := some ps}
     if height < start then return next
     let some rows := ps[height-start]? | throw .partitionedRewards
@@ -170,17 +171,16 @@ def distribute (b : SlotBank) : Except Gap SlotBank := do
       let d := storeLE (storeLE a.data 156 adj 8) 188 row.credits 8
       let d := if adj == 0 && amount != 0 then storeLE d 172 (b.epoch-1) 8 else d
       next := next.putTracked row.key {a with lamports := balance, data := d}
-    let distributed := loadLE data 72 8+paid
-    if distributed > loadLE data 64 8 then throw .partitionedRewards
-    next := next.setSysvar k (storeLE (data.extract 0 81) 72 distributed 8)
+    let distributed := rewards.distributedRewards + paid
+    if distributed > rewards.totalRewards then throw .partitionedRewards
+    next := next.setSysvar k (EpochRewardsSysvar.writeDistributed data distributed)
     if fees != 0 then
-      if (next.get k).lamports < fees+b.rentExempt 81 then throw .partitionedRewards
+      if (next.get k).lamports < fees+b.rentExempt EpochRewardsSysvar.byteSize then throw .partitionedRewards
       next := next.putTracked k {(next.get k) with lamports := (next.get k).lamports-fees}
   if height+1 ≥ start+count then
-    let d := ((next.get k).data.extract 0 81).set! 80 0
-    next := next.setSysvar k d
+    next := next.setSysvar k (EpochRewardsSysvar.deactivate (next.get k).data)
     if b.features.active .block_revenue_sharing then
-      next := next.putTracked k {(next.get k) with lamports := max 1 (b.rentExempt 81)}
+      next := next.putTracked k {(next.get k) with lamports := max 1 (b.rentExempt EpochRewardsSysvar.byteSize)}
     next := {next with epochInputs.plan := none}
   return next
 

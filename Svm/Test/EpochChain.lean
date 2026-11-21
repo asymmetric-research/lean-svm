@@ -45,13 +45,36 @@ private def checkFooterEpochs (b : SlotBank) : IO Unit := do
   unless reward.signers == [(old.vote,3)] && reward.totalStake == 3 && reward.maxReward == budget.1 &&
       final.signers == [new.vote] && plan.leaderVote == new.vote do throw (IO.userError "footer mixed epoch snapshots")
 
+/-- All three votes earn rewards. One collector is ineligible, and a credit
+to the incinerator does not count towards the next capitalization budget. -/
+private def checkVotePayments (bank : SlotBank) : IO Unit := do
+  let key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
+  let validator (vote collector : Pubkey) : Epoch.Validator :=
+    { vote, collector, node := vote, stake := 1, blockRevenueCollector := vote, commission := 0
+      pending := 0, credits := #[] }
+  let self := key 11
+  let ineligible := key 14
+  let bank := {bank with features := .ofList [.custom_commission_collector]}
+  let account := {emptyAccount with lamports := 50, owner := Pubkey.voteProgram}
+  let bank := (bank.put self account).put ineligible account
+  let bank := bank.put Pubkey.incinerator {emptyAccount with lamports := 1}
+  let vs := #[validator self self, validator (key 12) ineligible, validator (key 13) Pubkey.incinerator]
+  let votes := ((({} : Epoch.Weights).insert self.bytes 3).insert (key 12).bytes 5).insert (key 13).bytes 7
+  let payments := Epoch.payVotes bank vs votes
+  unless payments.distributed == 15 && payments.credited == 3 &&
+      (payments.bank.get self).lamports == 53 && (payments.bank.get ineligible).lamports == 50 &&
+      (payments.bank.get Pubkey.incinerator).lamports == 8 do
+    throw (IO.userError "vote distribution and capitalization credit disagree")
+
 /-- Replay the vector `Svm/Test/data/epoch/<name>.ctx` (`epoch` or `resume`). -/
 def run (name : String) : IO Unit := do
   let raw ← IO.FS.readBinFile (← dataFile s!"epoch/{name}.ctx")
   let some input := Pb.decode raw | throw (IO.userError "bad context")
   let capture ← IO.ofExcept (BlockCapture.decode input)
   let setup ← IO.ofExcept (if name == "epoch" then capture.replaySetup else capture.fixtureSetup)
-  if name == "epoch" then checkSparseFooterWrite raw setup
+  if name == "epoch" then
+    checkSparseFooterWrite raw setup
+    checkVotePayments setup.bank
   let rows ← IO.FS.lines (← dataFile s!"epoch/{name}.expected")
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")
   let mut b := setup.bank

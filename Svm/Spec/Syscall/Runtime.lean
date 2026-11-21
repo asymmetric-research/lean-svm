@@ -70,7 +70,7 @@ def getEpochRewards : Syscall := fun out _ _ _ _ => do
     fail .syscall
   let l ← st out 16 96
   let some b := ctx.sysvars.epochRewards | fail (.instr .unsupportedSysvar)
-  writeBytes l (b.extract 0 81 ++ zeros 15)
+  writeBytes l (b.extract 0 EpochRewardsSysvar.byteSize ++ zeros (96 - EpochRewardsSysvar.byteSize))
   setR0 0
 
 /-- `sol_get_epoch_stake`: total stake for a null address, else the stake
