@@ -1,0 +1,132 @@
+--- a/Svm/Exec/ProgramCache.lean
++++ b/Svm/Exec/ProgramCache.lean
+@@ -8,12 +8,126 @@
+   ready : ReadyProgram
+   decoded : Decoded ready.program
+ 
++private def verifyDecoded (p : Program) (i : Nat) (w : U64) (di : Option Instr) : Except VerifyError Nat := do
++  let v := p.version
++  let r := RawInstr.ofWord w
++  let some ins := di | throw .invalidOpcode
++  let checkJump (off : U16) : Except VerifyError Unit := do
++    let target : Int := (i : Int) + off.toInt16.toInt + 1
++    if target < 0 ∨ target ≥ (p.text.size : Int) then throw .jumpOutOfBounds
++    if p.opcodeAt target.toNat = 0 then throw .jumpToLddwTail
++  let skip : Nat ←
++    match ins with
++    | .ja off => do checkJump off; pure 0
++    | .jmp _ _ _ _ off => do checkJump off; pure 0
++    | .endian _ _ bits =>
++      if bits.toNat = 16 ∨ bits.toNat = 32 ∨ bits.toNat = 64 then pure 0
++      else throw .invalidEndianWidth
++    | .lddw _ _ =>
++      if i + 1 ≥ p.text.size then throw .incompleteLddw
++      else if p.opcodeAt (i + 1) ≠ 0 then throw .lddwNoTail
++      else pure 1
++    | .alu w op _ (.imm x) =>
++      match op with
++      | .div | .mod => if x = 0 then throw .divideByZeroImm else pure 0
++      | .lsh | .rsh | .arsh =>
++        let bits := match w with | .w32 => 32 | .w64 => 64
++        if x.toNat ≥ bits then throw .shiftOverflow else pure 0
++      | _ => pure 0
++    | .pqr _ op _ (.imm x) =>
++      match op with
++      | .udiv | .urem | .sdiv | .srem => if x = 0 then throw .divideByZeroImm else pure 0
++      | _ => pure 0
++    | .callx d s imm =>
++      let n := if v.callxUsesSrcReg then s.val
++               else if v.callxUsesDstReg then d.val
++               else imm.toNat
++      if n > 9 then throw .invalidCallxReg else pure 0
++    | _ => pure 0
++  -- Register checks apply to the raw fields of every instruction.
++  if r.src.val > 10 then throw .invalidSrcReg
++  -- SIMD-0166: `add64 r10, imm` adjusts the stack pointer manually.
++  if r.dst.val = 10 ∧ v.manualStackFrameBump ∧ r.opc.toNat = 0x07 ∧ r.imm.toNat % 64 = 0 then
++    return skip
++  let isStore := match ins with | .store .. => true | _ => false
++  if r.dst.val = 10 ∧ !isStore then throw .invalidDstReg
++  if r.dst.val > 10 then throw .invalidDstReg
++  return skip
++
++private def verifyFromTable (p : Program) (d : Decoded p) (i : Nat) : Except VerifyError Unit :=
++  if h : i < p.text.size then
++    match verifyDecoded p i p.text[i] (d.words.get[i]?.getD none) with
++    | .error e => .error e
++    | .ok skip => verifyFromTable p d (i+1+skip)
++  else .ok ()
++termination_by p.text.size - i
++
++private theorem verifyFromTable_eq (p : Program) (d : Decoded p) (i : Nat) :
++    verifyFromTable p d i = verifyFrom p i := by
++  rw [verifyFromTable, verifyFrom]
++  split
++  · rename_i h
++    have hd : d.words.get[i]?.getD none = decode p.version (RawInstr.ofWord p.text[i]) := by
++      simp only [d.correct, Array.getElem?_map, Array.getElem?_eq_getElem h, Option.map_some, Option.getD_some]
++    rw [hd]; change (match verifyInstr p i p.text[i] with | .error e => _ | .ok skip => _) = _
++    cases hstep : verifyInstr p i p.text[i] with
++    | error _ => rfl
++    | ok skip => exact verifyFromTable_eq p d (i+1+skip)
++  · rfl
++termination_by p.text.size - i
++
++private def fromLoaded (f : FeatureSet) (l : Elf.Loaded) : Option Image := do
++  if l.textSz % 8 != 0 then none else
++    let prog := l.toProgram f false
++    let table := Decoded.prepare prog
++    if prog.text.size != 0 && (verifyFromTable prog table 0).isOk then
++      some ⟨⟨l,prog⟩,table⟩
++    else none
++
++private theorem fromLoaded_eq (f : FeatureSet) (l : Elf.Loaded) :
++    (fromLoaded f l).map Image.ready =
++      (if l.valid f false then some (ReadyProgram.mk l (l.toProgram f false)) else none) := by
++  by_cases hs : l.textSz % 8 = 0 <;> by_cases he : (l.toProgram f false).text.size = 0 <;>
++    by_cases hv : (verifyFrom (l.toProgram f false) 0).isOk = true <;>
++    simp [fromLoaded, Elf.Loaded.valid, verify, hs, he, hv, verifyFromTable_eq] at * <;> rfl
++
++private def prepareOnce (f : FeatureSet) (acct : Account) : Option Image := do
++  let elf ←
++    if acct.owner = Pubkey.bpfLoaderUpgradeable then do
++      if acct.data.size < programdataMetadataSize then none
++      let .programData .. ← LoaderState.decode acct.data | none
++      some (acct.data.extract programdataMetadataSize acct.data.size)
++    else if acct.owner = Pubkey.bpfLoader || acct.owner = Pubkey.bpfLoaderDeprecated then
++      some acct.data
++    else none
++  let l ← (Elf.load (Elf.configFor f false) elf).toOption
++  fromLoaded f l
++
++private theorem prepareOnce_eq (f : FeatureSet) (a : Account) :
++    (prepareOnce f a).map Image.ready = readyProgram f a := by
++  have last (bytes : ByteArray) :
++      ((Elf.load (Elf.configFor f false) bytes).toOption.bind (fromLoaded f)).map Image.ready =
++      (((Elf.load (Elf.configFor f false) bytes).toOption.bind fun l => if l.valid f false then some l else none).map
++        fun l => ReadyProgram.mk l (l.toProgram f)) := by
++    cases (Elf.load (Elf.configFor f false) bytes).toOption with
++    | none => rfl
++    | some l => simp only [Option.bind_some, fromLoaded_eq]; split <;> rfl
++  simp only [prepareOnce, readyProgram, loadProgram, Option.bind_eq_bind]
++  by_cases hu : a.owner = Pubkey.bpfLoaderUpgradeable
++  · simp only [hu, ↓reduceIte]
++    split
++    · rfl
++    · cases e : LoaderState.decode a.data with
++      | none => rfl
++      | some st => cases st <;> simp only [Option.bind_some, Option.bind_none, Option.map_none] <;> exact last _
++  · simp only [hu, ↓reduceIte]
++    split <;> simp only [Option.bind_some, Option.bind_none, Option.map_none] <;> exact last _
++
+ def prepareImage (f : FeatureSet) (a : Account) : Option Image :=
+-  (readyProgram f a).map fun rp => ⟨rp, .prepare rp.program⟩
++  prepareOnce f a
+ 
+ theorem prepareImage_eq (f : FeatureSet) (a : Account) :
+-    (prepareImage f a).map Image.ready = readyProgram f a := by
+-  simp [prepareImage, Function.comp_def]
++    (prepareImage f a).map Image.ready = readyProgram f a := prepareOnce_eq ..
+ 
+ /-- A collision can only add a bucket lookup. Every entry carries its own
+ certificate, including for a cached `none`; the bucket map needs no invariant. -/

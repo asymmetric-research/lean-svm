@@ -1,0 +1,186 @@
+--- /dev/null
++++ b/Svm/Exec/RewardIndex.lean
+@@ -0,0 +1,70 @@
++import Svm.Exec.Specialize
++import Svm.Spec.Block
++
++namespace Svm.Exec.RewardIndex
++open Svm.Epoch
++
++private def voteIndex (vs : Array Validator) : Weights :=
++  vs.zipIdx.foldl (fun (w : Weights) (v,i) => w.insert v.vote.bytes i) {}
++
++private def voteAt (vs : Array Validator) (indices : Weights) (k : Pubkey) : Option Validator :=
++  (indices.get? k.bytes).bind fun i => vs[i]?
++
++def calculateIndexed (b : SlotBank) (rewarded total : Nat) (ds : Array Delegation) (es : Array Entry)
++    (w : Weights) (vs older oldest : Array Validator) : Rewards := Id.run do
++  let mut r : Rewards := {}
++  let currentIndex := voteIndex vs
++  let olderIndex := voteIndex older
++  let oldestIndex := voteIndex oldest
++  for s in ds do
++    let st := status s rewarded (rateEpoch b) es
++    let inactive := st.effective == 0 && st.activating == 0
++    if b.features.active .remove_inactive_stakes && inactive then continue
++    let adjust := !inactive && s.amount > s.balance-b.rentExempt s.size
++    let weight := w.getD s.vote.bytes 0
++    let v := voteAt vs currentIndex s.vote
++    let pending := (v.map (·.pending)).getD 0
++    let fees := if b.features.active .block_revenue_sharing then min pending (pending*st.effective/weight) else 0
++    let mut obs := s.observed
++    let mut points := 0
++    let mut force := false
++    let mut voteReward := 0
++    if let some v := v then
++      let ec := v.credits.back?
++      let last := (ec.map (·.credits)).getD 0
++      if last < obs then
++        obs := last
++        force := true
++      else if let some e := ec then
++        if e.epoch == rewarded && last > obs then
++          let earned := last-max obs e.prevCredits
++          obs := last
++          points := earned*st.effective/weight
++          force := earned != 0 && st.effective != 0 && weight == 0
++      if total == 0 || s.activation == rewarded then force := true
++      if force then points := 0
++      if points == 0 && !force && (inactive || obs == s.observed) then obs := s.observed
++      let commission := min 10000 (if b.features.active .delay_commission_updates then
++        (((voteAt oldest oldestIndex s.vote).orElse fun _ => voteAt older olderIndex s.vote).getD v).commission
++        else v.commission)
++      let mine := points*(10000-commission)/10000
++      voteReward := points-mine
++      points := mine
++    if !force && obs == s.observed && points == 0 && voteReward == 0 && fees == 0 && !adjust then continue
++    r := {payouts := r.payouts.push ⟨s.key,obs,points,fees⟩
++          votes := r.votes.insert s.vote.bytes (r.votes.getD s.vote.bytes 0 + voteReward)}
++  return r
++
++theorem calculateIndexed_eq : @calculateIndexed = @Epoch.calculate := rfl
++
++section
++private theorem useIndexed : @Epoch.calculate = @calculateIndexed := rfl
++attribute [local csimp] useIndexed
++compile_for_exec Epoch.rollover as rolloverIndexed
++compile_for_exec Epoch.distribute as distributeIndexed
++compile_for_exec Epoch.prepare as prepareIndexed
++def prepareBlockIndexed : type_of% SlotBank.prepareBlock :=
++  (show Refinement SlotBank.prepareBlock from ⟨_, by delta SlotBank.prepareBlock; rfl⟩).val
++theorem prepareBlockIndexed_eq : prepareBlockIndexed = SlotBank.prepareBlock := rfl
++end
++end Svm.Exec.RewardIndex
+--- a/Svm/Exec/Block.lean
++++ b/Svm/Exec/Block.lean
+@@ -1,3 +1,4 @@
++import Svm.Exec.RewardIndex
+ import Svm.Exec.Runtime
+ import Svm.Exec.Leaders
+ import Svm.Spec.WireBlock
+@@ -180,23 +181,23 @@
+   simp only [executeVerifiedBlock, executeBlock_eq, Svm.executeVerifiedBlock]
+ 
+ /-- Select the cache after epoch processing, when the executing bank's feature set is known. -/
+-def blockAfterPrepare (cache : SlotBank → ProgramCache) (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
+-  let b ← b.prepareBlock
++def blockAfterPrepare (indexed : Bool) (cache : SlotBank → ProgramCache) (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
++  let b ← (if indexed then RewardIndex.prepareBlockIndexed else SlotBank.prepareBlock) b
+   let (b, results) ← blockTxns (cache b) b blk.txns
+   let b ← b.applyFooter blk.footer
+   let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
+   return { bank := b, bankHash, results }
+ 
+-theorem blockAfterPrepare_eq (cache : SlotBank → ProgramCache) (b : SlotBank) (blk : Block) :
+-    blockAfterPrepare cache b blk = Svm.executeBlock b blk := by
+-  simp only [blockAfterPrepare, Svm.executeBlock, blockTxns_eq] <;> rfl
+-
+-def verifiedAfterPrepare {rs} (cache : SlotBank → ProgramCache) (b : SlotBank) (vs : Wire.VerifiedPackets rs)
++theorem blockAfterPrepare_eq (indexed : Bool) (cache : SlotBank → ProgramCache) (b : SlotBank) (blk : Block) :
++    blockAfterPrepare indexed cache b blk = Svm.executeBlock b blk := by
++  cases indexed <;> simp only [blockAfterPrepare, RewardIndex.prepareBlockIndexed_eq, Svm.executeBlock, blockTxns_eq] <;> rfl
++
++def verifiedAfterPrepare {rs} (indexed : Bool) (cache : SlotBank → ProgramCache) (b : SlotBank) (vs : Wire.VerifiedPackets rs)
+     (blockhash : ByteArray) (footer : Option Footer) :=
+-  blockAfterPrepare cache b ⟨vs.txns, blockhash, footer⟩
+-
+-theorem verifiedAfterPrepare_eq {rs} (cache : SlotBank → ProgramCache) :
+-    @verifiedAfterPrepare rs cache = @Svm.executeVerifiedBlock rs := by
++  blockAfterPrepare indexed cache b ⟨vs.txns, blockhash, footer⟩
++
++theorem verifiedAfterPrepare_eq {rs} (indexed : Bool) (cache : SlotBank → ProgramCache) :
++    @verifiedAfterPrepare rs indexed cache = @Svm.executeVerifiedBlock rs := by
+   funext b vs blockhash footer
+   exact blockAfterPrepare_eq ..
+ 
+--- a/Svm/Harness/MainnetBlock.lean
++++ b/Svm/Harness/MainnetBlock.lean
+@@ -170,14 +170,14 @@
+     | none => throw "validator of the block context missing in the sidecar"
+   return { setup with bank := { setup.bank with leaderStakes := stakes }, leaderStakes := stakes }
+ 
+-private def alignedRun (setup : BlockTest.Setup) (a : SignedDump.Admitted) (bank : SlotBank) (input : Pb.Msg)
++private def alignedRun (indexed : Bool) (setup : BlockTest.Setup) (a : SignedDump.Admitted) (bank : SlotBank) (input : Pb.Msg)
+     (footer : Option Footer) : Except String BlockTest.Run := do
+   let cache := fun (b : SlotBank) => Id.run do
+     let activeDiff := Feature.all.filter fun f => b.features.active f != setup.features.active f
+     let slotDiff := Feature.all.filter fun f => b.features.activationSlot f != setup.features.activationSlot f
+     dbg_trace "slot={b.slot} active_mismatches={activeDiff.size} activation_slot_mismatches={slotDiff.size}"
+     return Exec.ProgramCache.build b.features (setup.accounts.fold (fun acc _ a => acc.push a) #[])
+-  BlockTest.fromOutcome setup input (← (Exec.verifiedAfterPrepare cache bank a.verified setup.poh footer).mapError BlockTest.blockError)
++  BlockTest.fromOutcome setup input (← (Exec.verifiedAfterPrepare indexed cache bank a.verified setup.poh footer).mapError BlockTest.blockError)
+ 
+ /-- Compare the footer plan the model derives on `b` with Firedancer's. -/
+ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
+@@ -315,7 +315,7 @@
+     && a.data.size == b.data.size && hash a.data == hash b.data
+ 
+ /-- Run the next dumped block on the chain (`none`: this is the first). -/
+-def chainStep (prev : Option Chain) (ctx side wire : ByteArray) (aligned := false) : Except String ChainStep := do
++def chainStep (prev : Option Chain) (ctx side wire : ByteArray) (aligned := false) (indexed := false) : Except String ChainStep := do
+   let s ← replaySide side
+   let some input := Pb.decode ctx | throw "undecodable block context"
+   let (setup, admitted) ← checkedSetup s input wire (prev.any (·.bank.epochInputs.featuresComplete))
+@@ -349,7 +349,7 @@
+         | some st => st
+         | none => accounts[k.bytes]?
+       pure { child with account := lookup, parentAccount := lookup }
+-  let r ← (if aligned then alignedRun else runChecked) setup admitted { bank with writtenKeys := some [] } input s.footer
++  let r ← (if aligned then alignedRun indexed else runChecked) setup admitted { bank with writtenKeys := some [] } input s.footer
+   if r.o.bankHash ≠ s.bankHash then
+     errs := errs.push s!"bank hash {BlockTest.hex r.o.bankHash}, expected {BlockTest.hex s.bankHash}"
+   if r.o.bank.capitalization ≠ s.capitalization then
+--- a/Main.lean
++++ b/Main.lean
+@@ -160,24 +160,24 @@
+     IO.println s!"recovered signature-checked packets to {dst}"
+     return 0
+   | "mainnet" :: rest => runMainnet rest
+-  | ["epoch-profile", dir] => do
++  | ["epoch-index", dir, order] => do
+     let mut chain : Option MainnetBlock.Chain := none
+     for slot in [461375999:461376003] do
+       let base := dir ++ s!"/block-{slot}"
+       let ctx ← IO.FS.readBinFile (base++".blockctx")
+       let side ← IO.FS.readBinFile (base++".footer")
+       let wire ← IO.FS.readBinFile (base++".wire")
+-      let order := if slot < 461376001 then [true] else if slot % 2 == 0 then [false,true] else [true,false]
++      let order := if slot != 461376000 then [true] else if order == "cf" then [false,true] else [true,false]
+       let mut next := none
+-      for aligned in order do
++      for indexed in order do
+         let t ← IO.monoNanosNow
+-        let st ← IO.ofExcept (← IO.lazyPure fun _ => MainnetBlock.chainStep chain ctx side wire aligned)
++        let st ← IO.ofExcept (← IO.lazyPure fun _ => MainnetBlock.chainStep chain ctx side wire true indexed)
+         let finish ← IO.monoNanosNow
+         let elapsed := finish-t
+-        IO.println s!"span slot={slot} aligned={aligned} start={t} end={finish}"
+-        IO.println s!"slot={slot} aligned={aligned} ns={elapsed} errs={st.errs} bankhash={BlockTest.hex st.chain.bankHash}"; (← IO.getStdout).flush
++        IO.println s!"span slot={slot} indexed={indexed} start={t} end={finish}"
++        IO.println s!"slot={slot} indexed={indexed} ns={elapsed} errs={st.errs} bankhash={BlockTest.hex st.chain.bankHash}"; (← IO.getStdout).flush
+         unless st.errs.isEmpty do return 1
+-        if aligned then next := some st.chain
++        if indexed then next := some st.chain
+       chain := next
+     return 0
+   | ["mainnet-chain", dir] => do
