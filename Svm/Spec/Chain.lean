@@ -45,11 +45,12 @@ def executeBlock (b : SlotBank) (blk : Block) : BlockResult BlockOutcome := do
     let some (b, bankHash) := b.finalize blk.blockhash | throw (.failed .finalize)
     return { bank := b, bankHash, results }
 
-/-- The bank of a later slot of the same epoch, built on a finished bank:
+/-- The bank of a later slot, built on a finished bank:
 it sees the finished bank's accounts as its parent state and starts with
 empty per-slot counters (Firedancer `fd_banks_clone_from_parent`). -/
 def SlotBank.child (b : SlotBank) (bankHash : ByteArray) (slot : Nat) : SlotBank :=
   { b with slot, parentSlot := b.slot, parentAccount := b.account
+           epochInputs.height := b.epochInputs.height.map (·+1)
            parentBankHash := bankHash, parentSignatureCount := b.signatureCount
            signatureCount := 0, executionFees := 0, priorityFees := 0
            cost := {} }
@@ -57,7 +58,7 @@ def SlotBank.child (b : SlotBank) (bankHash : ByteArray) (slot : Nat) : SlotBank
 /-- Process a chain of blocks, given with their slots, each on the bank the
 previous one left.  `b` is the finished bank the first block builds on and
 `bankHash` its bank hash. An invalid block propagates its error. A modelling
-gap ends the chain. Slots that start a new epoch are a modelling gap. -/
+gap ends the chain. Epoch snapshots and pending payouts are inherited. -/
 def executeBlocks (b : SlotBank) (bankHash : ByteArray) :
     List (Nat × Block) → BlockResult (List BlockOutcome)
   | [] => .ok []

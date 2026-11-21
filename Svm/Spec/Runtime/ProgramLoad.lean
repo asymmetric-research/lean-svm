@@ -63,14 +63,14 @@ def readyProgram (f : FeatureSet) (acct : Account) : Option ReadyProgram :=
 under the deployment rules and passes the verifier.  `requireV3` restricts
 deployment to sBPF v3+ (`disable_sbpf_v0_v1_v2_deployment`).
 
-Firedancer evaluates the feature set of the next slot here; the two differ
-only in the last slot of an epoch, which this model leaves to the block
-level. -/
-def deployable (f : FeatureSet) (elf : ByteArray) (requireV3 : Bool) : Bool :=
+`f` supplies the versions and syscall registry at the visibility slot.
+The VM itself uses the memory configuration of the executing slot. -/
+def deployable (f : FeatureSet) (elf : ByteArray) (requireV3 : Bool) (current : FeatureSet := f) : Bool :=
   let cfg := Elf.configFor f true
   let cfg := if requireV3 then { cfg with minVersion := 3 } else cfg
   match Elf.load cfg elf with
   | .error _ => false
-  | .ok l => l.valid f true
+  | .ok l => l.textSz % 8 == 0 && (verify {l.toProgram f true with
+      vasAdjust := current.active .virtual_address_space_adjustments}).isOk
 
 end Svm

@@ -155,6 +155,9 @@ def replaySide (bytes : ByteArray) : Except String Side := do
 context does not carry them), after checking that both describe the same
 validators. -/
 def withBls (s : Side) (setup : BlockTest.Setup) : Except String BlockTest.Setup := do
+  -- A full epoch capture already contains the parent fork's ranked sets.
+  -- A certificate may describe a different epoch from this block.
+  if setup.bank.epochInputs.featuresComplete then return setup
   let keys : Std.HashMap ByteArray (Pubkey × Nat × ByteArray × Bool) :=
     s.validators.foldl (fun t (vote, node, stake, bls, ok) => t.insert vote.bytes (node, stake, bls, ok)) {}
   if keys.size ≠ setup.bank.leaderStakes.size then
@@ -201,12 +204,12 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
 /-- Admit the packets inside `setupCtx`, after its fixture checks (as
 `dupCheck` and `traceBlock` do), so the executed transactions and `sigs` come
 from the same messages. -/
-private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) :
+private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) (haveEpochState := false) :
     Except String (BlockTest.Setup × SignedDump.Admitted) := do
   let (setup, a) ← BlockTest.setupCtxWith input false fun msgs => do
     let a ← SignedDump.checkPackets wire msgs
     pure (a.verified.txns.toArray, a)
-  return (← withBls s setup, a)
+  return (← if haveEpochState then pure setup else withBls s setup, a)
 
 /-- Two-phase wire replay: only the authenticated projection is executed.
 `Exec.wireBlock_eq_verified` relates this split (needed for the protobuf
@@ -306,7 +309,7 @@ def sameAccount (a b : Account) : Bool :=
 def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String ChainStep := do
   let s ← replaySide side
   let some input := Pb.decode ctx | throw "undecodable block context"
-  let (setup, admitted) ← checkedSetup s input wire
+  let (setup, admitted) ← checkedSetup s input wire (prev.any (·.bank.epochInputs.featuresComplete))
   let mut errs : Array String := #[]
   let mut overlap := 0
   let mut diverged := 0
@@ -347,6 +350,15 @@ def chainStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String 
   let keys := setup.accounts.fold (init := #[]) fun acc k _ => acc.push k
   let keys := keys ++ setup.keys.map (·.bytes)
     ++ r.o.results.foldl (fun (acc : Array ByteArray) o => acc ++ o.keys.map (·.bytes)) #[]
+  -- The boundary can create sysvars, migration targets and collector
+  -- accounts absent from the dump's pre-state (and every transaction).
+  let keys := if bank.epoch == bank.parentEpoch then keys else Id.run do
+    let targets := #[Pubkey.featureProgram, Pubkey.slashingProgram, Pubkey.associatedTokenProgram]
+    let pd := targets.filterMap (LoaderV3.programDataAddress Pubkey.bpfLoaderUpgradeable)
+    let created := #[Pubkey.sysvarStakeHistory, Pubkey.sysvarEpochRewards, Pubkey.incinerator,
+      Pubkey.loaderV4, Pubkey.zkTokenProofProgram, Pubkey.zkElGamalProofProgram] ++ targets
+    return keys ++ created.map (·.bytes) ++ pd ++ (#[Epoch.inflationAddress, Epoch.weightsAddress].filterMap id).map (·.bytes)
+      ++ r.o.bank.epochInputs.t1.map (·.collector.bytes)
   let known := keys.foldl (init := known) fun t k =>
     match Pubkey.ofBytes? k with
     | some key => t.insert k (r.o.bank.account key)

@@ -169,7 +169,7 @@ theorem bpfLoaderExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : Invo
     | exact h
     | exact bpfExecute_keeps hP hinv _ hm _ _ htop _ _ _ h
     | exact (LoaderV3.process_inv hP instr
-        { features := env.features, sysvars := env.sysvars, invoke } htop hinv).keep_of_eq
+        { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke } htop hinv).keep_of_eq
           (by assumption) h
 
 /-- The program ids that are not the system program's. -/

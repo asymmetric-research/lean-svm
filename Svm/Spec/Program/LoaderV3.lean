@@ -99,6 +99,7 @@ def encodeState : LoaderState → ByteArray
 /-- What the loader reads besides its accounts. -/
 structure Env where
   features : FeatureSet
+  slot : Nat := 0
   sysvars : SysvarCache
   /-- Executes the system program instructions the loader invokes. -/
   invoke : Invoker
@@ -229,7 +230,9 @@ def invokeSystem (env : Env) (data : ByteArray) (metas : Array CpiMeta)
 /-- Firedancer `fd_deploy_program`: the ELF must load under deployment
 rules and pass the verifier. -/
 def deployProgram (env : Env) (elf : ByteArray) (requireV3 : Bool) : M Unit := do
-  if !deployable env.features elf requireV3 then fail .invalidAccountData
+  let next := {env.features with active := fun g => env.features.active g ||
+    (env.features.activationSlot g == env.slot+1 && env.slot+1 < u64Max)}
+  if !deployable next elf requireV3 env.features then fail .invalidAccountData
 
 /-- The program-data address of a program: derived from the program's key
 under the loader's id (Firedancer `fd_pubkey_find_program_address`). -/

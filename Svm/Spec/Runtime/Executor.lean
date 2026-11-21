@@ -251,7 +251,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       match consumeCu cu upgradeableLoaderUnits with
       | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
       | .ok cu =>
-        let lenv : LoaderV3.Env := { features := env.features, sysvars := env.sysvars, invoke }
+        let lenv : LoaderV3.Env := { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke }
         let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
         return { txn := s.txn, cu := s.cu, result := .ofHost result }
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits

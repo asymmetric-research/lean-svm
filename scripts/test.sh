@@ -8,6 +8,12 @@ scripts/check_layers.sh
 lake build
 lake env lean scripts/ExecAudit.lean
 lake env lean --run scripts/EpochStake.lean
+epoch_ctx="$(mktemp)"
+trap 'rm -f "$epoch_ctx"' EXIT
+for vector in epoch resume; do
+  gzip -dc "scripts/epoch_vectors/$vector.ctx.gz" > "$epoch_ctx"
+  lake env lean --run scripts/EpochChain.lean "$vector" "$epoch_ctx"
+done
 python3 scripts/test_gap.py
 lake env lean --run scripts/ZkElGamal.lean
 python3 scripts/test_wire.py

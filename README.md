@@ -28,6 +28,8 @@ The native ZK ElGamal proof program supports context close and all twelve verifi
 
     .lake/build/bin/svm-test instrfx <test-vectors>/instr/fixtures/zk_sdk
 
+Epoch transitions run before the slot's transactions. The bank rotates its stake snapshots, activates features, and calculates vote and stake rewards. The following blocks pay stake accounts by **block height**, including when slots were skipped. The block suite checks bank hashes, capitalization, leader schedules and stake delegation fields. `scripts/test.sh` also runs two four-block chains against a pinned Firedancer oracle: one crosses an epoch boundary with a pending feature, and one restarts during a two-partition payout.
+
 The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<slot>.blockctx`, `block-<slot>.footer` and the signed packets in `block-<slot>.wire` (see [bench/README.md](bench/README.md)):
 
     svm-test mainnet [--execution-only] [--dup] <dump-dir | blockctx>
@@ -36,6 +38,8 @@ The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<sl
     svm-test bench         <blockctx> <footer>
 
 `mainnet` authenticates and replays each block in the directory, or the one block given, on its own and compares the bank hash, capitalization and lattice hash with the dump. `--execution-only` is for older dumps without `.wire` files: it executes the dumped transactions without checking signatures. `--dup` also resubmits each transaction after it commits, on blocks that replay correctly, and fails if a copy executes. `mainnet-chain` replays consecutive blocks, each on the model's state after the previous one. `mainnet-trace` shows where the model and the block part ways, using the transaction fixtures Firedancer dumped for the same slot. `bench` times one block and prints JSON; `tools/bench/bench.py` runs it.
+
+For mainnet replay across epochs, apply `tools/fd_oracle/epoch_dump.patch` after `replay_dump.patch` at the Firedancer pin and set `FD_DUMP_EPOCH_STATE=1` when capturing the initial bank. This opts into capturing all delegations, feature accounts, historical validator sets and genesis timing. Older sparse dumps can replay ordinary slots but cannot supply the missing epoch state.
 
 To generate cases and compare the sBPF core against Firedancer's VM:
 

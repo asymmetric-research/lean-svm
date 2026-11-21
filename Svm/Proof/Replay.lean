@@ -228,14 +228,14 @@ theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h 
 /-- Successful execution required both footer application and finalization. -/
 theorem _root_.Svm.executeBlock_ok {b : SlotBank} {blk : Block} {o : BlockOutcome}
     (ho : Svm.executeBlock b blk = .ok o) :
-    ∃ b1 last, b.prepare = some b1 ∧ Svm.executeBlockTxns b1 blk.txns = .ok (last, o.results) ∧
+    ∃ b1 last, b.prepareBlock = .ok b1 ∧ Svm.executeBlockTxns b1 blk.txns = .ok (last, o.results) ∧
       ∃ b3, last.applyFooter blk.footer = .ok (some b3) ∧
           b3.finalize blk.blockhash = some (o.bank, o.bankHash) := by
-  unfold Svm.executeBlock SlotBank.prepareBlock at ho
-  cases hg : b.coverageGap <;> simp [hg, bind, Except.bind, pure, Except.pure, throw] at ho
-  cases hp : b.prepare with
-  | none => simp [hp] at ho
-  | some b1 =>
+  unfold Svm.executeBlock at ho
+  simp only [bind, Except.bind, pure, Except.pure] at ho
+  cases hp : b.prepareBlock with
+  | error e => simp [hp] at ho
+  | ok b1 =>
     cases hr : Svm.executeBlockTxns b1 blk.txns with
     | error e => simp [hp, hr] at ho
     | ok p =>
@@ -261,7 +261,7 @@ theorem Guarded.executeBlock {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockO
     (h : Guarded b tx) (hne : blk.blockhash ≠ tx.recentBlockhash) (ho : executeBlock b blk = .ok o) :
     Guarded o.bank tx := by
   obtain ⟨b1, last, h1, run, hrest⟩ := executeBlock_ok ho
-  have hg := (h.of_same (prepare_same h1)).executeBlockTxns blk.txns run
+  have hg := (h.of_same (prepareBlock_same h1)).executeBlockTxns blk.txns run
   obtain ⟨_, hf, hfin⟩ := hrest
   exact (hg.applyFooter hf).finalize hne hfin
 
@@ -315,7 +315,7 @@ theorem Guarded.block_copies {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockO
     (i : Nat) (r : TxnOutcome) (hi : blk.txns[i]? = some tx) (hr : o.results[i]? = some r) :
     r.nonce.isSome = true := by
   obtain ⟨_, _, h1, run, -⟩ := executeBlock_ok ho
-  exact (h.of_same (prepare_same h1)).copies blk.txns run i r hi hr
+  exact (h.of_same (prepareBlock_same h1)).copies blk.txns run i r hi hr
 
 /-- The bank a block leaves guards every transaction the block committed
 without a durable nonce, if the block's hash is not the one the transaction

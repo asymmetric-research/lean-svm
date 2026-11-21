@@ -284,10 +284,13 @@ def plan (b : SlotBank) (f : Footer) : Except Gap (Option FooterPlan) := do
   let some leader := b.leader | throw .footerLeader
   -- The validator set of the epoch is the one its leader schedule is drawn
   -- from.
-  let validators := ranked b.leaderStakes
-  let sameEpoch (c : Cert) : Bool := EpochSchedule.epochOf b.epochSchedule c.slot = b.epoch
-  if (f.final.map sameEpoch) == some false then
-    throw .footerFinalEpoch
+  let stakesFor (c : Cert) : Option (Array VoteStake) :=
+    let e := EpochSchedule.epochOf b.epochSchedule c.slot
+    if e == b.epoch then some b.leaderStakes else b.epochInputs.previousLeaders.lookup e
+  let final ← f.final.mapM fun c => do
+    let some stakes := stakesFor c | throw Gap.footerFinalEpoch
+    pure ({ slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos
+            signers := (signersOf (ranked stakes) c.ranks).map (·.1) } : FinalCert)
   let reward ← match f.reward with
     | none => pure (some none)
     | some c =>
@@ -298,19 +301,15 @@ def plan (b : SlotBank) (f : Footer) : Except Gap (Option FooterPlan) := do
         else match rewardBudget b b.epoch with
           | none => pure none
           | some (maxReward, slotsPerEpoch) =>
-            if !sameEpoch c then
-              throw .footerRewardEpoch
-            let totalStake := b.leaderStakes.foldl (· + ·.stake) 0
+            let some stakes := stakesFor c | throw .footerRewardEpoch
+            let totalStake := stakes.foldl (· + ·.stake) 0
             if totalStake = 0 then pure none
             else pure (some (some
               { slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos, totalStake
                 maxReward, slotsPerEpoch
                 migrationEpoch := EpochSchedule.epochOf b.epochSchedule migrationSlot
-                signers := signersOf validators c.ranks }))
+                signers := signersOf (ranked stakes) c.ranks }))
   let some reward := reward | return none
-  let final := f.final.map fun c =>
-    ({ slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos
-       signers := (signersOf validators c.ranks).map (·.1) } : FinalCert)
   return some { leaderVote := leader.vote, reward, final }
 
 /-- Firedancer `apply_footer` without certificate verification.  An error

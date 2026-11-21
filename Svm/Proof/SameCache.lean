@@ -75,6 +75,18 @@ theorem prepare_same {b b' : SlotBank} (h : b.prepare = some b') : SameCache b b
       exact ((deriveFeeRate_same b).trans (updateClock_same h1)).trans
         ((updateSlotHashes_same h2).trans (updateLastRestartSlot_same b2))
 
+theorem prepareBlock_same {b b' : SlotBank} (h : b.prepareBlock = .ok b') : SameCache b b' := by
+  unfold prepareBlock at h
+  cases he : Epoch.prepare b with
+  | error e => simp [he, Except.mapError, bind, Except.bind] at h
+  | ok epoch =>
+    cases hp : (b.takeEpoch epoch).prepare with
+    | none => simp [he, hp, Except.mapError, bind, Except.bind, throw] at h
+    | some p =>
+      simp [he, hp, Except.mapError, bind, Except.bind, pure, Except.pure] at h
+      subst b'
+      exact (show SameCache b (b.takeEpoch epoch) from ⟨rfl,rfl⟩).trans (prepare_same hp)
+
 theorem updateSlotHistory_same {b b' : SlotBank} (h : b.updateSlotHistory = some b') : SameCache b b' := by
   unfold updateSlotHistory at h
   simp only [Option.map_eq_some_iff] at h
