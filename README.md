@@ -8,9 +8,13 @@ An executable Lean 4 model of the Solana runtime (SVM), written to capture its c
 
 ## Building and testing
 
+    lake test
+
+This builds the `SvmTest` library and runs the tests in `Svm/Test`, which need nothing outside the repository. Building the library also checks the axioms of the headline theorems and of every executable refinement. `lake test -- <name>...` runs only the named tests; `TestMain.lean` lists them.
+
     scripts/test.sh <path to a Firedancer checkout>
 
-This command builds everything, checks import layering and the no-`sorry` rule, and runs the conformance tests. The wire suite uses a C compiler and Cargo: `scripts/test_wire_oracles.sh <firedancer checkout>` compares Lean's parser and signature verdicts, exact signed slices and ordered signer keys with the Firedancer revision in `PINS` and the Agave crates in `scripts/wire_oracle/Cargo.lock`. The `svm-test` executable is built at `.lake/build/bin/svm-test` and supports these subcommands:
+This command builds everything, checks import layering and the no-`sorry` rule, runs `lake test`, and runs the conformance tests. The wire suite uses a C compiler and Cargo: `scripts/test_wire_oracles.sh <firedancer checkout>` compares Lean's parser and signature verdicts, exact signed slices and ordered signer keys with the Firedancer revision in `PINS` and the Agave crates in `scripts/wire_oracle/Cargo.lock`. The `svm-test` executable is built at `.lake/build/bin/svm-test` and supports these subcommands:
 
     svm-test instr     <firedancer>/src/flamenco/vm/instr_test
     svm-test vmdiff    <cases> <expected>
@@ -28,7 +32,7 @@ The native ZK ElGamal proof program supports context close and all twelve verifi
 
     .lake/build/bin/svm-test instrfx <test-vectors>/instr/fixtures/zk_sdk
 
-Epoch transitions run before the slot's transactions. The bank rotates its stake snapshots, activates features, and calculates vote and stake rewards. The following blocks pay stake accounts by **block height**, including when slots were skipped. The block suite checks bank hashes, capitalization, leader schedules and stake delegation fields. `scripts/test.sh` also runs two four-block chains against a pinned Firedancer oracle: one crosses an epoch boundary with a pending feature, and one restarts during a two-partition payout.
+Epoch transitions run before the slot's transactions. The bank rotates its stake snapshots, activates features, and calculates vote and stake rewards. The following blocks pay stake accounts by **block height**, including when slots were skipped. The block suite checks bank hashes, capitalization, leader schedules and stake delegation fields. `lake test` also runs two four-block chains against a pinned Firedancer oracle: one crosses an epoch boundary with a pending feature, and one restarts during a two-partition payout.
 
 The mainnet and bench subcommands replay blocks dumped by Firedancer: `block-<slot>.blockctx`, `block-<slot>.footer` and the signed packets in `block-<slot>.wire` (see [bench/README.md](bench/README.md)):
 
@@ -73,7 +77,9 @@ This project is licensed under the GNU Affero General Public License v3.0 (AGPL-
     Svm/Proof         lemmas and (later) the program logic
     Svm/Conformance   the observable-equivalence contract
     Svm/Harness       test drivers (IO)
+    Svm/Test          self-contained tests and axiom audits (`lake test`)
     Main.lean         svm-test executable
+    TestMain.lean     `lake test` driver
 
 `import Svm.Spec` is sufficient for execution and proofs. `import Svm.Exec`
 adds proved compiler replacements for the VM, memory operations, loading

@@ -1,8 +1,11 @@
 import Svm.Harness.MainnetBlock
+import Svm.Test.Basic
 
 /-! Run a single initial bank through the reward boundary. No later block
 context is loaded: the expected file contains only Firedancer observations. -/
 open Svm Svm.Harness
+
+namespace Svm.Test.EpochChain
 
 /-- A footer writes the clock PDA even when neither the sparse context nor
 any transaction mentions it. The next chained block must see that write. -/
@@ -42,14 +45,14 @@ private def checkFooterEpochs (b : SlotBank) : IO Unit := do
   unless reward.signers == [(old.vote,3)] && reward.totalStake == 3 && reward.maxReward == budget.1 &&
       final.signers == [new.vote] && plan.leaderVote == new.vote do throw (IO.userError "footer mixed epoch snapshots")
 
-def main (args : List String) : IO Unit := do
-  let [name,ctx] := args | throw (IO.userError "expected vector name and uncompressed initial block context")
-  let raw ← IO.FS.readBinFile ctx
+/-- Replay the vector `Svm/Test/data/epoch/<name>.ctx` (`epoch` or `resume`). -/
+def run (name : String) : IO Unit := do
+  let raw ← IO.FS.readBinFile (← dataFile s!"epoch/{name}.ctx")
   let some input := Pb.decode raw | throw (IO.userError "bad context")
   let capture ← IO.ofExcept (BlockCapture.decode input)
   let setup ← IO.ofExcept (if name == "epoch" then capture.replaySetup else capture.fixtureSetup)
   if name == "epoch" then checkSparseFooterWrite raw setup
-  let rows ← IO.FS.lines s!"scripts/epoch_vectors/{name}.expected"
+  let rows ← IO.FS.lines (← dataFile s!"epoch/{name}.expected")
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")
   let mut b := setup.bank
   let mut hash := b.parentBankHash
@@ -75,3 +78,5 @@ def main (args : List String) : IO Unit := do
         er.get! 80 == UInt8.ofNat active.toNat! && BlockTest.hex hash == expected do
       throw (IO.userError s!"slot {s}: cap {b.capitalization}, distributed {loadLE er 72 8}, active {er.get! 80}, bank hash {BlockTest.hex hash}; expected {row}")
   IO.println s!"Epoch chain ({name}): four Firedancer bank hashes, capitalization and reward sysvar matched"
+
+end Svm.Test.EpochChain

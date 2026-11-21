@@ -19,6 +19,6 @@ if grep -rnE --include='*.lean' '@\[[^]]*(implemented_by|extern)|^\s*(private )?
 # while loops (both compile to opaque fixpoints).
 if grep -rnE --include='*.lean' '^\s*(private\s+)?partial def|\bwhile\b' Svm/Spec Svm/Proof; then fail=1; fi
 # No sorry and no axioms anywhere.
-if grep -rnw --include='*.lean' 'sorry' Svm Main.lean; then fail=1; fi
+if grep -rnw --include='*.lean' 'sorry' Svm Main.lean TestMain.lean; then fail=1; fi
 if grep -rnE --include='*.lean' '^\s*axiom ' Svm; then fail=1; fi
 exit $fail

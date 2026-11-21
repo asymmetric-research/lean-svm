@@ -1,12 +1,14 @@
 import Svm.Harness.MainnetBlock
+import Svm.Test.Basic
 
 /-! Exercise the same captured rows as a fixture, sparse dump, and epoch
 snapshot. Only the fixture convention may fill an unreported feature. -/
 open Svm Svm.Harness
 
-def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "expected the epoch vector's initial context")
-  let some input := Pb.decode (← IO.FS.readBinFile path) | throw (IO.userError "invalid context")
+namespace Svm.Test.BlockCapture
+
+def run : IO Unit := do
+  let some input := Pb.decode (← IO.FS.readBinFile (← dataFile "epoch/epoch.ctx")) | throw (IO.userError "invalid context")
   let capture ← IO.ofExcept (BlockCapture.decode input)
   let .epoch _ ns year := capture.header | throw (IO.userError "expected full epoch header")
   match BlockCapture.decode (input.filter (·.1 != 104)) with
@@ -76,3 +78,5 @@ def main (args : List String) : IO Unit := do
   unless parentRead .currentTransaction == 24 && parentRead .parentSlot == 23 do
     throw (IO.userError "lookup tables read the wrong parent view")
   IO.println "Block capture: fixture, sparse replay, epoch snapshot, carried deletions and parent lookup views matched"
+
+end Svm.Test.BlockCapture

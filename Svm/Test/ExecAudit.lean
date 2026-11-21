@@ -5,7 +5,8 @@ import Lean.Compiler.CSimpAttr
 import Lean.Util.CollectAxioms
 
 /-! Check every compiler replacement registered for the SVM, plus the
-explicit cached block entry point, without trusting native evaluation. -/
+explicit cached block entry point, without trusting native evaluation.
+Runs when the `SvmTest` library is built. -/
 open Lean in
 run_cmd do
   let env ← getEnv

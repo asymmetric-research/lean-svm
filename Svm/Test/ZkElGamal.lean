@@ -1,10 +1,13 @@
 import Svm.Harness.VmDiff
 import Svm.Spec.Program.ZkElGamal
+import Svm.Test.Basic
 
 /-! Small, standalone known-answer tests from the pinned `test_merlin.c`
 and `test_fd_zksdk_pubkey_validity.h`. Exercise a context account from
 creation to close, as well as the rejection paths on either side of charging. -/
 open Svm Svm.Harness.VmDiff
+
+namespace Svm.Test.ZkElGamal
 
 private def hex (s : String) : IO ByteArray := do
   let some b := hexBytes? s | throw (IO.userError "invalid test vector")
@@ -16,7 +19,7 @@ private def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 response. This also catches accidentally treating a well-formed proof as a valid one. -/
 private def checkProofVectors : IO Unit := do
   let mut seen := #[]
-  for line in ← IO.FS.lines "scripts/zk_vectors.txt" do
+  for line in ← IO.FS.lines (← dataFile "zk_vectors.txt") do
     if line.startsWith "#" then continue
     let [name,bytes] := line.splitOn " " | throw (IO.userError "invalid ZK vector row")
     let data ← hex bytes
@@ -32,7 +35,7 @@ private def checkProofVectors : IO Unit := do
     seen := seen.push tag.toNat
   unless seen == (Array.range 12).map (·+1) do throw (IO.userError "incomplete ZK verifier coverage")
 
-def main : IO Unit := do
+def run : IO Unit := do
   let t := (Crypto.Merlin.init "test protocol").append "some label" "some data".toUTF8
   let (c,_) := t.challenge "challenge" 32
   unless toHex c == "d5a21972d0d5fe320c0d263fac7fffb8145aa640af6e9bca177c03c7efcf0615" do
@@ -71,3 +74,5 @@ def main : IO Unit := do
     unless out.result == .error expected && out.cu == left do
       throw (IO.userError s!"expected {repr expected}/{left}, got {repr out.result}/{out.cu}")
   IO.println "ZK ElGamal: Merlin, all 12 proof types and changed responses, account-backed create/close and rejection metering passed"
+
+end Svm.Test.ZkElGamal

@@ -1,10 +1,13 @@
 import Svm.Harness.BlockTest
 import Svm.Spec.Mainnet
+import Svm.Test.Basic
 
 /-! The caller performs CPI after an earlier instruction transferred lamports.
 The callee either needs unavailable epoch stakes or rejects an empty ZK
 instruction. Only the latter produces a fee and a commit. -/
 open Svm
+
+namespace Svm.Test.Gap
 
 private abbrev zeros := SlotBank.zeros
 private def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
@@ -112,10 +115,10 @@ private def checkRewardCertificate (b : SlotBank) : IO Unit := do
   expectError (noClock.applyFooter (some (footer 2))) (.gap .footerClock)
   IO.println "Footer: valid reward accepted, wrong slot rejected, missing clock reported as a gap"
 
-def main (args : List String) : IO Unit := do
-  let [path, query] := args | throw (IO.userError "expected caller and callee ELFs")
-  let b := makeBank (← IO.FS.readBinFile path)
-  let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile query}
+/-- The programs come from `scripts/gen_gap_programs.py`. -/
+def run : IO Unit := do
+  let b := makeBank (← IO.FS.readBinFile (← dataFile "gap/caller.so"))
+  let b := b.put (key 6) {b.get (key 3) with data := ← IO.FS.readBinFile (← dataFile "gap/epoch.so")}
   checkCacheChange b
   checkHistory b
   checkRewardCertificate b
@@ -144,3 +147,5 @@ def main (args : List String) : IO Unit := do
       (post.get (key 2)).lamports == (b.get (key 2)).lamports do
     throw (IO.userError "CPI did not roll back the transfer and retain only its fee")
   IO.println "CPI gap stops the block before rejection; CPI failure charges the fee and rolls back"
+
+end Svm.Test.Gap

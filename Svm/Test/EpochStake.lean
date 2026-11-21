@@ -5,6 +5,8 @@ VM boundary. The program returns the syscall result as its exit status. -/
 
 open Svm Svm.Harness
 
+namespace Svm.Test.EpochStake
+
 private def word (opc : U8) (dst src : Reg := 0) (imm : U32 := 0) :=
   (RawInstr.mk opc dst src 0 imm).toWord
 
@@ -30,7 +32,7 @@ private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : 
     | _, _ => false
   unless ok do throw (IO.userError s!"key {key}, expected {want}, got {repr o.result}")
 
-def main : IO Unit := do
+def run : IO Unit := do
   -- PrevVoteAccount protobuf: address (field 1), stake (field 3).
   let row (key stake : UInt8) := ByteArray.mk #[10, 32, key] ++ SlotBank.zeros 31 ++ ⟨#[24, stake]⟩
   let stakes ← IO.ofExcept (readEpochStakes
@@ -48,3 +50,5 @@ def main : IO Unit := do
   expect partialBank (some 7) none
   expect {bank with epochStakes := .unavailable} none none
   IO.println "BPF epoch stake: total, T-1 vote lookup, absent vote and incomplete snapshots passed"
+
+end Svm.Test.EpochStake

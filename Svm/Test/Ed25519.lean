@@ -4,11 +4,13 @@ import Svm.Exec.Ed25519
 scalar loop on coordinates that must not be reduced before the first add. -/
 open Svm Crypto.Ed25519 Exec.Field25519
 
+namespace Svm.Test.Ed25519
+
 private def loose : Limbs.Fe :=
   let m : Limbs.Word (2^23-1) := ⟨8388607, by decide⟩
   ⟨m,m,m,m,m,m,m,m,m,m,m,m⟩
 
-def main : IO Unit := do
+def run : IO Unit := do
   let xs := #[loose, Limbs.encode 0, Limbs.encode (p-1), Limbs.encode (p+1),
               Limbs.encode (2^512-1)]
   for a in xs do
@@ -25,3 +27,5 @@ def main : IO Unit := do
     unless (a.x,a.y,a.z,a.t) == (b.x,b.y,b.z,b.t) do
       throw (IO.userError s!"scalar multiplication changed coordinates at {n} bits")
   IO.println "Ed25519: loose carries and unreduced input coordinates matched"
+
+end Svm.Test.Ed25519

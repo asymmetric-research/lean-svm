@@ -5,7 +5,6 @@ gen_epoch_chain.py <firedancer repo> <test-vectors repo> <scratch dir> <output d
 The scratch source and build are isolated from the reference checkout.
 """
 import ctypes
-import gzip
 import json
 import struct
 import pathlib
@@ -83,7 +82,7 @@ def main():
     ctx = encode(rows)
     out.mkdir(parents=True, exist_ok=True)
     def run(name, ctx):
-        (out/f"{name}.ctx.gz").write_bytes(gzip.compress(ctx, mtime=0))
+        (out/f"{name}.ctx").write_bytes(ctx)
         pid = os.fork()
         if not pid:
             os.environ["SVM_EPOCH_CHAIN_OUT"] = str((out/f"{name}.expected").resolve())

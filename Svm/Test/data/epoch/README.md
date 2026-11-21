@@ -13,9 +13,10 @@ epoch-rewards active flag, and bank hash from Firedancer.
 To regenerate both (the scratch directory is for a fresh source extraction/build):
 
 ```sh
-python3 tools/fd_oracle/gen_epoch_chain.py <firedancer> <test-vectors> <scratch-dir> scripts/epoch_vectors
+python3 tools/fd_oracle/gen_epoch_chain.py <firedancer> <test-vectors> <scratch-dir> Svm/Test/data/epoch
 ```
 
 The observer in `tools/fd_oracle/epoch_chain.inc` clones and finalizes real
 Firedancer banks. It does not consume account states, payout amounts or
-hashes from Lean. `scripts/test.sh` replays the chains on Lean's own banks.
+hashes from Lean. `Svm/Test/EpochChain.lean` replays the chains on Lean's own banks
+(`lake test`).
