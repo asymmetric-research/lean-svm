@@ -66,27 +66,12 @@ def ParseError.toElf : ParseError → ElfError
   | .invalidProgramHeader => .invalidProgramHeader
   | _ => .failedToParse
 
-/-! ## Byte-level access -/
+/-! ## Headers
+
+Reads past the end of the file give zeros, as `loadLE` does; the loader
+only reads after bounds checks. -/
 
 export Bytes (u64Max satAdd satMul)
-
-/-- Byte at `i`, zero past the end. -/
-def byteAt (b : ByteArray) (i : Nat) : UInt8 := if h : i < b.size then b[i] else 0
-
-/-- Little-endian unsigned integer; out-of-range bytes read as zero (the
-loader only reads after bounds checks). -/
-def rd (b : ByteArray) (off : Nat) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (byteAt b off).toNat + 256 * rd b (off + 1) n
-
-theorem rd_lt (b : ByteArray) (off n : Nat) : rd b off n < 256 ^ n := by
-  induction n generalizing off with
-  | zero => simp [rd]
-  | succ n ih =>
-    have h := ih (off + 1)
-    have hb := (byteAt b off).toNat_lt
-    simp only [rd, Nat.pow_succ]
-    omega
 
 def ehdrSz : Nat := 64
 def phdrSz : Nat := 56
@@ -275,7 +260,7 @@ def getString (b : ByteArray) (sec : Shdr) (offInSec maxLen : Nat) :
   let stop := min ((sec.offset + sec.size) % 2 ^ 64) ((start + maxLen) % 2 ^ 64)
   if stop > b.size then throw .outOfBounds
   if stop < start then throw .outOfBounds
-  match (List.range (stop - start)).find? (fun i => byteAt b (start + i) == 0) with
+  match (List.range (stop - start)).find? (fun i => b.get! (start + i) == 0) with
   | none => throw .stringTooLong
   | some n => return b.extract start (start + n)
 
@@ -647,7 +632,7 @@ def relocAbs (b : ByteArray) (e : Ehdr) (li : LInfo) (st : LoadSt) (rOffset rInf
   let immOff := satAdd rOffset 4
   if satAdd immOff 4 > sz then throw .valueOutOfBounds
   let sym ← relSymbol b e li rInfo
-  let addr := satAdd sym.value (rd st.img immOff 4)
+  let addr := satAdd sym.value (loadLE st.img immOff 4)
   let addr := if addr < mmBytecode then satAdd addr mmBytecode else addr
   if satAdd immOff 4 > sz then throw .valueOutOfBounds
   let img := write32 st.img immOff addr
@@ -665,9 +650,9 @@ def relocRelative (b : ByteArray) (text : Shdr) (st : LoadSt) (rOffset : Nat) :
   if !text.nobits && lo ≤ rOffset && rOffset < hi then
     let hiOff := satAdd rOffset 12
     if satAdd immOff 4 > sz then throw .valueOutOfBounds
-    let vaLo := rd st.img immOff 4
+    let vaLo := loadLE st.img immOff 4
     if satAdd hiOff 4 > sz then throw .valueOutOfBounds
-    let vaHi := rd st.img hiOff 4
+    let vaHi := loadLE st.img hiOff 4
     let refd := vaHi * 2 ^ 32 + vaLo
     if refd == 0 then throw .invalidVirtualAddress
     let refd := if refd < mmBytecode then satAdd refd mmBytecode else refd
@@ -677,7 +662,7 @@ def relocRelative (b : ByteArray) (text : Shdr) (st : LoadSt) (rOffset : Nat) :
     return { st with img := write32 img hiOff (refd / 2 ^ 32) }
   else
     if satAdd immOff 4 > sz then throw .valueOutOfBounds
-    let refd := satAdd (rd st.img immOff 4) mmBytecode
+    let refd := satAdd (loadLE st.img immOff 4) mmBytecode
     if satAdd rOffset 8 > sz then throw .valueOutOfBounds
     return { st with img := storeLE st.img rOffset refd 8 }
 
@@ -717,8 +702,8 @@ def fixupRelativeCalls (cfg : Config) (b : ByteArray) (vi : VInfo) : Except ElfE
   if ts.size + ts.offset > b.size then throw .valueOutOfBounds
   for i in [0:insnCnt] do
     let p := ts.offset + 8 * i
-    let imm := rd st.img (p + 4) 4
-    if rd st.img p 1 ≠ callImmOpcode || imm == callRelocationPlaceholder then continue
+    let imm := loadLE st.img (p + 4) 4
+    if loadLE st.img p 1 ≠ callImmOpcode || imm == callRelocationPlaceholder then continue
     let immI : Int := if imm ≥ 2 ^ 31 then (imm : Int) - 2 ^ 32 else imm
     let target : Int := (i : Int) + 1 + immI
     if target < 0 ∨ target ≥ insnCnt then throw .relativeJumpOutOfBounds
@@ -814,7 +799,7 @@ def load (cfg : Config) (b : ByteArray) : Except ElfError Loaded := do
 
 /-- The instruction words of a loaded program. -/
 def Loaded.textWords (l : Loaded) : Array UInt64 :=
-  (Array.range l.textCnt).map fun i => UInt64.ofNat (rd l.image (l.textAt + 8 * i) 8)
+  (Array.range l.textCnt).map fun i => loadLE64 l.image (l.textAt + 8 * i) 8
 
 end Svm.Elf
 

@@ -1,79 +1,33 @@
 import Svm.Spec.Loader.Elf
+import Svm.Exec.Memory
 
 namespace Svm.Elf
 
-/-- `rd` in 64-bit arithmetic; exact for `n ≤ 8`. -/
-def rd64 (b : ByteArray) (off : Nat) : Nat → UInt64
-  | 0 => 0
-  | n + 1 => (byteAt b off).toUInt64 + 256 * rd64 b (off + 1) n
-
-theorem rd64_toNat (b : ByteArray) (off n : Nat) (hn : n ≤ 8) : (rd64 b off n).toNat = rd b off n := by
-  induction n generalizing off with
-  | zero => simp [rd64, rd]
-  | succ n ih =>
-    have h := ih (off + 1) (by omega)
-    have hlt := rd_lt b (off + 1) n
-    have hb := (byteAt b off).toNat_lt
-    have hp : 256 ^ n ≤ 256 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
-    have h7 : (256 : Nat) ^ 7 = 72057594037927936 := by decide
-    simp only [rd64, rd, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64, h]
-    have h256 : (256 : UInt64).toNat = 256 := by decide
-    rw [h256]
-    omega
-
-
-/-- A copy of `rd` for the reads `rd64` does not cover. -/
-def rdWide (b : ByteArray) (off : Nat) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (byteAt b off).toNat + 256 * rdWide b (off + 1) n
-
-def rdFast (b : ByteArray) (off n : Nat) : Nat :=
-  if n ≤ 8 then (rd64 b off n).toNat else rdWide b off n
-
-theorem rdWide_eq (b : ByteArray) (off n : Nat) : rdWide b off n = rd b off n := by
-  induction n generalizing off with
-  | zero => rfl
-  | succ n ih => simp [rdWide, rd, ih]
-
-@[csimp] theorem rd_eq_rdFast : @rd = @rdFast := by
-  funext b off n
-  unfold rdFast
-  split
-  · exact (rd64_toNat b off n (by assumption)).symm
-  · exact (rdWide_eq b off n).symm
-
-/-- `rd64 b off 8` unrolled (`rd64_eight`), without the eight recursive
-calls per word. -/
-def rd64Word (b : ByteArray) (off : Nat) : UInt64 :=
-  let g (k : Nat) : UInt64 := (byteAt b (off + k)).toUInt64
+/-- `readWord b off 8` unrolled (`readWord_eight`), without the eight
+recursive calls per word. -/
+def readWord8 (b : ByteArray) (off : Nat) : UInt64 :=
+  let g (k : Nat) : UInt64 := (b.get! (off + k)).toUInt64
   g 0 + 256 * (g 1 + 256 * (g 2 + 256 * (g 3 + 256 * (g 4 + 256 * (g 5 + 256 * (g 6 + 256 * (g 7 + 256 * 0)))))))
 
-theorem rd64_eight (b : ByteArray) (off : Nat) : rd64 b off 8 = rd64Word b off := by
-  simp only [rd64, rd64Word, Nat.add_assoc, Nat.add_zero]
+theorem readWord_eight (b : ByteArray) (off : Nat) : readWord b off 8 = readWord8 b off := by
+  simp only [readWord, readWord8, Nat.add_assoc, Nat.add_zero]
 
 /-- `Loaded.textWords` as compiled (`textWords_eq_textWordsFast`). -/
 def Loaded.textWordsFast (l : Loaded) : Array UInt64 :=
-  (Array.range l.textCnt).map fun i => rd64Word l.image (l.textAt + 8 * i)
+  (Array.range l.textCnt).map fun i => readWord8 l.image (l.textAt + 8 * i)
 
 @[csimp] theorem textWords_eq_textWordsFast : @Loaded.textWords = @Loaded.textWordsFast := by
   funext l
   unfold Loaded.textWords Loaded.textWordsFast
   apply congrArg (fun (f : Nat → UInt64) => (Array.range l.textCnt).map f)
   funext i
-  rw [← rd64_eight, ← rd64_toNat _ _ 8 (by decide), UInt64.ofNat_toNat]
+  rw [loadLE64_eq_readWord, readWord_eight]
 
 /-! ## Headers read in place
 
 The spec reads each header with its codec.  These read the fields at their
 offsets, without the codec's intermediate results; `simp` unfolds the codec to
 check each offset. -/
-
-theorem rd_eq_loadLE (b : ByteArray) (off n : Nat) : rd b off n = loadLE b off n := by
-  induction n generalizing off with
-  | zero => rfl
-  | succ n ih =>
-    simp only [rd, loadLE, ih, byteAt]
-    congr 2
 
 private theorem ite_none_neg {c : Prop} [Decidable c] (h : ¬ c) (x : Option α) :
     (if c then none else x) = x := by
@@ -117,14 +71,14 @@ read is in bounds and finds the bytes of the original buffer. -/
 macro "read_fields" codec:ident hl:ident : tactic => `(tactic|
   simp (disch := omega) only [$codec:ident, record_dec, bind_dec, field_dec, pure_dec, Bincode.Codec.u8,
     Bincode.Codec.u16, Bincode.Codec.u32, Bincode.Codec.u64, uint_at, skip_at, ite_none_neg, Option.bind_some,
-    $hl:ident, rd_eq_loadLE, Nat.add_assoc, Nat.reduceAdd, Nat.zero_add])
+    $hl:ident, Nat.add_assoc, Nat.reduceAdd, Nat.zero_add])
 
 def Ehdr.readFast (b : ByteArray) : Ehdr :=
-  { magic := rd b 0 4, elfClass := rd b 4 1, dataEncoding := rd b 5 1, identVersion := rd b 6 1
-    osabi := rd b 7 1, identPad := rd b 8 8, type := rd b 16 2, machine := rd b 18 2, version := rd b 20 4
-    entry := rd b 24 8, phoff := rd b 32 8, shoff := rd b 40 8, flags := rd b 48 4, ehsize := rd b 52 2
-    phentsize := rd b 54 2, phnum := rd b 56 2, shentsize := rd b 58 2, shnum := rd b 60 2
-    shstrndx := rd b 62 2 }
+  { magic := loadLE b 0 4, elfClass := loadLE b 4 1, dataEncoding := loadLE b 5 1, identVersion := loadLE b 6 1
+    osabi := loadLE b 7 1, identPad := loadLE b 8 8, type := loadLE b 16 2, machine := loadLE b 18 2, version := loadLE b 20 4
+    entry := loadLE b 24 8, phoff := loadLE b 32 8, shoff := loadLE b 40 8, flags := loadLE b 48 4, ehsize := loadLE b 52 2
+    phentsize := loadLE b 54 2, phnum := loadLE b 56 2, shentsize := loadLE b 58 2, shnum := loadLE b 60 2
+    shstrndx := loadLE b 62 2 }
 
 @[csimp] theorem Ehdr.read_eq_readFast : @Ehdr.read = @Ehdr.readFast := by
   funext b
@@ -134,9 +88,9 @@ def Ehdr.readFast (b : ByteArray) : Ehdr :=
   read_fields Ehdr.codec hl
 
 def Phdr.readFast (b : ByteArray) (off : Nat) : Phdr :=
-  { type := rd b off 4, flags := rd b (off + 4) 4, offset := rd b (off + 8) 8
-    vaddr := rd b (off + 16) 8, paddr := rd b (off + 24) 8, filesz := rd b (off + 32) 8
-    memsz := rd b (off + 40) 8 }
+  { type := loadLE b off 4, flags := loadLE b (off + 4) 4, offset := loadLE b (off + 8) 8
+    vaddr := loadLE b (off + 16) 8, paddr := loadLE b (off + 24) 8, filesz := loadLE b (off + 32) 8
+    memsz := loadLE b (off + 40) 8 }
 
 @[csimp] theorem Phdr.read_eq_readFast : @Phdr.read = @Phdr.readFast := by
   funext b off
@@ -146,8 +100,8 @@ def Phdr.readFast (b : ByteArray) (off : Nat) : Phdr :=
   read_fields Phdr.codec hl
 
 def Shdr.readFast (b : ByteArray) (off : Nat) : Shdr :=
-  { name := rd b off 4, type := rd b (off + 4) 4, flags := rd b (off + 8) 8
-    addr := rd b (off + 16) 8, offset := rd b (off + 24) 8, size := rd b (off + 32) 8 }
+  { name := loadLE b off 4, type := loadLE b (off + 4) 4, flags := loadLE b (off + 8) 8
+    addr := loadLE b (off + 16) 8, offset := loadLE b (off + 24) 8, size := loadLE b (off + 32) 8 }
 
 @[csimp] theorem Shdr.read_eq_readFast : @Shdr.read = @Shdr.readFast := by
   funext b off
@@ -157,7 +111,7 @@ def Shdr.readFast (b : ByteArray) (off : Nat) : Shdr :=
   read_fields Shdr.codec hl
 
 def Sym.readFast (b : ByteArray) (off : Nat) : Sym :=
-  { name := rd b off 4, info := rd b (off + 4) 1, value := rd b (off + 8) 8 }
+  { name := loadLE b off 4, info := loadLE b (off + 4) 1, value := loadLE b (off + 8) 8 }
 
 @[csimp] theorem Sym.read_eq_readFast : @Sym.read = @Sym.readFast := by
   funext b off
@@ -166,7 +120,7 @@ def Sym.readFast (b : ByteArray) (off : Nat) : Sym :=
   rw [Sym.read, e, Sym.readFast]
   read_fields Sym.codec hl
 
-def Rel.readFast (b : ByteArray) (off : Nat) : Rel := { offset := rd b off 8, info := rd b (off + 8) 8 }
+def Rel.readFast (b : ByteArray) (off : Nat) : Rel := { offset := loadLE b off 8, info := loadLE b (off + 8) 8 }
 
 @[csimp] theorem Rel.read_eq_readFast : @Rel.read = @Rel.readFast := by
   funext b off
@@ -175,7 +129,7 @@ def Rel.readFast (b : ByteArray) (off : Nat) : Rel := { offset := rd b off 8, in
   rw [Rel.read, e, Rel.readFast]
   read_fields Rel.codec hl
 
-def Dyn.readFast (b : ByteArray) (off : Nat) : Dyn := { tag := rd b off 8, value := rd b (off + 8) 8 }
+def Dyn.readFast (b : ByteArray) (off : Nat) : Dyn := { tag := loadLE b off 8, value := loadLE b (off + 8) 8 }
 
 @[csimp] theorem Dyn.read_eq_readFast : @Dyn.read = @Dyn.readFast := by
   funext b off
