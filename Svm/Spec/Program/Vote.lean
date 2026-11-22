@@ -39,6 +39,19 @@ inductive Authorize where
   | withdrawer
   | voterWithBls (pubkey proof : ByteArray)
 
+/-- The revenue stream a commission instruction configures (Firedancer
+`fd_commission_kind`). -/
+inductive CommissionKind where
+  | inflationRewards
+  | blockRevenue
+  deriving DecidableEq
+
+/-- The `u32` discriminant: 0 or 1. -/
+def CommissionKind.decode : Nat → Option CommissionKind
+  | 0 => some .inflationRewards
+  | 1 => some .blockRevenue
+  | _ => none
+
 /-- A proposed tower: `VoteStateUpdate` and `TowerSync`, in either
 encoding. -/
 structure TowerUpdate where
@@ -64,9 +77,8 @@ inductive Instruction where
   /-- `TowerSync` and `TowerSyncSwitch`. -/
   | towerSync (u : TowerUpdate)
   | initializeAccountV2
-  /-- 0 = inflation rewards, 1 = block revenue. -/
-  | updateCommissionCollector (kind : Nat)
-  | updateCommissionBps (bps kind : Nat)
+  | updateCommissionCollector (kind : CommissionKind)
+  | updateCommissionBps (bps : Nat) (kind : CommissionKind)
   | depositDelegatorRewards
   | updateLocation
 
@@ -211,13 +223,11 @@ def decodeInstr (data : ByteArray) : Option Instruction := do
     return .initializeAccountV2
   | 17 =>
     let (kind, _) ← r.u32
-    if kind ≥ 2 then none
-    return .updateCommissionCollector kind
+    return .updateCommissionCollector (← CommissionKind.decode kind)
   | 18 =>
     let (bps, r) ← r.u16
     let (kind, _) ← r.u32
-    if kind ≥ 2 then none
-    return .updateCommissionBps bps kind
+    return .updateCommissionBps bps (← CommissionKind.decode kind)
   | 19 => let _ ← r.u64; return .depositDelegatorRewards
   | 20 => let _ ← r.take 12; return .updateLocation
   | _ => none
@@ -380,7 +390,7 @@ where
 proposed slot (the root first, if any) must be in the slot hashes, or older
 than all of them.  Returns the indexes reached and the proposed lockouts to
 drop (too old to check and not already in the tower). -/
-def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) (earliest : Nat) :
+def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) :
     Nat → Option Nat → Nat → Nat → Array Nat → Except InstrError (Nat × Nat × Array Nat)
   | 0, _, idx, shIdx, drop => .ok (idx, shIdx, drop)
   | fuel + 1, rootToCheck, idx, shIdx, drop =>
@@ -392,19 +402,19 @@ def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) (earliest :
         let ancestor := (sh[shIdx - 1]!).1
         if slot < ancestor then
           if shIdx = sh.size then
-            -- Older than the whole history: cannot be checked.
-            if slot ≥ earliest then .error (.custom 0)
-            else
-              let drop := if !containsSlot votes slot && rootToCheck.isNone then drop.push idx
-                else drop
-              if rootToCheck.isSome then filterWalk votes lockouts sh earliest fuel none idx shIdx drop
-              else filterWalk votes lockouts sh earliest fuel none (idx + 1) shIdx drop
+            -- Older than the whole history, whose oldest slot is `ancestor`:
+            -- cannot be checked. (Firedancer's `proposed_vote_slot >=
+            -- earliest_slot_hash_in_history` test here is an assertion.)
+            let drop := if !containsSlot votes slot && rootToCheck.isNone then drop.push idx
+              else drop
+            if rootToCheck.isSome then filterWalk votes lockouts sh fuel none idx shIdx drop
+            else filterWalk votes lockouts sh fuel none (idx + 1) shIdx drop
           else if rootToCheck.isSome then .error (.custom errRootOnDifferentFork)
           else .error (.custom errSlotsMismatch)
         else if slot > ancestor then
-          filterWalk votes lockouts sh earliest fuel rootToCheck idx (shIdx - 1) drop
-        else if rootToCheck.isSome then filterWalk votes lockouts sh earliest fuel none idx shIdx drop
-        else filterWalk votes lockouts sh earliest fuel none (idx + 1) (shIdx - 1) drop
+          filterWalk votes lockouts sh fuel rootToCheck idx (shIdx - 1) drop
+        else if rootToCheck.isSome then filterWalk votes lockouts sh fuel none idx shIdx drop
+        else filterWalk votes lockouts sh fuel none (idx + 1) (shIdx - 1) drop
     else .ok (idx, shIdx, drop)
 
 /-- Firedancer `check_and_filter_proposed_vote_state`: the proposed tower
@@ -427,7 +437,7 @@ def checkAndFilter (s : VoteState) (u : TowerUpdate) (sh : SlotHashes) :
       else some r
     | none => none
   let (idx, shIdx, drop) ←
-    filterWalk s.votes u.lockouts sh earliest (u.lockouts.size + sh.size + 2) root 0 sh.size #[]
+    filterWalk s.votes u.lockouts sh (u.lockouts.size + sh.size + 2) root 0 sh.size #[]
   if idx ≠ u.lockouts.size then throw (.custom errSlotsMismatch)
   if (sh[shIdx]?.map (·.2)) != some u.hash then throw (.custom errSlotHashMismatch)
   let kept := (u.lockouts.zipIdx.filter fun (_, i) => !drop.contains i).map (·.1)
@@ -515,6 +525,15 @@ def setNewAuthorizedVoter (s : VoteState) (authorized : Pubkey) (currentEpoch ta
   if !withdrawerSigned && !signers.contains voter then throw .missingRequiredSignature
   if s.authorizedVoters.any (·.1 == targetEpoch) then throw (.custom errTooSoonToReauthorize)
   return { s with authorizedVoters := insertVoter s.authorizedVoters targetEpoch authorized }
+
+/-- The voter arms of Firedancer `authorize`: `authorized` becomes the
+voter from the epoch after the current leader schedule's.  `keys` are the
+keys accepted as signatures. -/
+def scheduleVoter (s : VoteState) (authorized : Pubkey) (keys : List Pubkey) (clock : ClockSysvar) :
+    Except InstrError VoteState := do
+  let target := clock.leaderScheduleEpoch + 1
+  if target ≥ 2 ^ 64 then throw .invalidAccountData
+  setNewAuthorizedVoter s authorized clock.epoch target (keys.contains s.authorizedWithdrawer) keys
 
 /-! ## The Alpenglow migration -/
 
@@ -656,11 +675,7 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
   | .voter =>
     -- With a BLS key registered, the voter can only change together with it.
     if s.blsPubkey.isSome then fail .invalidInstructionData
-    let target := clock.leaderScheduleEpoch + 1
-    if target ≥ 2 ^ 64 then fail .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized clock.epoch target
-      (keys.contains s.authorizedWithdrawer) keys)
-    storeState instr env s
+    storeState instr env (← liftE (scheduleVoter s authorized keys clock))
   | .withdrawer =>
     requireSigned keys s.authorizedWithdrawer
     storeState instr env { s with authorizedWithdrawer := authorized }
@@ -671,10 +686,7 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
     let key ← keyAt instr 0
     if !Crypto.Bls12381.proofOfPossessionVerify ("ALPENGLOW".toUTF8 ++ key.bytes ++ blsKey) proof blsKey then
       fail .invalidArgument
-    let target := clock.leaderScheduleEpoch + 1
-    if target ≥ 2 ^ 64 then fail .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized clock.epoch target
-      (keys.contains s.authorizedWithdrawer) keys)
+    let s ← liftE (scheduleVoter s authorized keys clock)
     storeState instr env { s with blsPubkey := some blsKey }
 
 /-- Firedancer `process_authorize_with_seed_instruction`: the current
@@ -830,12 +842,13 @@ def process : M Unit := do
   | .initializeAccountV2 => fail .invalidInstructionData
   | .updateCommissionBps bps kind =>
     -- SIMD-0291 takes basis points directly; the legacy instruction above takes percent.
-    if kind = 1 && !env.features.active .block_revenue_sharing then fail .invalidInstructionData
+    if kind = .blockRevenue && !env.features.active .block_revenue_sharing then
+      fail .invalidInstructionData
     let s ← loadState instr
     requireSigned (← signers instr) s.authorizedWithdrawer
-    storeState instr env
-      (if kind = 1 then { s with blockRevenueCommissionBps := bps }
-       else { s with inflationRewardsCommissionBps := bps })
+    storeState instr env <| match kind with
+      | .inflationRewards => { s with inflationRewardsCommissionBps := bps }
+      | .blockRevenue => { s with blockRevenueCommissionBps := bps }
   | .updateCommissionCollector kind =>
     -- SIMD-0232: choose the collector for this revenue stream independently.
     if !env.features.active .custom_commission_collector then fail .invalidInstructionData
@@ -852,9 +865,9 @@ def process : M Unit := do
       if c.owner ≠ Pubkey.systemProgram then fail .invalidAccountOwner
       if c.lamports < rentExemptMinimum rent c.data.size then fail .insufficientFunds
       if !TxnCtx.isWritableIdx instr 1 then fail .invalidArgument
-    storeState instr env
-      (if kind = 1 then { s with blockRevenueCollector := collectorKey }
-       else { s with inflationRewardsCollector := collectorKey })
+    storeState instr env <| match kind with
+      | .inflationRewards => { s with inflationRewardsCollector := collectorKey }
+      | .blockRevenue => { s with blockRevenueCollector := collectorKey }
   | .depositDelegatorRewards => fail .invalidInstructionData
   | .updateLocation =>
     if !env.features.active .validator_location_registration then fail .invalidInstructionData
