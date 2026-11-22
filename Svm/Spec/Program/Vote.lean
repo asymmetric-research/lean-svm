@@ -524,13 +524,15 @@ def alpenglowFeatureId : ByteArray :=
     0x16, 0x80, 0x53, 0x9b, 0x0a, 0x2e, 0xf6, 0xba, 0xa0, 0xe8, 0x3a, 0x98, 0x02, 0x13, 0x0b, 0xdf,
     0x14, 0x73]
 
+def alpenglowPda (seed : String) : Option ByteArray :=
+  (List.range 256).reverse.findSome? fun bump =>
+    derivePda alpenglowFeatureId #[seed.toUTF8] (some (UInt8.ofNat bump))
+
 /-- Address of the account holding the Alpenglow genesis certificate
 (Firedancer `fd_alpenglow_pda( "carlgration" )`).  Once it exists the chain
 has left tower consensus (`fd_alpenglow_migration_slot`) and tower votes
 are rejected. -/
-def genesisCertificateAddress : Option ByteArray :=
-  (List.range 256).reverse.findSome? fun bump =>
-    derivePda alpenglowFeatureId #["carlgration".toUTF8] (some (UInt8.ofNat bump))
+def genesisCertificateAddress := alpenglowPda "carlgration"
 
 /-- Firedancer `fd_alpenglow_migration_slot`: the slot stored in the genesis
 certificate account, if that account exists. -/

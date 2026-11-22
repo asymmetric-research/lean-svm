@@ -71,9 +71,7 @@ namespace Alpenglow
 open Vote (VoteState EpochCredits LandedVote)
 
 /-- Address of the account that holds the last producer timestamp. -/
-def clockAddress : Option Pubkey := do
-  Pubkey.ofBytes? (← (List.range 256).reverse.findSome? fun bump =>
-    derivePda Vote.alpenglowFeatureId #["alpenclock".toUTF8] (some (UInt8.ofNat bump)))
+def clockAddress := Epoch.pda "alpenclock"
 
 /-- Balance of the timestamp account: rent exemption of 8 bytes at the
 default rent parameters. -/
@@ -228,21 +226,15 @@ def applyRewards (b : SlotBank) (f : FooterPlan) : Except Gap SlotBank := do
 
 /-- Address of the account that holds the reward budget of the epoch
 (Firedancer `fd_epoch_inflation_account_address`). -/
-def inflationAddress : Option Pubkey := do
-  Pubkey.ofBytes? (← (List.range 256).reverse.findSome? fun bump =>
-    derivePda Vote.alpenglowFeatureId #["vote_reward_account".toUTF8] (some (UInt8.ofNat bump)))
+abbrev inflationAddress := Epoch.inflationAddress
 
 /-- Firedancer `fd_epoch_inflation_account_read` and the choice of the
 entry for `epoch`: `max_possible_validator_reward` and `slots_per_epoch`. -/
 def rewardBudget (b : SlotBank) (epoch : Nat) : Option (Nat × Nat) := do
   let a ← b.account (← inflationAddress)
-  let d := a.data
-  if a.owner ≠ Pubkey.systemProgram || (d.size ≠ 25 && d.size ≠ 49) then none
-  let hasPrev := d.get! 24
-  if hasPrev > 1 || (hasPrev == 1) ≠ (d.size == 49) then none
-  if loadLE d 16 8 = epoch then some (loadLE d 0 8, loadLE d 8 8)
-  else if hasPrev == 1 && loadLE d 41 8 = epoch then some (loadLE d 25 8, loadLE d 33 8)
-  else none
+  guard (a.owner == Pubkey.systemProgram)
+  let entry ← (← EpochInflationAccount.decode a.data).forEpoch epoch
+  return (entry.maxReward, entry.slotsPerEpoch)
 
 /-- A reward certificate is for the slot this many slots back
 (`FD_NUM_SLOTS_FOR_REWARD`). -/

@@ -1,3 +1,4 @@
+import Svm.Spec.Runtime.StakeDelegation
 import Svm.Spec.Txn.Cost
 import Svm.Spec.Leaders
 
@@ -7,24 +8,15 @@ namespace Svm.Epoch
 
 export Bytes (u64Max)
 
-structure Delegation where
+structure Delegation extends StakeDelegation where
   key : Pubkey
-  vote : Pubkey
-  amount : Nat
-  activation : Nat
-  deactivation : Nat
-  observed : Nat
   balance : Nat
   size : Nat
 
-/-- Decode the on-chain delegation. Both epochs are little-endian u64s;
-only `u64Max` denotes bootstrap activation or no scheduled deactivation. -/
+/-- Rewards only consider funded stake-owned delegations. -/
 def delegation? (key : Pubkey) (a : Account) : Option Delegation := do
-  let d := a.data
-  guard (a.owner == Pubkey.stakeProgram && a.lamports != 0 && d.size ≥ 197 && loadLE d 0 4 == 2)
-  let vote ← Pubkey.ofBytes? (d.extract 124 156)
-  return ⟨key, vote, loadLE d 156 8, loadLE d 164 8, loadLE d 172 8,
-          loadLE d 188 8, a.lamports, d.size⟩
+  guard (a.owner == Pubkey.stakeProgram && a.lamports != 0)
+  return ⟨← StakeDelegation.decode a.data, key, a.lamports, a.data.size⟩
 
 def history (data : ByteArray) := (StakeHistory.decode data).map (·.entries)
 

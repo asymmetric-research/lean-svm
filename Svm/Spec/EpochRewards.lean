@@ -1,3 +1,4 @@
+import Svm.Spec.Runtime.EpochInflationAccount
 import Svm.Spec.EpochInflation
 import Svm.Spec.Crypto.SipHash
 import Svm.Spec.Runtime.PubkeyMap
@@ -19,9 +20,7 @@ def partitionPlan (payouts : Array Payout) (hash : ByteArray) (count : Nat) : Ar
   payouts.foldl (fun partitions payout => partitions.modify (partition hash payout.key count) (·.push payout))
     (Array.replicate count #[])
 
-def pda (seed : String) : Option Pubkey := do
-  Pubkey.ofBytes? (← (List.range 256).reverse.findSome? fun bump =>
-    derivePda Vote.alpenglowFeatureId #[seed.toUTF8] (some (UInt8.ofNat bump)))
+def pda (seed : String) : Option Pubkey := (Vote.alpenglowPda seed).bind Pubkey.ofBytes?
 
 def weightsAddress := pda "reward_epoch_delegated_stakes"
 def inflationAddress := pda "vote_reward_account"
@@ -176,8 +175,8 @@ def distribute (bank : SlotBank) : Except Gap SlotBank := do
       -- SIMD-0392: when rent rises the delegation cannot include the rent reserve.
       let adjusted := if bank.features.active .relax_post_exec_min_balance_check then
           min amount (balance - bank.rentExempt stake.size) else amount
-      let stakeData := storeLE (storeLE account.data 156 adjusted 8) 188 payout.credits 8
-      let stakeData := if adjusted == 0 && amount != 0 then storeLE stakeData 172 rewarded 8 else stakeData
+      let stakeData := StakeDelegation.writeReward account.data adjusted payout.credits
+        (if adjusted == 0 && amount != 0 then some rewarded else none)
       next := next.putTracked payout.key { account with lamports := balance, data := stakeData }
     let distributed := rewards.distributedRewards + paid
     if distributed > rewards.totalRewards then throw .partitionedRewards

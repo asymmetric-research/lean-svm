@@ -27,6 +27,23 @@ private def cacheImages : IO Unit := do
   check ((c.restoreOne Pubkey.sysvarRent 1 rent).byId Pubkey.sysvarRent.bytes == some rent)
     "rent normalized the threshold's NaN payload"
 
+private def accountUpdates : IO Unit := do
+  let current := le 8 21 ++ le 8 32 ++ le 8 2
+  let previous := le 8 13 ++ le 8 16 ++ le 8 1
+  let raw := current.push 1 ++ previous
+  let some s := EpochInflationAccount.decode raw | throw (IO.userError "missing inflation budgets")
+  check ((s.forEpoch 1).map (·.maxReward) == some 13 && (s.forEpoch 2).map (·.slotsPerEpoch) == some 32 &&
+    s.encode == raw && (EpochInflationAccount.decode (raw.push 0)).isNone &&
+    (EpochInflationAccount.decode (current.push 1)).isNone &&
+    (EpochInflationAccount.decode (current.push 2)).isNone) "inflation budget selection or length/tag check"
+  let d := storeLE (ByteArray.mk (Array.replicate 205 0xa5)) 0 2 4
+  let out := StakeDelegation.writeReward d 1025 2049 (some 17)
+  let some stake := StakeDelegation.decode out | throw (IO.userError "missing delegation")
+  check (stake.amount == 1025 && stake.deactivation == 17 && stake.observed == 2049 &&
+    out.extract 0 156 == d.extract 0 156 && out.extract 164 172 == d.extract 164 172 &&
+    out.extract 180 188 == d.extract 180 188 && out.extract 196 out.size == d.extract 196 d.size)
+    "stake payout damaged unrelated fields or trailing account bytes"
+
 private def slotRing : IO Unit := do
   -- One packed word, a non-default bit length, two spare account bytes.
   let raw := ByteArray.mk #[1] ++ le 8 1 ++ le 8 (2^64-1) ++ le 8 64 ++ le 8 63 ++ ⟨#[7, 9]⟩
@@ -54,6 +71,7 @@ private def systemPayloads : IO Unit := do
 
 def run : IO Unit := do
   cacheImages
+  accountUpdates
   slotRing
   systemPayloads
 

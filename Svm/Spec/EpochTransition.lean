@@ -169,18 +169,16 @@ private def chargeValidatorAdmission (bank : SlotBank) (validators : Array Valid
 
 private structure InflationRecord where
   key : Pubkey
-  data : ByteArray
+  current : InflationBudget
   totalRewards : Nat
 
 private def readInflationAccount (bank : SlotBank) (rewarded : Nat) : Except Gap InflationRecord := do
   let some key := inflationAddress | throw .newEpoch
   let account := bank.get key
-  let data := account.data
-  if account.owner != Pubkey.systemProgram || !((data.size == 25 && data.get! 24 == 0) ||
-      (data.size == 49 && data.get! 24 == 1)) then throw .newEpoch
-  if loadLE data 16 8 == rewarded then return ⟨key, data, loadLE data 0 8⟩
-  if data.size == 49 && loadLE data 41 8 == rewarded then return ⟨key, data, loadLE data 25 8⟩
-  throw .newEpoch
+  if account.owner != Pubkey.systemProgram then throw .newEpoch
+  let some state := EpochInflationAccount.decode account.data | throw .newEpoch
+  let some entry := state.forEpoch rewarded | throw .newEpoch
+  return ⟨key, state.current, entry.maxReward⟩
 
 private def sweepPendingDelegatorRewards (bank : SlotBank) (current older : Array Validator) (weights : Weights) :
     SlotBank × Nat := Id.run do
@@ -254,8 +252,7 @@ private def initEpochRewardsSysvar (payments : VotePayments) (height total swept
 private def updateInflationAccount (bank : SlotBank) (previous : InflationRecord) (capitalization : Nat) :
     Except Gap SlotBank := do
   let some maxReward := budget bank capitalization | throw .newEpoch
-  let data := le 8 maxReward ++ le 8 bank.epochSchedule.slotsPerEpoch ++ le 8 bank.epoch ++
-    ⟨#[1]⟩ ++ previous.data.extract 0 24
+  let data := EpochInflationAccount.encode ⟨⟨maxReward, bank.epochSchedule.slotsPerEpoch, bank.epoch⟩, some previous.current⟩
   return bank.putTracked previous.key { emptyAccount with lamports := max 1 (bank.rentExempt data.size), data }
 
 def rotateSnapshots (bank : SlotBank) (rewarded : Nat) (previousLeaders : Array VoteStake)
