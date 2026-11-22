@@ -1,5 +1,4 @@
-import Svm.Spec.Runtime.Pubkey
-import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Codec
 
 /-!
 # Upgradeable loader account state
@@ -26,23 +25,20 @@ def programdataMetadataSize : Nat := 45
 
 namespace LoaderState
 
-/-- An optional pubkey at `off`: tag byte 0 or 1, then the key. -/
-def decodeOptKey (d : ByteArray) (off : Nat) : Option (Option Pubkey) :=
-  if d.size < off + 1 then none
-  else match (d.get! off).toNat with
-    | 0 => some none
-    | 1 => if d.size < off + 33 then none else (Pubkey.ofBytes? (d.extract (off + 1) (off + 33))).map some
-    | _ => none
+open Bincode Codec in
+/-- bincode `UpgradeableLoaderState`. -/
+def codec : Codec LoaderState := variants u32 [
+  ⟨0, unit, fun () => .uninitialized, fun | .uninitialized => some () | _ => none⟩,
+  ⟨1, option key, .buffer, fun | .buffer authority => some authority | _ => none⟩,
+  ⟨2, key, .program, fun | .program dataKey => some dataKey | _ => none⟩,
+  ⟨3, u64.prod (option key), fun (slot, authority) => .programData slot authority,
+    fun | .programData slot authority => some (slot, authority) | _ => none⟩]
 
-/-- Bincode decoding; trailing bytes are ignored. -/
-def decode (d : ByteArray) : Option LoaderState :=
-  if d.size < 4 then none
-  else match loadLE d 0 4 with
-    | 0 => some .uninitialized
-    | 1 => (decodeOptKey d 4).map .buffer
-    | 2 => if d.size < 36 then none else (Pubkey.ofBytes? (d.extract 4 36)).map .program
-    | 3 => if d.size < 12 then none else (decodeOptKey d 12).map (.programData (loadLE d 4 8))
-    | _ => none
+/-- Firedancer `fd_bpf_state_decode`; trailing bytes are ignored. -/
+def decode (d : ByteArray) : Option LoaderState := codec.decode d
+
+/-- Firedancer `fd_bpf_state_encode`. -/
+def encode (s : LoaderState) : ByteArray := codec.enc s
 
 end LoaderState
 end Svm

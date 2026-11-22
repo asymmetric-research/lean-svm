@@ -23,6 +23,12 @@ theorem middle (before bytes after : ByteArray) :
   · rw [← ByteArray.size_append, ByteArray.extract_append_size_left]
     exact ByteArray.extract_append_eq_right rfl ByteArray.size_append
 
+theorem left (a b : ByteArray) : BytesAt (a ++ b) 0 a := by
+  simpa using BytesAt.middle ByteArray.empty a b
+
+theorem right (a b : ByteArray) : BytesAt (a ++ b) a.size b := by
+  simpa using BytesAt.middle a b ByteArray.empty
+
 theorem append {buf bytes : ByteArray} {off : Nat} (h : BytesAt buf off bytes) (tail : ByteArray) :
     BytesAt (buf ++ tail) off bytes := by
   constructor
@@ -47,6 +53,11 @@ theorem nested {b data field : ByteArray} {start off : Nat} (outer : BytesAt b s
   · have read := congrArg (fun a : ByteArray => a.extract off (off+field.size)) outer.extract
     simp only [ByteArray.extract_extract, Nat.min_eq_left inside, inner.extract] at read
     simpa only [Nat.add_assoc] using read
+
+/-- Both parts of a slice made of two parts. -/
+theorem split {buf a b : ByteArray} {off : Nat} (h : BytesAt buf off (a ++ b)) :
+    BytesAt buf off a ∧ BytesAt buf (off + a.size) b :=
+  ⟨by simpa using h.nested (left a b), h.nested (right a b)⟩
 
 end BytesAt
 

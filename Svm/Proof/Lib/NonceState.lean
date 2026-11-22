@@ -1,4 +1,4 @@
-import Svm.Proof.Memory
+import Svm.Proof.Codec
 import Svm.Proof.Lib.Bytes
 import Svm.Spec.Program.System
 
@@ -9,13 +9,13 @@ Where the fields of a stored nonce state are in an account's data: version
 at 0, kind at 4, authority at 8, durable nonce at 40, fee at 72.  Stated for
 what `NonceState.encode` writes (followed by anything) and for what
 `NonceState.decode` accepts.
+
+`encode_eq` and `decode_eq` restate the codec-built encoder and decoder as
+they were written out by hand before codecs; `decode_encode` is the round
+trip.
 -/
 
 namespace Svm
-
-theorem BytesAt.left (a b : ByteArray) : BytesAt (a ++ b) 0 a := by
-  have := BytesAt.middle ByteArray.empty a b
-  simpa using this
 
 namespace Bincode.Rd
 
@@ -59,7 +59,7 @@ end Bincode.Rd
 
 namespace System.NonceState
 
-open Bincode
+open Bincode Codec
 
 /-- A little-endian field of `n` bytes holding `v`, as `encode` writes it. -/
 def field (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
@@ -76,8 +76,18 @@ theorem encode_eq (st : NonceState) :
       | none => field 4 st.version ++ field 4 0
       | some (auth, nonce, lps) =>
         field 4 st.version ++ field 4 1 ++ auth.bytes ++ nonce ++ field 8 lps := by
-  unfold encode field
-  rfl
+  have h : st.encode = Bytes.le 4 st.version ++ (optional u32 (key.prod ((bytes 32).prod u64))).enc st.data := by
+    show _ ++ (_ ++ ByteArray.empty) = _
+    rw [ByteArray.append_empty]
+    rfl
+  rw [h]
+  cases st.data with
+  | none => rw [optional_enc_none]; rfl
+  | some p =>
+    obtain ⟨auth, nonce, lps⟩ := p
+    rw [optional_enc_some]
+    simp only [ByteArray.append_assoc]
+    rfl
 
 /-- Where the fields are in what `encode` writes, whatever follows. -/
 theorem encode_fields (st : NonceState) (tail : ByteArray) :
@@ -131,13 +141,73 @@ theorem encode_fields (st : NonceState) (tail : ByteArray) :
       rw [hn] at this
       exact this
 
+/-- The decoder: the version, at most 1, then the state's tag and, for an
+initialized state, the authority, the durable nonce and the fee. -/
+theorem decode_eq (d : ByteArray) : decode d = (do
+    let r : Rd := { b := d }
+    let (version, r) ← r.u32
+    if version > 1 then none
+    let (kind, r) ← r.u32
+    match kind with
+    | 0 => return { version, data := none }
+    | 1 =>
+      let (auth, r) ← r.key
+      let (nonce, r) ← r.take 32
+      let (lps, _) ← r.u64
+      return { version, data := some (auth, nonce, lps) }
+    | _ => none : Option NonceState) := by
+  simp only [decode, Codec.decode, codec, record_dec, Fields.bind_dec, Fields.field_dec, filter_dec,
+    Fields.pure_dec, optional_dec, prod_dec, u32_dec, u64_dec, key_dec_eq, bytes_dec]
+  cases h1 : Rd.u32 ({ b := d } : Rd) with
+  | none => rfl
+  | some w1 =>
+    obtain ⟨version, r1⟩ := w1
+    by_cases hv : version ≤ 1
+    · simp only [Option.bind_some, Option.bind_eq_bind, hv, decide_true, ite_true,
+        show ¬ version > 1 by omega, ite_false]
+      cases h2 : r1.u32 with
+      | none => rfl
+      | some w2 =>
+        obtain ⟨kind, r2⟩ := w2
+        rcases kind with _ | _ | kind
+        · rfl
+        · simp only [Option.bind_some]
+          cases h3 : r2.key with
+          | none => rfl
+          | some w3 =>
+            cases h4 : w3.2.take 32 with
+            | none => simp [h4]
+            | some w4 =>
+              cases h5 : w4.2.u64 with
+              | none => simp [h4, h5]
+              | some w5 => simp [h4, h5]
+        · rfl
+    · simp [hv, show version > 1 by omega]
+
+/-- A nonce state that its fields can hold reads back from its encoding. -/
+theorem codec_reads (st : NonceState) (hv : st.version ≤ 1)
+    (hd : ∀ auth nonce lps, st.data = some (auth, nonce, lps) → nonce.size = 32 ∧ lps < 2 ^ 64) :
+    codec.Reads st := by
+  refine record_reads (Fields.bind_reads (Fields.field_reads ?_) (Fields.bind_reads
+    (Fields.field_reads ?_) (Fields.pure_reads _ _))) rfl
+  · exact filter_reads (uint_reads (by omega)) (by simp [hv])
+  · refine optional_reads (fun _ ht => uint_reads (by omega)) fun p hp => ?_
+    obtain ⟨auth, nonce, lps⟩ := p
+    obtain ⟨hn, hl⟩ := hd auth nonce lps hp
+    exact prod_reads (key_reads auth) (prod_reads (bytes_reads hn) (uint_reads hl))
+
+theorem decode_encode (st : NonceState) (hv : st.version ≤ 1)
+    (hd : ∀ auth nonce lps, st.data = some (auth, nonce, lps) → nonce.size = 32 ∧ lps < 2 ^ 64)
+    (rest : ByteArray) : decode (st.encode ++ rest) = some st :=
+  decode_append (codec_reads st hv hd) rest
+
 /-- What `decode` accepts as an initialized state: at least 80 bytes, kind
 1, the version (at most 1) and the nonce at their offsets. -/
 theorem decode_data {d : ByteArray} {s : NonceState} {auth : Pubkey} {nonce : ByteArray} {lps : Nat}
     (h : decode d = some s) (hd : s.data = some (auth, nonce, lps)) :
     80 ≤ d.size ∧ s.version = loadLE d 0 4 ∧ s.version ≤ 1 ∧ loadLE d 4 4 = 1 ∧
       nonce = d.extract 40 72 := by
-  unfold decode at h
+  rw [decode_eq] at h
   simp only [bind, pure] at h
   cases h1 : ({ b := d } : Rd).u32 with
   | none => simp [h1] at h

@@ -16,6 +16,8 @@ import Svm.Proof.Commit
 import Svm.Proof.Bpf
 import Svm.Proof.Invocation
 import Svm.Proof.StatusCache
+import Svm.Proof.Codec
+import Svm.Proof.Lib.LoaderState
 import Svm.Proof.Nonce
 import Svm.Proof.ProgramAccounts
 import Svm.Proof.TransactionView

@@ -82,17 +82,6 @@ def decode (unbound : Bool) (data : ByteArray) : Option Instruction := do
   | 9 => let (n, _) ← r.u32; return .extendProgramChecked n
   | _ => none
 
-def encodeOptKey : Option Pubkey → ByteArray
-  | none => ByteArray.mk #[0]
-  | some k => ByteArray.mk #[1] ++ k.bytes
-
-/-- Firedancer `fd_bpf_state_encode`. -/
-def encodeState : LoaderState → ByteArray
-  | .uninitialized => Bytes.le 4 0
-  | .buffer auth => Bytes.le 4 1 ++ encodeOptKey auth
-  | .program pd => Bytes.le 4 2 ++ pd.bytes
-  | .programData slot auth => Bytes.le 4 3 ++ Bytes.le 8 slot ++ encodeOptKey auth
-
 /-- What the loader reads besides its accounts. -/
 structure Env where
   features : FeatureSet
@@ -165,7 +154,7 @@ def writeData (i off : Nat) (bytes : ByteArray) : M Unit :=
 
 /-- Firedancer `fd_bpf_loader_v3_program_set_state`: the encoded state
 replaces the start of the data. -/
-def setState (i : Nat) (st : LoaderState) : M Unit := writeData instr i 0 (encodeState st)
+def setState (i : Nat) (st : LoaderState) : M Unit := writeData instr i 0 st.encode
 
 def setLamports (i lamports : Nat) : M Unit := upd (·.setLamports instr i lamports)
 

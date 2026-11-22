@@ -124,7 +124,7 @@ bytes 40 to 72. -/
 theorem encode_nonce_value (authority : Pubkey) (next : ByteArray) (fee : Nat) (hn : next.size = 32) :
     (System.NonceState.encode { version := 1, data := some (authority, next, fee) }).size = 80 ∧
     (System.NonceState.encode { version := 1, data := some (authority, next, fee) }).extract 40 72 = next := by
-  simp only [System.NonceState.encode, Bytes.le, Bytes.zeros]
+  simp only [System.NonceState.encode_eq, System.NonceState.field]
   have h4 : ∀ v, (storeLE (ByteArray.mk (Array.replicate 4 0)) 0 v 4).size = 4 := fun v => by
     rw [storeLE_size]; rfl
   have h8 : ∀ v, (storeLE (ByteArray.mk (Array.replicate 8 0)) 0 v 8).size = 8 := fun v => by

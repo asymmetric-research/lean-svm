@@ -34,7 +34,7 @@ private def checkLoadMeter : IO Unit := do
   let key (i : UInt8) : Pubkey := ⟨⟨Array.replicate 32 i⟩, rfl⟩
   let pd := key 5
   let program := { emptyAccount with
-    lamports := 1, owner := Pubkey.bpfLoaderUpgradeable, data := LoaderV3.encodeState (.program pd) }
+    lamports := 1, owner := Pubkey.bpfLoaderUpgradeable, data := LoaderState.encode (.program pd) }
   let keys := #[key 1, key 2, Pubkey.sysvarInstructions, key 3, key 4]
   let b := { bank with
     features := .ofList [.enable_tx_v1, .loaderv3_programdata_size_floor, .define_ltds_fee_only_semantics]

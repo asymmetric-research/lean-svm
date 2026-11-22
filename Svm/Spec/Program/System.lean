@@ -1,4 +1,4 @@
-import Svm.Spec.Bincode
+import Svm.Spec.Codec
 import Svm.Spec.Runtime.Borrowed
 import Svm.Spec.Runtime.Sysvar
 import Svm.Spec.Crypto.Sha256
@@ -151,24 +151,19 @@ structure NonceState where
   uninitialized. -/
   data : Option (Pubkey × ByteArray × Nat)
 
-def NonceState.decode (d : ByteArray) : Option NonceState := do
-  let r : Bincode.Rd := { b := d }
-  let (version, r) ← r.u32
-  if version > 1 then none
-  let (kind, r) ← r.u32
-  match kind with
-  | 0 => return { version, data := none }
-  | 1 =>
-    let (auth, r) ← r.key
-    let (nonce, r) ← r.take 32
-    let (lps, _) ← r.u64
-    return { version, data := some (auth, nonce, lps) }
-  | _ => none
+open Bincode Codec in
+/-- The version, then `nonce::state::State`: uninitialized (0), or
+initialized (1) with the authority, the durable nonce and the lamports per
+signature. -/
+def NonceState.codec : Codec NonceState := record do
+  let version ← field (·.version) (u32.filter (· ≤ 1))
+  let data ← field (·.data) (optional u32 (key.prod ((bytes 32).prod u64)))
+  return { version, data }
 
-def NonceState.encode (s : NonceState) : ByteArray :=
-  match s.data with
-  | none => Bytes.le 4 s.version ++ Bytes.le 4 0
-  | some (auth, nonce, lps) => Bytes.le 4 s.version ++ Bytes.le 4 1 ++ auth.bytes ++ nonce ++ Bytes.le 8 lps
+/-- Trailing bytes are ignored. -/
+def NonceState.decode (d : ByteArray) : Option NonceState := NonceState.codec.decode d
+
+def NonceState.encode (s : NonceState) : ByteArray := NonceState.codec.enc s
 
 /-- `DURABLE_NONCE` derived from a blockhash. -/
 def durableNonce (blockhash : ByteArray) : ByteArray :=
