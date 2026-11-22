@@ -14,6 +14,7 @@ compile_for_exec Epoch.calculate as calculate
 compile_for_exec Epoch.payVotes as payVotes
 compile_for_exec Epoch.rotateSnapshots as rotateSnapshots
 compile_for_exec Epoch.rollover as rollover
+compile_for_exec Epoch.distributionPlan as distributionPlan
 compile_for_exec Epoch.distribute as distribute
 compile_for_exec Epoch.prepare as prepare
 compile_for_exec SlotBank.prepareBlock as prepareBlock

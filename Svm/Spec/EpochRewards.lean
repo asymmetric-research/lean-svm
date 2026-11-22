@@ -134,62 +134,83 @@ def calculate (bank : SlotBank) (rewarded total : Nat) (stakes : Array Delegatio
   { payouts := rows.map (·.2.payout)
     votes := PubkeyMap.sumBy rows fun (vote, reward) => (vote, reward.voteReward) }
 
-/-- SIMD-0118 distributes one partition per block height, not per slot.
-Resuming an active sysvar needs the epoch-credit and commission snapshots;
-never derive them from a vote account after the boundary. -/
+/-- Reuse the boundary plan, or reconstruct it from the saved epoch-credit and
+commission snapshots. Live vote accounts can have changed since the boundary. -/
+def distributionPlan (bank : SlotBank) (rewards : EpochRewardsSysvar) : Except Gap (Array (Array Payout)) := do
+  if let some plan := bank.epochInputs.plan then return plan
+  let rewarded := bank.epoch - 1
+  let some stakes := delegations bank | throw .partitionedRewards
+  let some weights := readWeights bank rewarded | throw .partitionedRewards
+  let some stakeHistory := history (bank.get Pubkey.sysvarStakeHistory).data | throw .partitionedRewards
+  let snapshots := bank.epochInputs
+  let calculated := calculate bank rewarded rewards.totalRewards stakes stakeHistory weights
+    snapshots.t1 snapshots.t2 snapshots.t3
+  return partitionPlan calculated.payouts rewards.parentBlockhash rewards.partitionCount
+
+private structure PartitionPayments where
+  bank : SlotBank
+  /-- Both totals include payouts whose stake account is no longer delegated. -/
+  inflation : Nat
+  fees : Nat
+
+private def payPartition (bank : SlotBank) (payouts : Array Payout) : Except Gap PartitionPayments := do
+  let rewarded := bank.epoch - 1
+  let mut next := bank
+  let mut inflation := 0
+  let mut fees := 0
+  for payout in payouts do
+    inflation := inflation + payout.inflation
+    fees := fees + payout.blockFees
+    let account := next.get payout.key
+    let some stake := delegation? payout.key account | continue
+    let balance := account.lamports + payout.inflation + payout.blockFees
+    if balance > u64Max then throw .partitionedRewards
+    let amount := min u64Max (stake.amount + payout.inflation)
+    -- SIMD-0392: when rent rises the delegation cannot include the rent reserve.
+    let adjusted := if bank.features.active .relax_post_exec_min_balance_check then
+        min amount (balance - bank.rentExempt stake.size) else amount
+    let stakeData := StakeDelegation.writeReward account.data adjusted payout.credits
+      (if adjusted == 0 && amount != 0 then some rewarded else none)
+    next := next.putTracked payout.key { account with lamports := balance, data := stakeData }
+  return { bank := next, inflation, fees }
+
+private def recordPartition (payments : PartitionPayments) (rewards : EpochRewardsSysvar) (data : ByteArray) :
+    Except Gap SlotBank := do
+  let distributed := rewards.distributedRewards + payments.inflation
+  if distributed > rewards.totalRewards then throw .partitionedRewards
+  let key := Pubkey.sysvarEpochRewards
+  let bank := payments.bank.setSysvar key (EpochRewardsSysvar.writeDistributed data distributed)
+  if payments.fees == 0 then return bank
+  let account := bank.get key
+  if account.lamports < payments.fees + bank.rentExempt EpochRewardsSysvar.byteSize then throw .partitionedRewards
+  return bank.putTracked key { account with lamports := account.lamports - payments.fees }
+
+private def finishDistribution (bank : SlotBank) : SlotBank :=
+  let key := Pubkey.sysvarEpochRewards
+  let bank := bank.setSysvar key (EpochRewardsSysvar.deactivate (bank.get key).data)
+  let bank := if bank.features.active .block_revenue_sharing then
+      bank.putTracked key { (bank.get key) with lamports := max 1 (bank.rentExempt EpochRewardsSysvar.byteSize) }
+    else bank
+  { bank with epochInputs.plan := none }
+
+/-- SIMD-0118 distributes one partition per block height, not per slot. -/
 def distribute (bank : SlotBank) : Except Gap SlotBank := do
-  let sysvarKey := Pubkey.sysvarEpochRewards
-  let data := (bank.get sysvarKey).data
+  let data := (bank.get Pubkey.sysvarEpochRewards).data
   let some rewards := EpochRewardsSysvar.decode data | return bank
   if !rewards.active then return bank
   let some height := bank.epochInputs.height | throw .partitionedRewards
   let start := rewards.distributionStartHeight
   let count := rewards.partitionCount
-  if count == 0 || count > maxRewardPartitions || start + count > u64Max then return bank
-  let rewarded := bank.epoch - 1
-  let mut next := bank
-  if height < start + count then
-    let plan ← match bank.epochInputs.plan with
-      | some plan => pure plan
-      | none => do
-        let some stakes := delegations bank | throw .partitionedRewards
-        let some weights := readWeights bank rewarded | throw .partitionedRewards
-        let some stakeHistory := history (bank.get Pubkey.sysvarStakeHistory).data | throw .partitionedRewards
-        let snapshots := bank.epochInputs
-        let calculated := calculate bank rewarded rewards.totalRewards stakes stakeHistory weights
-          snapshots.t1 snapshots.t2 snapshots.t3
-        pure (partitionPlan calculated.payouts rewards.parentBlockhash count)
-    next := { next with epochInputs.plan := some plan }
-    if height < start then return next
-    let some payouts := plan[height - start]? | throw .partitionedRewards
-    let mut paid := 0
-    let mut fees := 0
-    for payout in payouts do
-      paid := paid + payout.inflation
-      fees := fees + payout.blockFees
-      let account := next.get payout.key
-      let some stake := delegation? payout.key account | continue
-      let balance := account.lamports + payout.inflation + payout.blockFees
-      if balance > u64Max then throw .partitionedRewards
-      let amount := min u64Max (stake.amount + payout.inflation)
-      -- SIMD-0392: when rent rises the delegation cannot include the rent reserve.
-      let adjusted := if bank.features.active .relax_post_exec_min_balance_check then
-          min amount (balance - bank.rentExempt stake.size) else amount
-      let stakeData := StakeDelegation.writeReward account.data adjusted payout.credits
-        (if adjusted == 0 && amount != 0 then some rewarded else none)
-      next := next.putTracked payout.key { account with lamports := balance, data := stakeData }
-    let distributed := rewards.distributedRewards + paid
-    if distributed > rewards.totalRewards then throw .partitionedRewards
-    next := next.setSysvar sysvarKey (EpochRewardsSysvar.writeDistributed data distributed)
-    if fees != 0 then
-      let account := next.get sysvarKey
-      if account.lamports < fees + bank.rentExempt EpochRewardsSysvar.byteSize then throw .partitionedRewards
-      next := next.putTracked sysvarKey { account with lamports := account.lamports - fees }
-  if height + 1 ≥ start + count then
-    next := next.setSysvar sysvarKey (EpochRewardsSysvar.deactivate (next.get sysvarKey).data)
-    if bank.features.active .block_revenue_sharing then
-      next := next.putTracked sysvarKey { (next.get sysvarKey) with lamports := max 1 (bank.rentExempt EpochRewardsSysvar.byteSize) }
-    next := { next with epochInputs.plan := none }
-  return next
+  let stop := start + count
+  if count == 0 || count > maxRewardPartitions || stop > u64Max then return bank
+  if height ≥ stop then return finishDistribution bank
+
+  let plan ← distributionPlan bank rewards
+  let bank := { bank with epochInputs.plan := some plan }
+  if height < start then return bank
+  let some payouts := plan[height - start]? | throw .partitionedRewards
+  let payments ← payPartition bank payouts
+  let bank ← recordPartition payments rewards data
+  return if height + 1 == stop then finishDistribution bank else bank
 
 end Svm.Epoch
