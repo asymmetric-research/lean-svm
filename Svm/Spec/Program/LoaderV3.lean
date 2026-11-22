@@ -163,18 +163,12 @@ def requireDataMut (i : Nat) : M Unit := do
   | .error e => fail e
 
 /-- Overwrite account data at `off`; the range must exist. -/
-def writeData (i off : Nat) (bytes : ByteArray) : M Unit := do
-  let some (idx, a) := (← get).txn.instrAcct? instr i | fail .missingAccount
-  modify fun s =>
-    { s with txn := s.txn.setAccount idx { a with data := bytes.copySlice 0 a.data off bytes.size } }
+def writeData (i off : Nat) (bytes : ByteArray) : M Unit :=
+  upd (·.writeDataAt instr i off bytes)
 
 /-- Firedancer `fd_bpf_loader_v3_program_set_state`: the encoded state
 replaces the start of the data. -/
-def setState (i : Nat) (st : LoaderState) : M Unit := do
-  let enc := encodeState st
-  requireDataMut instr i
-  if enc.size > (← acctAt instr i).data.size then fail .accountDataTooSmall
-  writeData instr i 0 enc
+def setState (i : Nat) (st : LoaderState) : M Unit := writeData instr i 0 (encodeState st)
 
 def setLamports (i lamports : Nat) : M Unit := upd (·.setLamports instr i lamports)
 
@@ -201,13 +195,9 @@ def clockSlot (env : Env) : M Nat := do
 
 /-- Firedancer `fd_borrowed_account_set_executable`. -/
 def setExecutable (env : Env) (i : Nat) : M Unit := do
-  let some (idx, a) := (← get).txn.instrAcct? instr i | fail .missingAccount
-  if a.lamports < rentExemptMinimum (← rentOf env) a.data.size then
-    fail .executableAccountNotRentExempt
-  if !(← get).txn.isOwnedByCurrentProgram instr i || !isWritable instr i then
-    fail .executableModified
-  if !a.executable then
-    modify fun s => { s with txn := s.txn.setAccount idx { a with executable := true } }
+  let _ ← acctAt instr i
+  let rent ← rentOf env
+  upd (·.setExecutable instr i (rentExemptMinimum rent) true)
 
 /-- Firedancer `fd_native_cpi_native_invoke`: the loader invokes the system
 program on some of its accounts, signing for `signers`. -/

@@ -24,30 +24,13 @@ start of its data. -/
       Q (s.1.setAccount idx { a with data := ns.encode.copySlice 0 a.data 0 ns.encode.size }, s.2)) :
     OkAt Q s (setNonceState i ns) := by
   unfold setNonceState lift
-  simp only [bind_assoc]
   apply txn_bind_ok
   apply instr_bind_ok
-  cases hc : s.1.canDataBeChanged s.2 i with
-  | error e => simp only [Except.map]; exact OkAt.throw_bind
-  | ok u =>
-    simp only [Except.map]
-    apply setTxn_same_ok
-    apply acctAt_bind_ok
-    intro idx0 a ha0
-    split
-    · exact OkAt.throw_bind
-    · rename_i hsz
-      apply txn_bind_ok
-      apply instr_bind_ok
-      split
-      · rename_i idx cur ha
-        apply txn_bind_ok
-        unfold setTxn
-        apply OkAt.modify
-        rw [ha0] at ha
-        cases ha
-        exact hq idx0 a ha0 (Nat.le_of_not_lt hsz)
-      · exact OkAt.throw _
+  split
+  · rename_i out he
+    obtain ⟨idx, a, ha, _, fits, rfl⟩ := TxnCtx.writeDataAt_ok he
+    exact OkAt.modify (hq idx a ha (by simpa using fits))
+  · exact OkAt.throw _
 
 end
 

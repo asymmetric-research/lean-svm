@@ -40,21 +40,14 @@ variable {W : StoreRule} {P : TxnCtx → Prop}
   intro _ _
   exact TxnCtx.setDataLength_keep hP htop.onTop htop.notSystem hs he
 
-/-- The writes of the vote program that are not account operations (the
-vote state and its zeroing) follow a `canDataBeChanged` check on the same
-state: from here on the proof is about that state. -/
-@[inv] theorem checked_bind {β : Type} (instr : InstrInfo) (i : Nat) {f : Unit → M β}
-    (h : ∀ s : St, P s.txn → s.txn.canDataBeChanged instr i = .ok () →
-      InvAt (fun s => P (TxnOf.txn s)) s (f ())) :
-    Keeps P (get >>= fun s => liftE (s.txn.canDataBeChanged instr i) >>= f) := by
-  apply Inv.of_at
-  intro s
-  apply InvAt.bind_get
-  apply InvAt.assume
-  intro hs
-  cases hc : s.txn.canDataBeChanged instr i with
-  | error e => simp only [liftE]; exact InvAt.throw_bind
-  | ok u => simp only [liftE]; exact InvAt.pure_bind (h s hs hc)
+@[inv] theorem upd_writeDataAt_inv (hP : CtxInv W P) (instr : InstrInfo) (top : Running P instr)
+    (i off : Nat) (bytes : ByteArray) : Keeps P (upd (·.writeDataAt instr i off bytes)) := by
+  unfold upd
+  apply Inv.bind_get
+  intro s hs
+  split
+  · apply Inv.modify; intro _ _; exact TxnCtx.writeDataAt_keep hP top hs (by assumption)
+  · exact Inv.throw _
 
 derive_inv keyAt
 derive_inv acctAt

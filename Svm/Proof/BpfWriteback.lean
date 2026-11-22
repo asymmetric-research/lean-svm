@@ -1,5 +1,6 @@
 import Svm.Proof.AlignedSlots
 import Svm.Proof.Invocation
+import Svm.Proof.Exec.RegionRun
 
 /-! Recover the actual VM exit and map its output to physical transaction
 accounts. This direction of the executor theorem starts with a successful
@@ -31,6 +32,17 @@ structure Returned (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : Inst
   written : deserializeParameters (.ofFeatures env.features) (pullAccounts sr.regions instr ctx.txn last.mem)
     instr deprecated sr.preLens (sr.bufferAfter last.mem.input) =
       (.ok (), (bpfExecute invoke env t instr cu rp deprecated).txn)
+
+/-- In either ABI and every mapping mode, the exit used for writeback has
+no writable account-data mapping without authority in its current context. -/
+theorem Returned.regionsValid {invoke env t instr cu rp deprecated sr last ctx}
+    (ret : Returned invoke env t instr cu rp deprecated sr last ctx) : LiveRegions ctx last.mem := by
+  let s := start env t instr rp sr cu
+  have h := runFuel_regionsValid rp.program env.features rp.program.memCfg invoke (s.cu + 1) s
+    (context env t instr sr deprecated) (serialize_regionsValid ret.serialized)
+  change (run _ _ _ _).RegionsValid at h
+  rw [ret.ran] at h
+  exact h
 
 theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {cu : Nat}
     {rp : ReadyProgram} {deprecated : Bool} (ok : (bpfExecute invoke env t instr cu rp deprecated).result = .ok ()) :

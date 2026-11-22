@@ -31,14 +31,9 @@ def pullAccounts (regions : Array RegionDesc) (instr : InstrInfo) (t : TxnCtx) (
     TxnCtx :=
   (regions.zip mem.input).foldl (init := { t with resizeDelta := mem.resizeDelta })
     fun t (desc, r) =>
-      match desc.account.bind (t.instrAcct? instr) with
+      match desc.account with
       | none => t
-      | some (idx, a) =>
-        if desc.direct then t.setAccount idx { a with data := r.data }
-        else if r.data.size > a.data.size then
-          t.setAccount idx
-            { a with data := a.data ++ ByteArray.mk (Array.replicate (r.data.size - a.data.size) 0) }
-        else t
+      | some i => t.syncMappedData instr i desc.direct r
 
 /-- Bring the VM's memory up to date with the account table, so that
 `pullAccounts` changes nothing: directly mapped regions show the accounts'
@@ -49,11 +44,18 @@ def pushAccounts (regions : Array RegionDesc) (instr : InstrInfo) (t : TxnCtx) (
   { mem with
     resizeDelta := t.resizeDelta
     input := mem.input.mapIdx fun i r =>
-      match (regions[i]?.bind (·.account)).bind (t.instrAcct? instr) with
-      | none => r
-      | some (_, a) =>
-        if (regions[i]?.map (·.direct)).getD false then { r with data := a.data }
-        else if r.data.size > a.data.size then { r with data := r.data.extract 0 a.data.size }
-        else r }
+      match regions[i]? with
+      | some d =>
+        match d.account with
+        | some pos =>
+          let data := match t.instrAcct? instr pos with
+            | none => r.data
+            | some (_, a) => if d.direct then a.data
+                else if r.data.size > a.data.size then r.data.extract 0 a.data.size else r.data
+          -- CPI may revoke ownership. Never grant a permission here;
+          -- `updateCallerRegion` handles legitimate changes to writability.
+          { r with data, writable := r.writable && (t.canDataBeChanged instr pos).isOk }
+        | none => r
+      | none => r }
 
 end Svm

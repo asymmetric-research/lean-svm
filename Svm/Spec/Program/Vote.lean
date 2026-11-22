@@ -651,12 +651,7 @@ def storeState (s : VoteState) : M Unit := do
       | .ok t => modify fun st => { st with txn := t }
       | .error _ => fail .accountNotRentExempt
     else fail .accountNotRentExempt
-  liftE ((← get).txn.canDataBeChanged instr 0)
-  let some (idx, a) := (← get).txn.instrAcct? instr 0 | fail .missingAccount
-  let enc := s.encode
-  if enc.size > a.data.size then fail .accountDataTooSmall
-  let written : Account := { a with data := enc.copySlice 0 a.data 0 enc.size }
-  modify fun st => { st with txn := st.txn.setAccount idx written }
+  upd (·.writeDataAt instr 0 0 s.encode)
 
 /-- Firedancer `authorize`.  `keys` are the keys accepted as signatures:
 the instruction's signers, or the derived key of the seeded variants. -/
@@ -737,10 +732,7 @@ def withdraw (lamports : Nat) : M Unit := do
     let active := (s.epochCredits.back?.map fun c => decide (clockEpoch clock - c.epoch < 2)).getD false
     if active then fail (.custom errActiveVoteAccountClose)
     -- Deinitialize: zero the whole account.
-    liftE ((← get).txn.canDataBeChanged instr 0)
-    let some (idx, a) := (← get).txn.instrAcct? instr 0 | fail .missingAccount
-    let zeroed : Account := { a with data := ByteArray.mk (Array.replicate a.data.size 0) }
-    modify fun st => { st with txn := st.txn.setAccount idx zeroed }
+    upd (·.writeDataAt instr 0 0 (ByteArray.mk (Array.replicate a.data.size 0)))
   else
     let minBalance := rentExemptMinimum rent a.data.size + s.pendingDelegatorRewards
     if minBalance ≥ 2 ^ 64 then fail .arithmeticOverflow

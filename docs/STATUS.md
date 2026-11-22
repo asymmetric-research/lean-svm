@@ -262,16 +262,17 @@ if it leaves the account's data and owner alone and takes no lamports
 from it, or the account's owner is the running
 program (the program of the instruction on top of the instruction stack)
 and the owner is changed only on zeroed data, or it is the instructions
-sysvar.  The executable flag is not covered.
+sysvar. Independently, a store that changes the executable flag must enable
+it, leave all other fields alone, and have a writable reference in the
+owning program's current frame.
 
 The proofs follow the code.  `derive_inv f` states and proves the lemma
 for one function from the lemmas of the functions it calls
 (`tools/derive/derive.py` writes them for a file).  Written by hand are
-the places that write the account table: the four account operations,
-whose checks give the justification, and seven writes that bypass them
-(the nonce state, the vote state and its zeroing, program bytes, the
-loader state, the executable flag, the index in the instructions sysvar),
-each shown to follow an ownership check on the same state.  The system
+the account operations in `Svm/Spec/Runtime/Borrowed.lean`. Native nonce,
+vote and loader writes borrow an existing byte range; enabling a program
+checks rent, ownership and writability. The runtime's privileged write of
+the current instruction index is restricted to the instructions sysvar. The system
 program's code is part of the runtime, so its data changes are also
 described exactly (`SystemWrite`), which the nonce proof uses.  The
 account operations are given an instruction; that it is the one on top of
@@ -285,22 +286,23 @@ discharged where the executor pushes it.  Three uses:
   (`runInstructions_foreign`, and with commit `SlotBank.commit_foreign` in
   `Svm/Proof/Foreign.lean`): executing and committing a transaction leaves
   every funded account of it whose owner is none of its keys with the same
-  data and owner and no fewer lamports; the fee payer, the nonce account
+  data, owner and executable flag and no fewer lamports; the fee payer, the nonce account
   and the instructions sysvar are excluded.  "Names" means the owner is in
   the transaction's account list, invoked or not.
 * Execution returns as many accounts as it was given
   (`runInstructions_size`), which removed a hypothesis from the
   conservation theorem.
 
-The first two assume that `virtual_address_space_adjustments` is not
-active (it is not on mainnet).  With it, account data is written through
-VM memory (`pullAccounts`) and the statements need that the VM does not
-write read-only regions, which is not proved; without it serialization
-creates no account regions (`Serialize.run_regions`) and no syscall
-changes the region table (`Svm/Proof/Exec/Regions.lean`).
+These statements hold for flat, segmented and directly mapped inputs.
+`pullAccounts` rechecks the current borrow before synchronizing an account.
+Independently, `RegionsValid` relates the live VM write bit for an account
+region to that borrow. Both serializer ABIs establish it, VM stores and
+growth preserve permission bits, and `pushAccounts` refreshes permissions
+against the current owner after CPI. Writable ABI metadata has no account
+descriptor and is deliberately outside this property.
 For the bank after commit (`SlotBank.commit_changed`): if a funded account
-of a transaction comes out with other data or another owner or with fewer
-lamports, then at some point of the execution its owner was the running
+of a transaction comes out with other data, owner or executable flag, or with
+fewer lamports, then at some point of the execution its owner was the running
 program (fee payer, nonce account and instructions sysvar excluded).
 
 Durable nonces (`Svm/Proof/Nonce.lean`, `Svm/Proof/NonceSuccess.lean`): a
@@ -328,8 +330,7 @@ spent, and the same transaction, submitted again right after, is rejected
 (`nonce_txn_rejected_after`: its blockhash is still not recent and its
 nonce is gone).
 
-Hypotheses of the successful case: `virtual_address_space_adjustments` is
-not active; the native loader is not one of the transaction's accounts and
+Hypotheses of the successful case: the native loader is not one of the transaction's accounts and
 the system program's account is owned by it (so the system program's key
 runs the builtin, not sBPF code); the blockhash queue is not empty;
 execution met no modelling gap.  Both cases assume the 32-byte length of a

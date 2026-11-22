@@ -232,52 +232,16 @@ rules allow for that data. -/
     (ns : NonceState)
     (hr : ∀ idx a, s.1.instrAcct? s.2 i = some (idx, a) → NonceWrite nx a.data ns) :
     InvAt (SystemInv P i0) s (setNonceState i ns) := by
-  unfold setNonceState
-  unfold lift
-  simp only [bind_assoc]
-  apply txn_bind_at
-  apply instr_bind_at
-  cases hc : s.1.canDataBeChanged s.2 i with
-  | error e => simp only [Except.map]; exact InvAt.throw_bind
-  | ok u =>
-    simp only [Except.map]
-    apply setTxn_same
-    apply acctAt_bind_at
-    intro idx0 a ha0
-    have tail : ns.encode.size ≤ a.data.size → InvAt (SystemInv P i0) s (do
-        let t ← txn
-        let ins ← instr
-        match t.instrAcct? ins i with
-          | some (idx, _) => do
-            let t ← txn
-            setTxn (t.setAccount idx
-              { a with data := ns.encode.copySlice 0 a.data 0 ns.encode.size })
-          | _ => throw InstrError.missingAccount : M Unit) := by
-      intro hsz
-      apply txn_bind_at
-      apply instr_bind_at
-      split
-      · rename_i idx cur ha
-        apply txn_bind_at
-        unfold setTxn
-        apply InvAt.modify
-        intro hs
-        obtain ⟨hp, hi⟩ := hs
-        have ht : s.1.stack.head?.map (·.instr.programIdx) = some s.2.programIdx := by
-          rw [hi]; exact htop _ hp
-        -- The account read first is the one written.
-        have hcur : cur = a := by rw [ha0] at ha; cases ha; rfl
-        refine ⟨hP.store s.1 idx _ (AllowedStore.of_checked _ ht hc ha (by rw [hcur])) ?_ hp, hi⟩
-        intro _ _ _ _ cur' hc'
-        have : cur' = a := by
-          rw [TxnCtx.instrAcct_acc ha, hcur] at hc'; cases hc'; rfl
-        subst this
-        exact Or.inr ⟨ns, hsz, rfl, hr idx0 cur' ha0⟩
-      · exact InvAt.throw _
-    split
-    · exact InvAt.throw_bind
-    · rename_i hsz
-      exact tail (Nat.le_of_not_lt hsz)
+  apply InvAt.assume
+  intro hs
+  apply lift_at
+  intro t' hp he
+  obtain ⟨idx, a, ha, checked, fits, rfl⟩ := TxnCtx.writeDataAt_ok he
+  refine hP.store _ _ _ (AllowedStore.of_checked _ (htop _ hp) checked ha rfl) ?_ hp
+  intro _ _ _ _ cur hc
+  rw [TxnCtx.instrAcct_acc ha] at hc
+  cases hc
+  exact Or.inr ⟨ns, by simpa using fits, rfl, hr idx a (hs.2 ▸ ha)⟩
 
 /-- Writing the uninitialized state. -/
 @[inv] theorem setNonceState_none_inv (hP : CtxInv (SystemWrite nx) P) (htop : InstrOnTop P i0) (i v : Nat) :

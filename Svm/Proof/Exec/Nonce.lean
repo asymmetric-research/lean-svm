@@ -104,7 +104,7 @@ theorem nonceKept_inv {idx : Nat} {old : ByteArray} (hnat : Pubkey.nativeLoader 
       subst he
       have hgood := h.good cur hcur
       have hidx' : t.keys[idx]? ≠ some Pubkey.sysvarInstructions := by rw [h.keys]; exact hidx
-      rcases hj cur hcur with ⟨jd, jo, _⟩ | ⟨hrun, hown⟩ | hk
+      rcases (hj cur hcur).2 with ⟨jd, jo, _⟩ | ⟨hrun, hown⟩ | hk
       · exact hgood.congr jd jo
       · by_cases hsys : cur.owner = Pubkey.systemProgram
         · -- The system program is running: what it writes is known.
@@ -224,7 +224,6 @@ that account is `NonceGone old` afterwards: whatever the later instructions do,
 it is not again an initialized nonce account holding `old`. -/
 theorem runInstructions_nonce {old : ByteArray} (env : ExecEnv) (tx : Txn) (writable : Array Bool)
     (t0 : TxnCtx) (cu fuel : Nat) {ix : CompiledInstr} {idx : Nat} {prog : Account}
-    (hv : env.features.active .virtual_address_space_adjustments = false)
     (hix : tx.instrs[0]? = some ix) (hacc : ix.accounts[0]? = some idx)
     (hkey : t0.keys[ix.programIdx]? = some Pubkey.systemProgram)
     (hprog : t0.accounts[ix.programIdx]? = some prog)
@@ -250,7 +249,7 @@ theorem runInstructions_nonce {old : ByteArray} (env : ExecEnv) (tx : Txn) (writ
   -- The keys and the native system program survive the first instruction.
   have hsys : Framed (PinnedSystem t0.keys) [] o.txn := by
     rw [← ho]
-    exact executeTopLevel_keeps env (PinnedSystem.inv hnat) (Or.inl hv) [] t0 instr cu 0 ⟨⟨rfl, hsn⟩, hstack⟩
+    exact executeTopLevel_keeps env (PinnedSystem.inv hnat) [] t0 instr cu 0 ⟨⟨rfl, hsn⟩, hstack⟩
   cases hres : o.result with
   | error e | gap e => simp [hres] at hok
   | ok u =>
@@ -279,7 +278,7 @@ theorem runInstructions_nonce {old : ByteArray} (env : ExecEnv) (tx : Txn) (writ
         rw [← h5]; rfl
       rw [← this, ho]; exact hacct
     exact ((runInstructions_keeps env
-      (nonceKept_inv (idx := idx) (old := old) hnat hidx hnx hsz) (Or.inl hv) tx writable []
+      (nonceKept_inv (idx := idx) (old := old) hnat hidx hnx hsz) tx writable []
       fuel o.txn o.cu 1 ⟨{ toPinnedSystem := hsys.1, good := hadv }, hsys.2⟩).1).good
 
 end Svm

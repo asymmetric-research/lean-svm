@@ -287,13 +287,8 @@ def recentBlockhashesEmpty (env : Env) : Bool :=
 
 /-- Firedancer `fd_system_program_set_nonce_state`: overwrite the start of
 the account's data. -/
-def setNonceState (i : Nat) (s : NonceState) : M Unit := do
-  lift fun t ins => (t.canDataBeChanged ins i).map fun _ => t
-  let a ← acctAt i
-  let enc := s.encode
-  if enc.size > a.data.size then throw .accountDataTooSmall
-  let some (idx, _) := (← txn).instrAcct? (← instr) i | throw .missingAccount
-  setTxn ((← txn).setAccount idx { a with data := enc.copySlice 0 a.data 0 enc.size })
+def setNonceState (i : Nat) (s : NonceState) : M Unit :=
+  lift fun t ins => t.writeDataAt ins i 0 s.encode
 
 def decodeNonce (i : Nat) : M NonceState := do
   let some s := NonceState.decode (← acctAt i).data | throw .invalidAccountData

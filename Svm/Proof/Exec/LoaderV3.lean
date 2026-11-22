@@ -55,42 +55,15 @@ derive_inv requireAccts
 derive_inv requireSigner
 derive_inv requireDistinct
 
-/-! The writes of the loader that are not account operations (program
-bytes, the encoded state, the executable flag) follow a check on the same
-state.  From the check to the write the proof is about that state, so the
-steps in between are shown not to change it. -/
+@[inv] theorem upd_writeDataAt_inv (hP : CtxInv W P) (instr : InstrInfo) (top : Running P instr)
+    (i off : Nat) (bytes : ByteArray) : Keeps P (upd (·.writeDataAt instr i off bytes)) :=
+  upd_inv fun _ _ h he => TxnCtx.writeDataAt_keep hP top h he
 
-derive_ro acctAt
-derive_ro requireDistinct
+@[inv] theorem upd_setExecutable_inv (hP : CtxInv W P) (instr : InstrInfo) (top : Running P instr)
+    (i : Nat) (minBalance : Nat → Nat) : Keeps P (upd (·.setExecutable instr i minBalance true)) :=
+  upd_inv fun _ _ h he => TxnCtx.setExecutable_keep hP top.onTop h he
 
-/-- After `requireDataMut` the proof is about the state it checked. -/
-@[inv] theorem requireDataMut_bind {β : Type} (instr : InstrInfo) (i : Nat) {f : Unit → M β}
-    (h : ∀ s : St, P s.txn → s.txn.canDataBeChanged instr i = .ok () → InvAt (SystemInv P) s (f ())) :
-    Keeps P (requireDataMut instr i >>= f) := by
-  apply Inv.of_at
-  intro s
-  unfold requireDataMut
-  simp only [bind_assoc]
-  apply InvAt.bind_get
-  apply InvAt.assume
-  intro hs
-  cases hc : s.txn.canDataBeChanged instr i with
-  | error e => exact InvAt.throw_bind
-  | ok u => exact InvAt.pure_bind (h s hs hc)
-
-/-- Writing data into the account that was just checked. -/
-@[inv] theorem writeData_at (hP : CtxInv W P) {s : St} {instr : InstrInfo} (htop : Running P instr)
-    {i : Nat} (off : Nat) (bytes : ByteArray) (hc : s.txn.canDataBeChanged instr i = .ok ()) :
-    InvAt (SystemInv P) s (writeData instr i off bytes) := by
-  unfold writeData
-  apply InvAt.bind_get
-  split
-  · rename_i idx a ha
-    apply InvAt.modify
-    intro hs
-    exact hP.store_notSystem htop.notSystem (AllowedStore.of_checked _ (htop.onTop _ hs) hc ha rfl) hs
-  · exact InvAt.throw _
-
+derive_inv writeData
 derive_inv stateOf
 derive_inv requireDataMut
 derive_inv setState
@@ -101,23 +74,7 @@ derive_inv requireSysvarAccount
 derive_inv rentOf
 derive_inv clockSlot
 
-derive_ro rentOf
-
-/-- The executable flag is set on an account the loader owns. -/
-@[inv] theorem setExecutable_inv (hP : CtxInv W P) (instr : InstrInfo) (env : Env) (i : Nat)
-    (htop : Running P instr) :
-    Keeps P (setExecutable instr env i) := by
-  unfold setExecutable
-  apply Inv.of_at
-  intro s
-  inv_auto
-  rename_i idx a ha _ _ hown _ hs
-  have ho : s.txn.isOwnedByCurrentProgram instr i = true := by
-    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hown
-    exact hown.1
-  exact hP.store_sameData (AllowedStore.of_owned _ (htop.onTop _ hs) ho ha (Or.inl rfl))
-    (fun cur hc => by rw [TxnCtx.instrAcct_acc ha] at hc; cases hc; rfl) hs
-
+derive_inv setExecutable
 
 @[inv] theorem invokeSystem_inv : inv_stmt% invokeSystem := by
   intro W P hP instr env data metas signers _ hinv

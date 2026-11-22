@@ -83,41 +83,39 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
 /-- **A transaction cannot touch the accounts of a program it does not
 name.**  Execute and commit any transaction, whatever its programs do: an
 account of the transaction that holds lamports and whose owner is not one
-of the transaction's keys has the same data and owner afterwards, and no
+of the transaction's keys has the same data, owner and executable flag afterwards, and no
 fewer lamports.  (Accounts the transaction does not list are untouched
 altogether, `commit_account`.)
 
-Hypotheses: `virtual_address_space_adjustments` is not active (it is not on
-mainnet); the account is not the fee payer (which pays the fee), not the
+The account is not the fee payer (which pays the fee), not the
 transaction's nonce account, and not the instructions sysvar. -/
 theorem commit_foreign (b : SlotBank) (tx : Txn) (a : Admitted)
     {o : TxnOutcome} (ran : executeTxn b.toBank tx = .ok o) (ha : admitTxn b.toBank tx = .ok a)
-    (hv : b.features.active .virtual_address_space_adjustments = false)
     (i : Nat) (k : Pubkey) (hk : a.keys[i]? = some k) (hi : i ≠ 0)
     (hnonce : ∀ n, a.nonce = some n → n.index ≠ i)
     (hsys : k ≠ Pubkey.sysvarInstructions)
     (hpos : (b.get k).lamports ≠ 0) (hown : (b.get k).owner ∉ a.keys)
     {next : SlotBank} (hc : b.commit tx o = .ok next) :
     (next.get k).data = (b.get k).data ∧ (next.get k).owner = (b.get k).owner ∧
-    (b.get k).lamports ≤ (next.get k).lamports := by
+    (b.get k).lamports ≤ (next.get k).lamports ∧ (next.get k).executable = (b.get k).executable := by
   have post : next.get k = (b.commitAccounts tx.numSignatures o).get k := by
     simp only [get, commit_ok_accounts hc]
   rw [post]
-  rcases commit_get_cases b tx a ran ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, hf, hk0, hold, hnew, hget⟩
+  rcases commit_get_cases b tx a ran ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, _, hk0, hold, hnew, hget⟩
   · unfold get
     rw [h]
-    exact ⟨rfl, rfl, Nat.le_refl _⟩
-  · obtain ⟨_, _, hfor⟩ := runInstructions_foreign env (by rw [hf]; exact hv) tx a.writable t0 cu 0 fuel
+    exact ⟨rfl, rfl, Nat.le_refl _, rfl⟩
+  · obtain ⟨_, _, hfor⟩ := runInstructions_foreign env tx a.writable t0 cu 0 fuel
     have hres := hfor i (b.get k) new hold hnew (by rw [hk0]; exact hown)
       (by rw [hk0, hk]; simpa using hsys)
-    have hne : new.lamports ≠ 0 := fun h0 => hpos (Nat.le_zero.mp (h0 ▸ hres.2.2))
+    have hne : new.lamports ≠ 0 := fun h0 => hpos (Nat.le_zero.mp (h0 ▸ hres.2.2.1))
     rw [hget]
     simp only [hne, ite_false]
     exact hres
 
 /-- **Only the owning program changes an account.**  Execute and commit
 any transaction: if one of its funded accounts comes out with other data
-or another owner, or with fewer lamports, then at some point of the
+or another owner or executable flag, or with fewer lamports, then at some point of the
 transaction's execution the account's owner was the running program.  The
 point is a state `t'` reached from the state `t0` execution started in (in
 which the account is as the bank had it) by stores the account rules
@@ -126,34 +124,34 @@ allow.
 Hypotheses as for `commit_foreign`, without the one on the owner. -/
 theorem commit_changed (b : SlotBank) (tx : Txn) (a : Admitted)
     {o : TxnOutcome} (ran : executeTxn b.toBank tx = .ok o) (ha : admitTxn b.toBank tx = .ok a)
-    (hv : b.features.active .virtual_address_space_adjustments = false)
     (i : Nat) (k : Pubkey) (hk : a.keys[i]? = some k) (hi : i ≠ 0)
     (hnonce : ∀ n, a.nonce = some n → n.index ≠ i)
     (hsys : k ≠ Pubkey.sysvarInstructions) (hpos : (b.get k).lamports ≠ 0)
     {next : SlotBank} (run : b.commit tx o = .ok next)
     (hc : (next.get k).data ≠ (b.get k).data ∨ (next.get k).owner ≠ (b.get k).owner ∨
-          (next.get k).lamports < (b.get k).lamports) :
+          (next.get k).lamports < (b.get k).lamports ∨ (next.get k).executable ≠ (b.get k).executable) :
     ∃ (t0 t' : TxnCtx) (cur : Account),
       t0.keys = a.keys ∧ t0.accounts[i]? = some (b.get k) ∧ StoreSteps t0 t' ∧
       t'.accounts[i]? = some cur ∧ t'.running = some cur.owner := by
   have post : next.get k = (b.commitAccounts tx.numSignatures o).get k := by
     simp only [get, commit_ok_accounts run]
   rw [post] at hc
-  rcases commit_get_cases b tx a ran ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, hf, hk0, hold, hnew, hget⟩
+  rcases commit_get_cases b tx a ran ha i k hk hi hnonce hsys with h | ⟨env, t0, cu, fuel, new, _, hk0, hold, hnew, hget⟩
   · exfalso
     unfold get at hc
     rw [h] at hc
-    rcases hc with hc | hc | hc
+    rcases hc with hc | hc | hc | hc
     · exact hc rfl
     · exact hc rfl
     · exact Nat.lt_irrefl _ hc
-  · have hst := runInstructions_steps env (by rw [hf]; exact hv) tx a.writable t0 cu 0 fuel
+    · exact hc rfl
+  · have hst := runInstructions_steps env tx a.writable t0 cu 0 fuel
     -- What execution returned differs from what it started with in the same way.
     have hchg : new.data ≠ (b.get k).data ∨ new.owner ≠ (b.get k).owner ∨
-        new.lamports < (b.get k).lamports := by
+        new.lamports < (b.get k).lamports ∨ new.executable ≠ (b.get k).executable := by
       rw [hget] at hc
       by_cases h0 : new.lamports = 0
-      · exact Or.inr (Or.inr (by rw [h0]; exact Nat.pos_of_ne_zero hpos))
+      · exact Or.inr (Or.inr (Or.inl (by rw [h0]; exact Nat.pos_of_ne_zero hpos)))
       · simpa only [h0, ite_false] using hc
     obtain ⟨t', cur, hs', hacc, hrun⟩ := hst.changed i (b.get k) new hold hnew hchg
       (by rw [hk0, hk]; simpa using hsys)

@@ -46,6 +46,52 @@ def isOwnedByCurrentProgram (t : TxnCtx) (instr : InstrInfo) (i : Nat) : Bool :=
 def setAccount (t : TxnCtx) (idx : Nat) (a : Account) : TxnCtx :=
   { t with accounts := t.accounts.set! idx a }
 
+/-- Privileged runtime write, not a program borrow:
+`fd_sysvar_instructions_update_current_instr_idx` writes only the last
+two bytes of the instructions sysvar, even though it is read-only. -/
+def markCurrentInstr (t : TxnCtx) (idx : Nat) : TxnCtx :=
+  match t.keys.findIdx? (· = Pubkey.sysvarInstructions) with
+  | none => t
+  | some i =>
+    match t.accounts[i]? with
+    | none => t
+    | some a =>
+      if a.data.size < 2 then t
+      else t.setAccount i { a with data := storeLE a.data (a.data.size - 2) (idx % 65536) 2 }
+
+/-- Mutably borrow an existing byte range. Unlike `setDataFromSlice`,
+this cannot resize the account or consume any growth budget. -/
+def writeDataAt (t : TxnCtx) (instr : InstrInfo) (i off : Nat) (bytes : ByteArray) : Except InstrError TxnCtx := do
+  t.canDataBeChanged instr i
+  let some (idx, a) := t.instrAcct? instr i | throw .missingAccount
+  if off + bytes.size > a.data.size then throw .accountDataTooSmall
+  return t.setAccount idx {a with data := bytes.copySlice 0 a.data off bytes.size}
+
+/-- `fd_borrowed_account_set_executable`, including the rent check before
+ownership/writability and before the unchanged-flag fast path. -/
+def setExecutable (t : TxnCtx) (instr : InstrInfo) (i : Nat) (minimum : Nat → Nat) (flag : Bool) :
+    Except InstrError TxnCtx := do
+  let some (idx, a) := t.instrAcct? instr i | throw .missingAccount
+  if a.lamports < minimum a.data.size then throw .executableAccountNotRentExempt
+  if !t.isOwnedByCurrentProgram instr i || !isWritableIdx instr i then throw .executableModified
+  if a.executable == flag then return t
+  return t.setAccount idx {a with executable := flag}
+
+/-- Synchronize a writable VM data region. Direct mappings carry bytes;
+copied mappings carry only growth here (deserialization handles bytes).
+The VM already accounted for this growth. Recheck the *current* borrow:
+a callee can have changed the owner since the region was serialized. -/
+def syncMappedData (t : TxnCtx) (instr : InstrInfo) (i : Nat) (direct : Bool) (r : InputRegion) : TxnCtx :=
+  if r.writable && (t.canDataBeChanged instr i).isOk then
+    match t.instrAcct? instr i with
+    | some (idx, a) =>
+      if direct then t.setAccount idx {a with data := r.data}
+      else if r.data.size > a.data.size then
+        t.setAccount idx {a with data := a.data ++ ByteArray.mk (Array.replicate (r.data.size - a.data.size) 0)}
+      else t
+    | none => t
+  else t
+
 /-- Firedancer `fd_borrowed_account_set_lamports`. -/
 def setLamports (t : TxnCtx) (instr : InstrInfo) (i : Nat) (lamports : Nat) :
     Except InstrError TxnCtx := do
