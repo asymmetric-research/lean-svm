@@ -28,11 +28,10 @@ namespace LoaderState
 open Bincode Codec in
 /-- bincode `UpgradeableLoaderState`. -/
 def codec : Codec LoaderState := variants u32 [
-  ⟨0, unit, fun () => .uninitialized, fun | .uninitialized => some () | _ => none⟩,
-  ⟨1, option key, .buffer, fun | .buffer authority => some authority | _ => none⟩,
-  ⟨2, key, .program, fun | .program dataKey => some dataKey | _ => none⟩,
-  ⟨3, u64.prod (option key), fun (slot, authority) => .programData slot authority,
-    fun | .programData slot authority => some (slot, authority) | _ => none⟩]
+  variant 0 unit .uninitialized,
+  variant 1 (option key) .buffer authority,
+  variant 2 key .program programdata,
+  variant 3 (u64.prod (option key)) .programData slot authority]
 
 /-- Firedancer `fd_bpf_state_decode`; trailing bytes are ignored. -/
 def decode (d : ByteArray) : Option LoaderState := codec.decode d

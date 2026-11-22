@@ -61,16 +61,16 @@ inductive Instruction where
 open Bincode Codec in
 /-- bincode `UpgradeableLoaderInstruction`: a `u32` tag, then the fields of the variant. -/
 def instrCodec : Codec Instruction := variants u32 [
-  ⟨0, unit, fun () => .initializeBuffer, fun | .initializeBuffer => some () | _ => none⟩,
-  ⟨1, u32.prod (sized u64 1), fun (o, b) => .write o b, fun | .write o b => some (o, b) | _ => none⟩,
-  ⟨2, u64, .deployWithMaxDataLen, fun | .deployWithMaxDataLen n => some n | _ => none⟩,
-  ⟨3, unit, fun () => .upgrade, fun | .upgrade => some () | _ => none⟩,
-  ⟨4, unit, fun () => .setAuthority, fun | .setAuthority => some () | _ => none⟩,
-  ⟨5, unit, fun () => .close, fun | .close => some () | _ => none⟩,
-  ⟨6, u32, .extendProgram, fun | .extendProgram n => some n | _ => none⟩,
-  ⟨7, unit, fun () => .setAuthorityChecked, fun | .setAuthorityChecked => some () | _ => none⟩,
-  ⟨8, unit, fun () => .migrate, fun | .migrate => some () | _ => none⟩,
-  ⟨9, u32, .extendProgramChecked, fun | .extendProgramChecked n => some n | _ => none⟩]
+  variant 0 unit .initializeBuffer,
+  variant 1 (u32.prod (sized u64 1)) .write offset bytes,
+  variant 2 u64 .deployWithMaxDataLen maxDataLen,
+  variant 3 unit .upgrade,
+  variant 4 unit .setAuthority,
+  variant 5 unit .close,
+  variant 6 u32 .extendProgram additionalBytes,
+  variant 7 unit .setAuthorityChecked,
+  variant 8 unit .migrate,
+  variant 9 u32 .extendProgramChecked additionalBytes]
 
 /-- Firedancer `fd_bpf_instruction_decode` (bincode
 `UpgradeableLoaderInstruction`); trailing bytes are ignored.  Without

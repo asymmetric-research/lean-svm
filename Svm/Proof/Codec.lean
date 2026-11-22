@@ -581,6 +581,9 @@ theorem option_u64_dec (r : Rd) : (option u64).dec r = r.optU64 := by
       cases u64.dec { b, pos := pos + 1 } <;> rfl
     · simp
 theorem map_enc (f : α → β) (g : β → α) (c : Codec α) (y : β) : (c.map f g).enc y = c.enc (g y) := rfl
+theorem followedBy_dec (c : Codec α) (s : Codec Unit) (r : Rd) :
+    (c.followedBy s).dec r = ((c.prod s).dec r).map fun w => (w.1.1, w.2) := rfl
+theorem followedBy_enc (c : Codec α) (s : Codec Unit) (x : α) : (c.followedBy s).enc x = c.enc x ++ s.enc () := rfl
 theorem byte_enc (x : UInt8) : byte.enc x = ⟨#[x]⟩ := rfl
 theorem rest_enc (x : ByteArray) : rest.enc x = x := rfl
 theorem str_enc (s : ByteArray) : str.enc s = Bytes.le 8 s.size ++ s := rfl

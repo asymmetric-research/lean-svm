@@ -62,26 +62,20 @@ inductive Instruction where
 open Bincode Codec in
 /-- bincode `SystemInstruction`: a `u32` tag, then the fields of the variant. -/
 def Instruction.codec : Codec Instruction := variants u32 [
-  ⟨0, u64.prod (u64.prod key), fun (l, n, k) => .createAccount l n k,
-    fun | .createAccount l n k => some (l, n, k) | _ => none⟩,
-  ⟨1, key, .assign, fun | .assign k => some k | _ => none⟩,
-  ⟨2, u64, .transfer, fun | .transfer l => some l | _ => none⟩,
-  ⟨3, key.prod (str.prod (u64.prod (u64.prod key))), fun (b, s, l, n, k) => .createAccountWithSeed b s l n k,
-    fun | .createAccountWithSeed b s l n k => some (b, s, l, n, k) | _ => none⟩,
-  ⟨4, unit, fun () => .advanceNonceAccount, fun | .advanceNonceAccount => some () | _ => none⟩,
-  ⟨5, u64, .withdrawNonceAccount, fun | .withdrawNonceAccount l => some l | _ => none⟩,
-  ⟨6, key, .initializeNonceAccount, fun | .initializeNonceAccount k => some k | _ => none⟩,
-  ⟨7, key, .authorizeNonceAccount, fun | .authorizeNonceAccount k => some k | _ => none⟩,
-  ⟨8, u64, .allocate, fun | .allocate n => some n | _ => none⟩,
-  ⟨9, key.prod (str.prod (u64.prod key)), fun (b, s, n, k) => .allocateWithSeed b s n k,
-    fun | .allocateWithSeed b s n k => some (b, s, n, k) | _ => none⟩,
-  ⟨10, key.prod (str.prod key), fun (b, s, k) => .assignWithSeed b s k,
-    fun | .assignWithSeed b s k => some (b, s, k) | _ => none⟩,
-  ⟨11, u64.prod (str.prod key), fun (l, s, k) => .transferWithSeed l s k,
-    fun | .transferWithSeed l s k => some (l, s, k) | _ => none⟩,
-  ⟨12, unit, fun () => .upgradeNonceAccount, fun | .upgradeNonceAccount => some () | _ => none⟩,
-  ⟨13, u64.prod (u64.prod key), fun (l, n, k) => .createAccountAllowPrefund l n k,
-    fun | .createAccountAllowPrefund l n k => some (l, n, k) | _ => none⟩]
+  variant 0 (u64.prod (u64.prod key)) .createAccount lamports space owner,
+  variant 1 key .assign owner,
+  variant 2 u64 .transfer lamports,
+  variant 3 (key.prod (str.prod (u64.prod (u64.prod key)))) .createAccountWithSeed base seed lamports space owner,
+  variant 4 unit .advanceNonceAccount,
+  variant 5 u64 .withdrawNonceAccount lamports,
+  variant 6 key .initializeNonceAccount authority,
+  variant 7 key .authorizeNonceAccount authority,
+  variant 8 u64 .allocate space,
+  variant 9 (key.prod (str.prod (u64.prod key))) .allocateWithSeed base seed space owner,
+  variant 10 (key.prod (str.prod key)) .assignWithSeed base seed owner,
+  variant 11 (u64.prod (str.prod key)) .transferWithSeed lamports fromSeed fromOwner,
+  variant 12 unit .upgradeNonceAccount,
+  variant 13 (u64.prod (u64.prod key)) .createAccountAllowPrefund lamports space owner]
 
 /-- The instruction's bytes, as the loader's native CPI writes them. -/
 def Instruction.encode (ix : Instruction) : ByteArray := Instruction.codec.enc ix

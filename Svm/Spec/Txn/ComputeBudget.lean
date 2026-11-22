@@ -49,11 +49,11 @@ inductive ComputeBudgetInstr where
 open Bincode Codec in
 /-- borsh `ComputeBudgetInstruction`: a one-byte tag, then the fields. -/
 def ComputeBudgetInstr.codec : Codec ComputeBudgetInstr := variants u8 [
-  ⟨0, skip 8, fun () => .requestUnitsDeprecated, fun | .requestUnitsDeprecated => some () | _ => none⟩,
-  ⟨1, u32, .requestHeapFrame, fun | .requestHeapFrame n => some n | _ => none⟩,
-  ⟨2, u32, .setComputeUnitLimit, fun | .setComputeUnitLimit n => some n | _ => none⟩,
-  ⟨3, u64, .setComputeUnitPrice, fun | .setComputeUnitPrice n => some n | _ => none⟩,
-  ⟨4, u32, .setLoadedAccountsDataSizeLimit, fun | .setLoadedAccountsDataSizeLimit n => some n | _ => none⟩]
+  variant 0 (skip 8) .requestUnitsDeprecated,
+  variant 1 u32 .requestHeapFrame bytes,
+  variant 2 u32 .setComputeUnitLimit units,
+  variant 3 u64 .setComputeUnitPrice microLamports,
+  variant 4 u32 .setLoadedAccountsDataSizeLimit bytes]
 
 def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr := ComputeBudgetInstr.codec.decode d
 

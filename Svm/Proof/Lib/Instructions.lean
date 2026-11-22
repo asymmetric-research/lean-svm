@@ -375,7 +375,7 @@ theorem Vote.decodeInstr_eq (data : ByteArray) : Vote.decodeInstr data = Hand.Vo
     match tag with
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 =>
       simp only [List.find?, Nat.reduceBEq, prod_dec, key_dec_eq, u64_dec, show u8.dec = Rd.u8 from rfl,
-        show u16.dec = Rd.u16 from rfl, show str.dec = Rd.str from rfl,
+        show u16.dec = Rd.u16 from rfl, show str.dec = Rd.str from rfl, followedBy_dec,
         show unit.dec = fun r => some ((), r) from rfl, skip_dec_take, Vote.authorize_dec, Vote.commissionKind_dec,
         Vote.towerUpdate_dec, Vote.compactTowerUpdate_dec, Vote.vote_dec, Option.map_bind, Option.bind_assoc,
         Option.bind_some, Option.map_some, Option.pure_def, Function.comp_def, Option.bind_map,

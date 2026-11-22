@@ -83,15 +83,14 @@ open Codec
 
 /-- `VoteAuthorize`: the BLS variant carries the key and its proof of possession. -/
 def authorizeCodec : Codec Authorize := variants u32 [
-  ⟨0, unit, fun () => .voter, fun | .voter => some () | _ => none⟩,
-  ⟨1, unit, fun () => .withdrawer, fun | .withdrawer => some () | _ => none⟩,
-  ⟨2, (bytes blsPubkeySize).prod (bytes blsProofSize), fun (pk, proof) => .voterWithBls pk proof,
-    fun | .voterWithBls pk proof => some (pk, proof) | _ => none⟩]
+  variant 0 unit .voter,
+  variant 1 unit .withdrawer,
+  variant 2 ((bytes blsPubkeySize).prod (bytes blsProofSize)) .voterWithBls pubkey proof]
 
 /-- `CommissionKind`: a `u32` discriminant. -/
 def commissionKindCodec : Codec CommissionKind := variants u32 [
-  ⟨0, unit, fun () => .inflationRewards, fun | .inflationRewards => some () | _ => none⟩,
-  ⟨1, unit, fun () => .blockRevenue, fun | .blockRevenue => some () | _ => none⟩]
+  variant 0 unit .inflationRewards,
+  variant 1 unit .blockRevenue]
 
 /-- `Option<i64>`, kept as the raw `u64`. -/
 def timestampCodec : Codec (Option Nat) := option u64
@@ -137,37 +136,31 @@ def compactTowerUpdateCodec : Codec TowerUpdate := record do
   return { lockouts, root, hash, timestamp }
 
 /-- bincode `VoteInstruction`.  The switch variants and the compact
-`VoteStateUpdate` decode to the same instructions as their plain forms and are
-never written. -/
+`VoteStateUpdate` decode to the same instructions as their plain forms; an
+instruction is written with the first variant that holds it. -/
 def instrCodec : Codec Instruction := variants u32 [
-  ⟨0, key.prod (key.prod (key.prod u8)), fun (n, v, w, c) => .initializeAccount n v w c,
-    fun | .initializeAccount n v w c => some (n, v, w, c) | _ => none⟩,
-  ⟨1, key.prod authorizeCodec, fun (k, a) => .authorize k a, fun | .authorize k a => some (k, a) | _ => none⟩,
-  ⟨2, voteCodec, fun (s, h, t) => .vote s h t, fun | .vote s h t => some (s, h, t) | _ => none⟩,
-  ⟨3, u64, .withdraw, fun | .withdraw l => some l | _ => none⟩,
-  ⟨4, unit, fun () => .updateValidatorIdentity, fun | .updateValidatorIdentity => some () | _ => none⟩,
-  ⟨5, u8, .updateCommission, fun | .updateCommission c => some c | _ => none⟩,
-  ⟨6, voteCodec.prod (skip 32), fun ((s, h, t), ()) => .vote s h t, fun _ => none⟩,
-  ⟨7, authorizeCodec, .authorizeChecked, fun | .authorizeChecked a => some a | _ => none⟩,
-  ⟨8, towerUpdateCodec, .updateVoteState, fun | .updateVoteState u => some u | _ => none⟩,
-  ⟨9, towerUpdateCodec.prod (skip 32), fun (u, ()) => .updateVoteState u, fun _ => none⟩,
-  ⟨10, authorizeCodec.prod (key.prod (str.prod key)), fun (a, o, s, k) => .authorizeWithSeed a o s k,
-    fun | .authorizeWithSeed a o s k => some (a, o, s, k) | _ => none⟩,
-  ⟨11, authorizeCodec.prod (key.prod str), fun (a, o, s) => .authorizeCheckedWithSeed a o s,
-    fun | .authorizeCheckedWithSeed a o s => some (a, o, s) | _ => none⟩,
-  ⟨12, compactTowerUpdateCodec, .updateVoteState, fun _ => none⟩,
-  ⟨13, compactTowerUpdateCodec.prod (skip 32), fun (u, ()) => .updateVoteState u, fun _ => none⟩,
+  variant 0 (key.prod (key.prod (key.prod u8))) .initializeAccount node voter withdrawer commission,
+  variant 1 (key.prod authorizeCodec) .authorize key kind,
+  variant 2 voteCodec .vote slots hash timestamp,
+  variant 3 u64 .withdraw lamports,
+  variant 4 unit .updateValidatorIdentity,
+  variant 5 u8 .updateCommission commission,
+  variant 6 (voteCodec.followedBy (skip 32)) .vote slots hash timestamp,
+  variant 7 authorizeCodec .authorizeChecked kind,
+  variant 8 towerUpdateCodec .updateVoteState u,
+  variant 9 (towerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
+  variant 10 (authorizeCodec.prod (key.prod (str.prod key))) .authorizeWithSeed kind owner seed newAuthority,
+  variant 11 (authorizeCodec.prod (key.prod str)) .authorizeCheckedWithSeed kind owner seed,
+  variant 12 compactTowerUpdateCodec .updateVoteState u,
+  variant 13 (compactTowerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
   -- `TowerSync`: the block id, and the switch proof's hash, are not kept.
-  ⟨14, compactTowerUpdateCodec.prod (skip 32), fun (u, ()) => .towerSync u,
-    fun | .towerSync u => some (u, ()) | _ => none⟩,
-  ⟨15, compactTowerUpdateCodec.prod (skip 64), fun (u, ()) => .towerSync u, fun _ => none⟩,
-  ⟨16, skip (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32), fun () => .initializeAccountV2,
-    fun | .initializeAccountV2 => some () | _ => none⟩,
-  ⟨17, commissionKindCodec, .updateCommissionCollector, fun | .updateCommissionCollector k => some k | _ => none⟩,
-  ⟨18, u16.prod commissionKindCodec, fun (b, k) => .updateCommissionBps b k,
-    fun | .updateCommissionBps b k => some (b, k) | _ => none⟩,
-  ⟨19, skip 8, fun () => .depositDelegatorRewards, fun | .depositDelegatorRewards => some () | _ => none⟩,
-  ⟨20, skip 12, fun () => .updateLocation, fun | .updateLocation => some () | _ => none⟩]
+  variant 14 (compactTowerUpdateCodec.followedBy (skip 32)) .towerSync u,
+  variant 15 (compactTowerUpdateCodec.followedBy (skip 64)) .towerSync u,
+  variant 16 (skip (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32)) .initializeAccountV2,
+  variant 17 commissionKindCodec .updateCommissionCollector kind,
+  variant 18 (u16.prod commissionKindCodec) .updateCommissionBps bps kind,
+  variant 19 (skip 8) .depositDelegatorRewards,
+  variant 20 (skip 12) .updateLocation]
 
 end
 

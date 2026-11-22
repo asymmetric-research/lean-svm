@@ -82,6 +82,9 @@ def u128 : Codec Nat := uint 16
 @[inline] def map (f : α → β) (g : β → α) (c : Codec α) : Codec β :=
   ⟨fun y => c.enc (g y), fun r => (c.dec r).map fun w => (f w.1, w.2)⟩
 
+/-- `c`, then bytes that are not kept, which `s` reads and writes. -/
+@[inline] def followedBy (c : Codec α) (s : Codec Unit) : Codec α := (c.prod s).map (·.1) (·, ())
+
 /-- A two's complement `i64`. -/
 def i64 : Codec Int64 := u64.map (fun n => (UInt64.ofNat n).toInt64) (·.toUInt64.toNat)
 
@@ -162,6 +165,20 @@ writes nothing. -/
     | some c =>
       let (x, r) ← c.payload.dec r
       return (c.build x, r)
+
+/-- `variant tag payload C x₁ … xₙ`: the variant of the constructor `C` with
+fields `x₁ … xₙ`: `tag`, then `payload`, which holds the fields as `C` takes
+them (one field as itself, several as nested pairs, none as `()`). -/
+scoped syntax "variant " term:max term:max term:max (ppSpace ident)* : term
+
+macro_rules
+  | `(variant $tag $payload $c) =>
+    `((⟨$tag, $payload, fun () => $c, fun | $c => some () | _ => none⟩ : Variant _))
+  | `(variant $tag $payload $c $x) =>
+    `((⟨$tag, $payload, fun $x => $c $x, fun | $c $x => some $x | _ => none⟩ : Variant _))
+  | `(variant $tag $payload $c $x $xs*) =>
+    `((⟨$tag, $payload, fun ($x, $xs,*) => $c $x $xs*, fun | $c $x $xs* => some ($x, $xs,*) | _ => none⟩ :
+      Variant _))
 
 /-- An enum of two variants: 0 without data and 1 with a value. -/
 @[inline] def optional (tag : Codec Nat) (c : Codec α) : Codec (Option α) :=
