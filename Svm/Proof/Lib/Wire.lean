@@ -1,11 +1,13 @@
-import Svm.Proof.Codec
+import Svm.Proof.Canonical
 import Svm.Spec.Txn.Wire
 
 /-!
 # The transaction wire format
 
 The message codecs and the packet parser built on them, restated as they were
-written by hand before codecs (`Hand.Wire`): `message_eq` and `parse_eq`.
+written by hand before codecs (`Hand.Wire`): `message_eq` and `parse_eq`.  The
+parser accepts only canonical messages, so `verify` never rejects a packet as
+noncanonical: `verify_ne_noncanonical`.
 -/
 
 namespace Svm.Hand.Wire
@@ -362,5 +364,274 @@ theorem parse_eq (raw : ByteArray) : parse raw = Hand.Wire.parse raw := by
       | some wn => simp only [Option.bind_some]
     · simp only [hv, ite_false, Option.bind_assoc, guard, failure, pure,
         show (w.1 == 129) = false from beq_eq_false_iff_ne.mpr hv, Bool.false_eq_true, ite_some_bind]
+
+/-! ## Only canonical messages parse
+
+Both message codecs read only their own encodings (`oldMessage_exact`,
+`v1Message_exact`), so the bytes a parsed packet signs are the encoding of its
+transaction (`parse_canonical`) and `verify`'s comparison never fails
+(`verify_ne_noncanonical`). -/
+theorem indices_exact : indices.Exact :=
+  map_exact (sized_exact compactU16_exact) fun x => by
+    cases x; simp [Array.map_map, Function.comp_def]
+
+theorem instr_exact : instr.Exact := by
+  intro r ix r' h
+  simp only [instr, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨w1, h1, w2, h2, w3, h3, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨b1, p1, e1⟩ := uint_exact 1 r w1.1 w1.2 h1
+  obtain ⟨b2, p2, e2⟩ := filter_exact indices_exact _ w1.2 w2.1 w2.2 h2
+  obtain ⟨b3, p3, e3⟩ := sized_exact compactU16_exact w2.2 w3.1 w3.2 h3
+  refine ⟨b3.trans (b2.trans b1), Nat.le_trans (Nat.le_trans p1 p2) p3, ?_⟩
+  simp only [instr, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
+  rw [show u8 = uint 1 from rfl, e1, e2, e3, b2, b1, join p2 p3, join p1 (Nat.le_trans p2 p3)]
+
+theorem lookup_exact : lookup.Exact := by
+  refine filter_exact ?_ _
+  intro r l r' h
+  simp only [record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨w1, h1, w2, h2, w3, h3, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨b1, p1, e1⟩ := key_exact r w1.1 w1.2 h1
+  obtain ⟨b2, p2, e2⟩ := indices_exact w1.2 w2.1 w2.2 h2
+  obtain ⟨b3, p3, e3⟩ := indices_exact w2.2 w3.1 w3.2 h3
+  refine ⟨b3.trans (b2.trans b1), Nat.le_trans (Nat.le_trans p1 p2) p3, ?_⟩
+  simp only [record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
+  rw [e1, e2, e3, b2, b1, join p2 p3, join p1 (Nat.le_trans p2 p3)]
+
+theorem oldVersion_exact : oldVersion.Exact := by
+  intro r vn r' h
+  simp only [oldVersion, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+  obtain ⟨w1, h1, h⟩ := h
+  obtain ⟨b1, p1, e1⟩ := uint_exact 1 r w1.1 w1.2 h1
+  split at h
+  · rename_i h128
+    rw [Option.bind_eq_some_iff] at h
+    obtain ⟨w2, h2, he⟩ := h
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    obtain ⟨b2, p2, e2⟩ := uint_exact 1 w1.2 w2.1 w2.2 h2
+    refine ⟨b2.trans b1, Nat.le_trans p1 p2, ?_⟩
+    show (if TxnVersion.v0 = TxnVersion.v0 then u8.enc 128 else .empty) ++ u8.enc w2.1 = _
+    rw [show (if TxnVersion.v0 = TxnVersion.v0 then u8.enc 128 else ByteArray.empty) = u8.enc 128 from rfl, ← h128]
+    change Bytes.le 1 w1.1 = _ at e1
+    change Bytes.le 1 w1.1 ++ Bytes.le 1 w2.1 = _
+    rw [e1, show Bytes.le 1 w2.1 = _ from e2, b1, join p1 p2]
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨b1, p1, ?_⟩
+    show (if TxnVersion.legacy = TxnVersion.v0 then u8.enc 128 else .empty) ++ u8.enc w1.1 = _
+    rw [show (if TxnVersion.legacy = TxnVersion.v0 then u8.enc 128 else ByteArray.empty) = ByteArray.empty from rfl,
+      ByteArray.empty_append]
+    exact e1
+
+/-- What the version prefix reads: never a v1 message. -/
+theorem oldVersion_not_v1 {r : Rd} {v : TxnVersion} {n : Nat} {r' : Rd} (h : oldVersion.dec r = some ((v, n), r')) :
+    v ≠ .v1 := by
+  simp only [oldVersion, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+  obtain ⟨w1, -, h⟩ := h
+  split at h
+  · rw [Option.bind_eq_some_iff] at h
+    obtain ⟨w2, -, he⟩ := h
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    rw [← he.1.1]; decide
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.1.1]; decide
+
+theorem oldMessage_exact : oldMessage.Exact := by
+  intro r tx r' h
+  simp only [oldMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨⟨ver, ns⟩, r1⟩, h1, h⟩ := h
+  dsimp only at h
+  obtain ⟨w2, h2, w3, h3, w4, h4, w5, h5, w6, h6, w7, h7, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨b1, p1, e1⟩ := oldVersion_exact r _ _ h1
+  obtain ⟨b2, p2, e2⟩ := uint_exact 1 _ _ _ h2
+  obtain ⟨b3, p3, e3⟩ := uint_exact 1 _ _ _ h3
+  obtain ⟨b4, p4, e4⟩ := shortVec_exact key_exact 64 _ _ _ h4
+  obtain ⟨b5, p5, e5⟩ := bytes_exact 32 _ _ _ h5
+  obtain ⟨b6, p6, e6⟩ := shortVec_exact instr_exact 64 _ _ _ h6
+  obtain ⟨b7, p7, e7⟩ := ite_exact (shortVec_exact lookup_exact 127) (const_exact #[]) _ _ _ h7
+  refine ⟨b7.trans (b6.trans (b5.trans (b4.trans (b3.trans (b2.trans b1))))),
+    by omega, ?_⟩
+  simp only [oldMessage, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
+  rw [show u8 = uint 1 from rfl, e1, e2, e3, e4, e5, e6]
+  erw [e7]
+  rw [b6, b5, b4, b3, b2, b1, join p6 p7,
+    join p5 (by omega), join p4 (by omega), join p3 (by omega), join p2 (by omega), join p1 (by omega)]
+
+theorem v1Header_exact : v1Header.Exact := prod_exact (uint_exact 1) (prod_exact (uint_exact 1) (uint_exact 2))
+
+/-- A v1 instruction's accounts and data, as written. -/
+def bodyBytes (ix : CompiledInstr) : ByteArray := ⟨ix.accounts.map Nat.toUInt8⟩ ++ ix.data
+
+/-- A v1 instruction's header, as written. -/
+def header (ix : CompiledInstr) : Nat × Nat × Nat := (ix.programIdx, ix.accounts.size, ix.data.size)
+
+
+theorem mapM_bodies {f : Nat × Nat × Nat → StateT Rd Option CompiledInstr}
+    (hf : ∀ x r ix r', f x r = some (ix, r') →
+      r'.b = r.b ∧ r.pos ≤ r'.pos ∧ bodyBytes ix = r.b.extract r.pos r'.pos ∧ header ix = x) :
+    ∀ (hs : List (Nat × Nat × Nat)) (r : Rd) (l : List CompiledInstr) (r' : Rd), hs.mapM f r = some (l, r') →
+      r'.b = r.b ∧ r.pos ≤ r'.pos ∧ l.foldl (fun b ix => b ++ bodyBytes ix) .empty = r.b.extract r.pos r'.pos ∧
+        l.map header = hs
+  | [], r, l, r', h => by
+    simp only [List.mapM_nil, pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  | x :: hs, r, l, r', h => by
+    simp only [List.mapM_cons, bind, pure, sbind, spure, Option.bind_eq_some_iff, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨w1, h1, w2, h2, rfl, rfl⟩ := h
+    obtain ⟨b1, p1, e1, d1⟩ := hf x r w1.1 w1.2 h1
+    obtain ⟨b2, p2, e2, d2⟩ := mapM_bodies hf hs w1.2 w2.1 w2.2 h2
+    refine ⟨b2.trans b1, Nat.le_trans p1 p2, ?_, by simp [d1, d2]⟩
+    rw [List.foldl_cons, list_foldl_append, e2, ByteArray.empty_append, e1, b1, join p1 p2]
+
+theorem bytes_roundtrip (x : ByteArray) : (⟨(x.data.map UInt8.toNat).map Nat.toUInt8⟩ : ByteArray) = x := by
+  cases x; simp [Array.map_map, Function.comp_def]
+
+theorem v1Bodies_exact (headers : Array (Nat × Nat × Nat)) {r : Rd} {ixs : Array CompiledInstr} {r' : Rd}
+    (h : (v1Bodies headers).dec r = some (ixs, r')) :
+    r'.b = r.b ∧ r.pos ≤ r'.pos ∧ (v1Bodies headers).enc ixs = r.b.extract r.pos r'.pos ∧
+      ixs.map header = headers := by
+  simp only [v1Bodies] at h
+  rw [Array.mapM_eq_mapM_toList, smap, Option.map_eq_some_iff] at h
+  obtain ⟨⟨l, r''⟩, hm, he⟩ := h
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  have key := mapM_bodies ?hf headers.toList r l r'' hm
+  · obtain ⟨b, p, e, hd⟩ := key
+    refine ⟨b, p, ?_, ?_⟩
+    · simp only [v1Bodies]
+      rw [← Array.foldl_toList]
+      exact e
+    · rw [← Array.toArray_toList (xs := headers), ← hd]
+      simp
+  case hf =>
+    intro ⟨p, a, d⟩ r ix r' h
+    dsimp only at h
+    simp only [bind, sbind] at h
+    cases h1 : r.take a with
+    | none => simp [h1] at h
+    | some w1 =>
+    cases h2 : w1.2.take d with
+    | none => simp [h1, h2] at h
+    | some w2 =>
+    simp only [h1, h2, Option.bind_some] at h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨b1, p1, e1⟩ := bytes_exact a r w1.1 w1.2 h1
+    obtain ⟨b2, p2, e2⟩ := bytes_exact d w1.2 w2.1 w2.2 h2
+    have s1 := take_size h1
+    have s2 := take_size h2
+    change w1.1 = _ at e1
+    change w2.1 = _ at e2
+    refine ⟨b2.trans b1, Nat.le_trans p1 p2, ?_, ?_⟩
+    · rw [bodyBytes, bytes_roundtrip, e1, e2, b1, join p1 p2]
+    · show (p, (w1.1.data.map UInt8.toNat).size, w2.1.size) = (p, a, d)
+      rw [Array.size_map, show w1.1.data.size = a from s1, s2]
+
+
+
+set_option maxRecDepth 10000 in
+/-- An accepted flag word is the flags of the configuration it announces. -/
+theorem flags_of_mask : ∀ m < 32, (m % 4 == 0 || m % 4 == 3) = true →
+    (if (m &&& 1 != 0) = true then 3 else 0) + (if (m &&& 4 != 0) = true then 4 else 0) +
+      (if (m &&& 8 != 0) = true then 8 else 0) + (if (m &&& 16 != 0) = true then 16 else 0) = m := by
+  decide
+
+theorem v1Message_exact : v1Message.Exact := by
+  intro r tx r' h
+  simp only [v1Message, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨w1, h1, w2, h2, w3, h3, w4, h4, w5, h5, w6, h6, w7, h7, w8, h8, w9, h9, w10, h10, w11, h11, w12, h12,
+    w13, h13, w14, h14, w15, h15, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  obtain ⟨b1, p1, e1⟩ := tag_exact (uint_exact 1) 129 _ _ _ h1
+  obtain ⟨b2, p2, e2⟩ := uint_exact 1 _ _ _ h2
+  obtain ⟨b3, p3, e3⟩ := uint_exact 1 _ _ _ h3
+  obtain ⟨b4, p4, e4⟩ := uint_exact 1 _ _ _ h4
+  obtain ⟨b5, p5, e5⟩ := filter_exact (uint_exact 4) _ _ _ _ h5
+  obtain ⟨b6, p6, e6⟩ := bytes_exact 32 _ _ _ h6
+  obtain ⟨b7, p7, e7⟩ := filter_exact (uint_exact 1) _ _ _ _ h7
+  obtain ⟨b8, p8, e8⟩ := filter_exact (uint_exact 1) _ _ _ _ h8
+  obtain ⟨b9, p9, e9⟩ := many_exact key_exact _ _ _ _ h9
+  obtain ⟨b10, p10, e10⟩ := when_exact (uint_exact 8) _ _ _ _ h10
+  obtain ⟨b11, p11, e11⟩ := when_exact (uint_exact 4) _ _ _ _ h11
+  obtain ⟨b12, p12, e12⟩ := when_exact (uint_exact 4) _ _ _ _ h12
+  obtain ⟨b13, p13, e13⟩ := filter_exact (when_exact (uint_exact 4) _) _ _ _ _ h13
+  obtain ⟨b14, p14, e14⟩ := many_exact v1Header_exact _ _ _ _ h14
+  obtain ⟨b15, p15, e15, hd⟩ := v1Bodies_exact _ h15
+  have sk : w9.1.size = w8.1 := many_size h9
+  have sh : w14.1.size = w7.1 := many_size h14
+  have si : w15.1.size = w7.1 := by rw [← sh, ← hd, Array.size_map]
+  obtain ⟨-, hm⟩ := filter_value h5
+  obtain ⟨h13', -⟩ := filter_value h13
+  have hm' : w5.1 < 32 ∧ (w5.1 % 4 == 0 || w5.1 % 4 == 3) = true := by simpa using hm
+  have hflags : (⟨w10.1, w11.1, w12.1, w13.1⟩ : V1Config).flags = w5.1 := by
+    simp only [V1Config.flags, when_isSome h10, when_isSome h11, when_isSome h12, when_isSome h13']
+    exact flags_of_mask w5.1 hm'.1 hm'.2
+  have hh : (w15.1.map fun ix => (ix.programIdx, ix.accounts.size, ix.data.size)) = w14.1 := hd
+  refine ⟨by rw [b15, b14, b13, b12, b11, b10, b9, b8, b7, b6, b5, b4, b3, b2, b1], by omega, ?_⟩
+  simp only [v1Message, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
+  rw [hflags, si, sk, hh, show u8 = uint 1 from rfl, show u32 = uint 4 from rfl, show u64 = uint 8 from rfl]
+  have e1' : ((uint 1).tag 129).enc () = r.b.extract r.pos w1.2.pos := e1
+  rw [e1', e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15,
+    b14, b13, b12, b11, b10, b9, b8, b7, b6, b5, b4, b3, b2, b1]
+  simp (disch := omega) only [ByteArray.extract_adjacent]
+
+theorem v1Message_version {r : Rd} {tx : Txn} {r' : Rd} (h : v1Message.dec r = some (tx, r')) :
+    tx.version = .v1 := by
+  simp only [v1Message, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨_, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  rw [← he.1]
+
+theorem oldMessage_version {r : Rd} {tx : Txn} {r' : Rd} (h : oldMessage.dec r = some (tx, r')) :
+    tx.version ≠ .v1 := by
+  simp only [oldMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨⟨ver, ns⟩, r1⟩, h1, h⟩ := h
+  dsimp only at h
+  obtain ⟨_, -, _, -, _, -, _, -, _, -, _, -, he⟩ := h
+  simp only [Option.some.injEq, Prod.mk.injEq] at he
+  rw [← he.1]
+  exact oldVersion_not_v1 h1
+
+/-- A parsed packet's message bytes are the encoding of its transaction. -/
+theorem parse_canonical {raw : ByteArray} {s : Signed} (h : parse raw = some s) : s.txn.messageBytes = s.message := by
+  simp only [parse, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨w, hw, -, -, h⟩ := h
+  by_cases hv : w.1 = 129
+  · simp only [hv, beq_self_eq_true, ite_true, Option.bind_eq_some_iff, Option.pure_def, Option.bind_some] at h
+    obtain ⟨_, -, _, -, ⟨tx, r⟩, hm, _, -, _, -, _, -, hs⟩ := h
+    cases Option.some.inj hs
+    obtain ⟨-, -, e⟩ := v1Message_exact _ _ _ hm
+    show message tx = raw.extract 0 r.pos
+    simp only [message, v1Message_version hm, ↓reduceIte]
+    exact e
+  · simp only [show (w.1 == 129) = false from beq_eq_false_iff_ne.mpr hv, Bool.false_eq_true, ite_false,
+      Option.bind_eq_some_iff, Option.pure_def, Option.bind_some] at h
+    obtain ⟨_, -, ⟨ss, r⟩, hsig, ⟨tx, stop⟩, hm, _, -, _, -, _, -, hs⟩ := h
+    cases Option.some.inj hs
+    obtain ⟨b0, -, -⟩ := uint_exact 1 _ _ _ hw
+    obtain ⟨b1, -, -⟩ := many_exact (bytes_exact 64) _ _ _ _ hsig
+    obtain ⟨-, -, e⟩ := oldMessage_exact _ _ _ hm
+    show message tx = raw.extract r.pos stop.pos
+    simp only [message, oldMessage_version hm, ↓reduceIte]
+    rw [e, b1, b0]
+
+/-- Admission never rejects a packet as noncanonical: the comparison in
+`verify` always holds, because the parser accepts only canonical messages. -/
+theorem verify_ne_noncanonical (raw : ByteArray) : verify raw ≠ .error .noncanonicalMessage := by
+  unfold verify
+  split
+  · simp
+  · rename_i s hs
+    simp only [parse_canonical hs, dite_true]
+    split <;> simp
 
 end Svm.Wire

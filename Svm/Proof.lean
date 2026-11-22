@@ -17,6 +17,7 @@ import Svm.Proof.Bpf
 import Svm.Proof.Invocation
 import Svm.Proof.StatusCache
 import Svm.Proof.Codec
+import Svm.Proof.Canonical
 import Svm.Proof.Lib.LoaderState
 import Svm.Proof.Lib.Accounts
 import Svm.Proof.Lib.Instructions

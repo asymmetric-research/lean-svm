@@ -21,6 +21,7 @@ run_cmd do
     ``Svm.TxnCtx.setLamports_ok, ``Svm.TxnCtx.setDataFromSlice_ok, ``Svm.TxnCtx.setOwner_ok,
     ``Svm.SlotBank.commit_account, ``Svm.executeTxn_alreadyProcessed,
     ``Svm.Wire.VerifiedTxn.signer_verified, ``Svm.Wire.VerifiedTxn.hash_eq,
+    ``Svm.Wire.parse_eq, ``Svm.Wire.message_eq, ``Svm.Wire.parse_canonical, ``Svm.Wire.verify_ne_noncanonical,
     ``Svm.Wire.VerifiedPackets.at_packet, ``Svm.executeWireBlock_sound,
     ``Svm.executeWireBlock_packet, ``Svm.SlotBank.commit_isProcessed,
     ``Svm.SlotBank.commit_isProcessed_of, ``Svm.SlotBank.replay_rejected, ``Svm.nonce_single_use,
