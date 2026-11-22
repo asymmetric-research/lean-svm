@@ -42,6 +42,24 @@ def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
 
 theorem size_mk (xs : Array UInt8) : (ByteArray.mk xs).size = xs.size := rfl
 
+/-- Bytes past the end read as zeros, as appended zeros do. -/
+theorem loadLE_append_zeros (b : ByteArray) (k p n : Nat) : loadLE (b ++ zeros k) p n = loadLE b p n := by
+  induction n generalizing p with
+  | zero => rfl
+  | succ n ih =>
+    simp only [loadLE, ih]
+    congr 2
+    show (b ++ zeros k).data[p]! = b.data[p]!
+    rw [ByteArray.data_append]
+    by_cases h : p < b.data.size
+    · rw [getElem!_pos _ p (by rw [Array.size_append]; omega), getElem!_pos _ p h, Array.getElem_append_left h]
+    · rw [getElem!_neg b.data p h]
+      by_cases h' : p < (b.data ++ (zeros k).data).size
+      · rw [getElem!_pos _ p h', Array.getElem_append_right (by omega)]
+        simp [zeros]
+        rfl
+      · rw [getElem!_neg _ p h']
+
 /-- Round a byte count up to a multiple of the (positive) alignment. -/
 def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 

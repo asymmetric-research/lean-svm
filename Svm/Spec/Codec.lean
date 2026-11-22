@@ -30,6 +30,15 @@ def decode (c : Codec α) (d : ByteArray) : Option α :=
 def decodeExact (c : Codec α) (d : ByteArray) : Option α :=
   (c.dec { b := d }).bind fun w => if w.2.pos = d.size then some w.1 else none
 
+/-- The value of a `width`-byte piece at `pos`, reading bytes past the end as
+zeros like `loadLE`, for readers that check their bounds beforehand;
+`default` if `c` rejects the bytes. -/
+def readAt [Inhabited α] (c : Codec α) (width : Nat) (d : ByteArray) (pos : Nat) : α :=
+  let d := if pos + width ≤ d.size then d else d ++ Bytes.zeros (pos + width - d.size)
+  match c.dec { b := d, pos } with
+  | some (x, _) => x
+  | none => default
+
 /-! ## Single fields -/
 
 /-- A little-endian unsigned integer of `n` bytes, read in place. -/

@@ -3,6 +3,7 @@ import Svm.Spec.Loader.ElfConstants
 import Svm.Spec.Sbpf.Murmur3
 import Svm.Spec.Sbpf.Version
 import Svm.Spec.Syscall.Registry
+import Svm.Spec.Codec
 
 /-!
 # sBPF ELF loader
@@ -97,7 +98,15 @@ def dynSz : Nat := 16
 def mmBytecode : Nat := 0x100000000
 def mmStack : Nat := 0x200000000
 
+/-- `Elf64_Ehdr`, starting with the identification bytes. -/
 structure Ehdr where
+  magic : Nat
+  elfClass : Nat
+  dataEncoding : Nat
+  identVersion : Nat
+  osabi : Nat
+  /-- `EI_ABIVERSION` and the padding of the identification bytes. -/
+  identPad : Nat
   type : Nat
   machine : Nat
   version : Nat
@@ -111,16 +120,38 @@ structure Ehdr where
   shentsize : Nat
   shnum : Nat
   shstrndx : Nat
+  deriving Inhabited
 
-def Ehdr.read (b : ByteArray) : Ehdr :=
-  { type := rd b 16 2, machine := rd b 18 2, version := rd b 20 4, entry := rd b 24 8
-    phoff := rd b 32 8, shoff := rd b 40 8, flags := rd b 48 4, ehsize := rd b 52 2
-    phentsize := rd b 54 2, phnum := rd b 56 2, shentsize := rd b 58 2, shnum := rd b 60 2
-    shstrndx := rd b 62 2 }
+open Bincode Codec in
+def Ehdr.codec : Codec Ehdr := record do
+  let magic ← field (·.magic) u32
+  let elfClass ← field (·.elfClass) u8
+  let dataEncoding ← field (·.dataEncoding) u8
+  let identVersion ← field (·.identVersion) u8
+  let osabi ← field (·.osabi) u8
+  let identPad ← field (·.identPad) u64
+  let type ← field (·.type) u16
+  let machine ← field (·.machine) u16
+  let version ← field (·.version) u32
+  let entry ← field (·.entry) u64
+  let phoff ← field (·.phoff) u64
+  let shoff ← field (·.shoff) u64
+  let flags ← field (·.flags) u32
+  let ehsize ← field (·.ehsize) u16
+  let phentsize ← field (·.phentsize) u16
+  let phnum ← field (·.phnum) u16
+  let shentsize ← field (·.shentsize) u16
+  let shnum ← field (·.shnum) u16
+  let shstrndx ← field (·.shstrndx) u16
+  return { magic, elfClass, dataEncoding, identVersion, osabi, identPad, type, machine, version, entry,
+           phoff, shoff, flags, ehsize, phentsize, phnum, shentsize, shnum, shstrndx }
+
+def Ehdr.read (b : ByteArray) : Ehdr := Ehdr.codec.readAt ehdrSz b 0
 
 def Ehdr.phEnd (e : Ehdr) : Nat := e.phoff + e.phnum * phdrSz
 def Ehdr.shEnd (e : Ehdr) : Nat := e.shoff + e.shnum * shdrSz
 
+/-- `Elf64_Phdr`, without the alignment. -/
 structure Phdr where
   type : Nat
   flags : Nat
@@ -129,12 +160,23 @@ structure Phdr where
   paddr : Nat
   filesz : Nat
   memsz : Nat
+  deriving Inhabited
 
-def Phdr.read (b : ByteArray) (off : Nat) : Phdr :=
-  { type := rd b off 4, flags := rd b (off + 4) 4, offset := rd b (off + 8) 8
-    vaddr := rd b (off + 16) 8, paddr := rd b (off + 24) 8, filesz := rd b (off + 32) 8
-    memsz := rd b (off + 40) 8 }
+open Bincode Codec in
+def Phdr.codec : Codec Phdr := record do
+  let type ← field (·.type) u32
+  let flags ← field (·.flags) u32
+  let offset ← field (·.offset) u64
+  let vaddr ← field (·.vaddr) u64
+  let paddr ← field (·.paddr) u64
+  let filesz ← field (·.filesz) u64
+  let memsz ← field (·.memsz) u64
+  field (fun _ => ()) (skip 8)  -- `p_align`
+  return { type, flags, offset, vaddr, paddr, filesz, memsz }
 
+def Phdr.read (b : ByteArray) (off : Nat) : Phdr := Phdr.codec.readAt phdrSz b off
+
+/-- `Elf64_Shdr`, without the link, info, alignment and entry size. -/
 structure Shdr where
   name : Nat
   type : Nat
@@ -142,10 +184,20 @@ structure Shdr where
   addr : Nat
   offset : Nat
   size : Nat
+  deriving Inhabited
 
-def Shdr.read (b : ByteArray) (off : Nat) : Shdr :=
-  { name := rd b off 4, type := rd b (off + 4) 4, flags := rd b (off + 8) 8
-    addr := rd b (off + 16) 8, offset := rd b (off + 24) 8, size := rd b (off + 32) 8 }
+open Bincode Codec in
+def Shdr.codec : Codec Shdr := record do
+  let name ← field (·.name) u32
+  let type ← field (·.type) u32
+  let flags ← field (·.flags) u64
+  let addr ← field (·.addr) u64
+  let offset ← field (·.offset) u64
+  let size ← field (·.size) u64
+  field (fun _ => ()) (skip 24)  -- `sh_link`, `sh_info`, `sh_addralign`, `sh_entsize`
+  return { name, type, flags, addr, offset, size }
+
+def Shdr.read (b : ByteArray) (off : Nat) : Shdr := Shdr.codec.readAt shdrSz b off
 
 def Shdr.nobits (s : Shdr) : Bool := s.type == shtNobits
 
@@ -157,16 +209,54 @@ def Shdr.writableAlloc (s : Shdr) : Bool :=
 def Shdr.fileRange (s : Shdr) : Nat × Nat :=
   if s.nobits then (0, 0) else (s.offset, satAdd s.offset s.size)
 
+/-- `Elf64_Sym`, without the visibility, the section index and the size. -/
 structure Sym where
   name : Nat
   info : Nat
   value : Nat
+  deriving Inhabited
 
-def Sym.read (b : ByteArray) (off : Nat) : Sym :=
-  { name := rd b off 4, info := rd b (off + 4) 1, value := rd b (off + 8) 8 }
+open Bincode Codec in
+def Sym.codec : Codec Sym := record do
+  let name ← field (·.name) u32
+  let info ← field (·.info) u8
+  field (fun _ => ()) (skip 3)  -- `st_other`, `st_shndx`
+  let value ← field (·.value) u64
+  field (fun _ => ()) (skip 8)  -- `st_size`
+  return { name, info, value }
+
+def Sym.read (b : ByteArray) (off : Nat) : Sym := Sym.codec.readAt symSz b off
 
 /-- `ELF64_ST_TYPE`: the low nibble is the type, the high nibble the binding. -/
 def Sym.isFunction (s : Sym) : Bool := (s.info &&& 0xf) == sttFunc
+
+/-- `Elf64_Rel`. -/
+structure Rel where
+  offset : Nat
+  info : Nat
+  deriving Inhabited
+
+open Bincode Codec in
+def Rel.codec : Codec Rel := record do
+  let offset ← field (·.offset) u64
+  let info ← field (·.info) u64
+  return { offset, info }
+
+def Rel.read (b : ByteArray) (off : Nat) : Rel := Rel.codec.readAt relSz b off
+
+/-- `Elf64_Dyn`. -/
+structure Dyn where
+  tag : Nat
+  value : Nat
+  deriving Inhabited
+
+open Bincode Codec in
+def Dyn.codec : Codec Dyn := record do
+  let tag ← field (·.tag) u64
+  let value ← field (·.value) u64
+  return { tag, value }
+
+def Dyn.read (b : ByteArray) (off : Nat) : Dyn := Dyn.codec.readAt dynSz b off
 
 def nthShdr (b : ByteArray) (e : Ehdr) (i : Nat) : Shdr := Shdr.read b (e.shoff + i * shdrSz)
 def nthPhdr (b : ByteArray) (e : Ehdr) (i : Nat) : Phdr := Phdr.read b (e.phoff + i * phdrSz)
@@ -232,7 +322,7 @@ structure Loaded where
 the ELF header's `e_flags`. -/
 def readVersion (cfg : Config) (b : ByteArray) : Except ElfError Nat := do
   if b.size < 52 then throw .valueOutOfBounds
-  let flags := rd b 48 4
+  let flags := (Ehdr.read b).flags
   let v := if flags < 5 then flags else 5
   if !(cfg.minVersion ≤ v ∧ v ≤ cfg.maxVersion) then throw .unsupportedSbpfVersion
   return v
@@ -254,8 +344,8 @@ def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
   let e := Ehdr.read b
   let phEnd := satAdd ehdrSz (satMul e.phnum phdrSz)
   let hdrErr :=
-    rd b 0 4 ≠ elfMagic || rd b 4 1 ≠ elfClass64 || rd b 5 1 ≠ elfDataLsb || rd b 6 1 ≠ evCurrent
-    || rd b 7 1 ≠ osabiNone || rd b 8 8 ≠ 0 || e.machine ≠ emBpf || e.version ≠ evCurrent || e.phoff ≠ ehdrSz
+    e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb || e.identVersion ≠ evCurrent
+    || e.osabi ≠ osabiNone || e.identPad ≠ 0 || e.machine ≠ emBpf || e.version ≠ evCurrent || e.phoff ≠ ehdrSz
     || e.ehsize ≠ ehdrSz || e.phentsize ≠ phdrSz || e.phnum == 0 || phEnd > sz
   if hdrErr then throw .invalidFileHeader
   let expVaddr : Nat → Nat := fun i => if i = 0 then 0 else mmBytecode
@@ -312,8 +402,8 @@ namespace Lenient
 def readHeader (b : ByteArray) : Except ParseError Ehdr := do
   if b.size < ehdrSz then throw .outOfBounds
   let e := Ehdr.read b
-  if rd b 0 4 ≠ elfMagic || rd b 4 1 ≠ elfClass64 || rd b 5 1 ≠ elfDataLsb
-      || rd b 6 1 ≠ evCurrent || e.version ≠ evCurrent
+  if e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb
+      || e.identVersion ≠ evCurrent || e.version ≠ evCurrent
       || e.ehsize ≠ ehdrSz || e.phentsize ≠ phdrSz || e.shentsize ≠ shdrSz
       || e.shstrndx ≥ e.shnum then
     throw .invalidFileHeader
@@ -413,13 +503,13 @@ structure DynamicTags where
 def readDynamicTags (b : ByteArray) (start stop : Nat) : DynamicTags := Id.run do
   let mut tags : DynamicTags := {}
   for i in [0:(stop - start) / dynSz] do
-    let off := start + i * dynSz
-    match rd b off 8 with
+    let d := Dyn.read b (start + i * dynSz)
+    match d.tag with
     | Elf.dtNull => break
-    | Elf.dtRel => tags := { tags with relAddr := rd b (off + 8) 8 }
-    | Elf.dtRelSz => tags := { tags with relSize := rd b (off + 8) 8 }
-    | Elf.dtRelEnt => tags := { tags with relEntrySize := rd b (off + 8) 8 }
-    | Elf.dtSymtab => tags := { tags with symtabAddr := rd b (off + 8) 8 }
+    | Elf.dtRel => tags := { tags with relAddr := d.value }
+    | Elf.dtRelSz => tags := { tags with relSize := d.value }
+    | Elf.dtRelEnt => tags := { tags with relEntrySize := d.value }
+    | Elf.dtSymtab => tags := { tags with symtabAddr := d.value }
     | _ => continue
   return tags
 
@@ -483,9 +573,9 @@ structure VInfo where
 /-- Firedancer `fd_sbpf_lenient_elf_validate` (Agave `Executable::validate`). -/
 def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
   let e := Ehdr.read b
-  if rd b 4 1 ≠ elfClass64 then throw .wrongClass
-  if rd b 5 1 ≠ elfDataLsb then throw .wrongEndianness
-  if rd b 7 1 ≠ osabiNone then throw .wrongAbi
+  if e.elfClass ≠ elfClass64 then throw .wrongClass
+  if e.dataEncoding ≠ elfDataLsb then throw .wrongEndianness
+  if e.osabi ≠ osabiNone then throw .wrongAbi
   if e.machine ≠ emBpf && e.machine ≠ emSbpf then throw .wrongMachine
   if e.type ≠ etDyn then throw .wrongType
   let names := nthShdr b e e.shstrndx
@@ -648,13 +738,11 @@ def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
   let mut st ← fixupRelativeCalls cfg b vi
   let e := Ehdr.read b
   for i in [0:li.dtRelSz / relSz] do
-    let ro := li.dtRelOff + i * relSz
-    let rOffset := rd b ro 8
-    let rInfo := rd b (ro + 8) 8
-    match rInfo % 2 ^ 32 with
-    | Elf.rBpf64Abs => st ← relocAbs b e li st rOffset rInfo
-    | Elf.rBpf64Relative => st ← relocRelative b vi.text st rOffset
-    | Elf.rBpf64Call => st ← relocCall cfg b e li vi st rOffset rInfo
+    let r := Rel.read b (li.dtRelOff + i * relSz)
+    match r.info % 2 ^ 32 with
+    | Elf.rBpf64Abs => st ← relocAbs b e li st r.offset r.info
+    | Elf.rBpf64Relative => st ← relocRelative b vi.text st r.offset
+    | Elf.rBpf64Call => st ← relocCall cfg b e li vi st r.offset r.info
     | _ => throw .unknownRelocation
   return st
 

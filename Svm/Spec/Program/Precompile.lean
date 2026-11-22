@@ -2,6 +2,7 @@ import Svm.Spec.Runtime.Context
 import Svm.Spec.Crypto.Ed25519Sig
 import Svm.Spec.Crypto.Ecdsa
 import Svm.Spec.Crypto.Keccak256
+import Svm.Spec.Codec
 
 /-!
 # Signature verification precompiles
@@ -52,25 +53,38 @@ structure Offsets where
   msgOff : Nat
   msgSz : Nat
   msgIx : Nat
+  deriving Inhabited
 
-/-- 14-byte record with 16-bit instruction indices (ed25519, secp256r1). -/
-def offsets16 (d : ByteArray) (o : Nat) : Offsets :=
-  { sigOff := loadLE d o 2, sigIx := loadLE d (o + 2) 2, keyOff := loadLE d (o + 4) 2
-    keyIx := loadLE d (o + 6) 2, msgOff := loadLE d (o + 8) 2, msgSz := loadLE d (o + 10) 2
-    msgIx := loadLE d (o + 12) 2 }
+open Bincode Codec in
+/-- The 14-byte record with 16-bit instruction indices (ed25519, secp256r1). -/
+def offsets16 : Codec Offsets := record do
+  let sigOff ← field (·.sigOff) u16
+  let sigIx ← field (·.sigIx) u16
+  let keyOff ← field (·.keyOff) u16
+  let keyIx ← field (·.keyIx) u16
+  let msgOff ← field (·.msgOff) u16
+  let msgSz ← field (·.msgSz) u16
+  let msgIx ← field (·.msgIx) u16
+  return { sigOff, sigIx, keyOff, keyIx, msgOff, msgSz, msgIx }
 
-/-- 11-byte record with 8-bit instruction indices (secp256k1). -/
-def offsets8 (d : ByteArray) (o : Nat) : Offsets :=
-  { sigOff := loadLE d o 2, sigIx := loadLE d (o + 2) 1, keyOff := loadLE d (o + 3) 2
-    keyIx := loadLE d (o + 5) 1, msgOff := loadLE d (o + 6) 2, msgSz := loadLE d (o + 8) 2
-    msgIx := loadLE d (o + 10) 1 }
+open Bincode Codec in
+/-- The 11-byte record with 8-bit instruction indices (secp256k1). -/
+def offsets8 : Codec Offsets := record do
+  let sigOff ← field (·.sigOff) u16
+  let sigIx ← field (·.sigIx) u8
+  let keyOff ← field (·.keyOff) u16
+  let keyIx ← field (·.keyIx) u8
+  let msgOff ← field (·.msgOff) u16
+  let msgSz ← field (·.msgSz) u16
+  let msgIx ← field (·.msgIx) u8
+  return { sigOff, sigIx, keyOff, keyIx, msgOff, msgSz, msgIx }
 
-/-- Check every record with `verify sig key msg`. -/
+/-- Check every `recSz`-byte record from `start` with `verify sig key msg`. -/
 def verifyAll (t : TxnCtx) (data : ByteArray) (count start recSz sigSz keySz : Nat)
-    (offs : ByteArray → Nat → Offsets) (verify : ByteArray → ByteArray → ByteArray → Bool) :
+    (offs : Bincode.Codec Offsets) (verify : ByteArray → ByteArray → ByteArray → Bool) :
     Except InstrError Unit := do
   for i in [0:count] do
-    let o := offs data (start + i * recSz)
+    let o := offs.readAt recSz data (start + i * recSz)
     let sig ← instrData t data o.sigIx o.sigOff sigSz
     let key ← instrData t data o.keyIx o.keyOff keySz
     let msg ← instrData t data o.msgIx o.msgOff o.msgSz

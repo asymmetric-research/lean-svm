@@ -8,10 +8,6 @@ the program, so checking a call target needs only an array read. -/
 
 namespace Svm.Exec.Loader
 
-compile_for_exec Elf.Ehdr.read as ehdr
-compile_for_exec Elf.Phdr.read as phdr
-compile_for_exec Elf.Shdr.read as shdr
-compile_for_exec Elf.Sym.read as sym
 compile_for_exec Elf.nthShdr as nthShdr
 compile_for_exec Elf.nthPhdr as nthPhdr
 compile_for_exec Elf.readVersion as version

@@ -43,7 +43,8 @@ run_cmd do
     ``Svm.nonceKept_inv, ``Svm.SlotBank.nonce_spent, ``Svm.SlotBank.nonce_txn_rejected_after,
     ``Svm.EpochRewardsSysvar.decode_writeDistributed, ``Svm.EpochRewardsSysvar.decode_deactivate,
     ``Svm.StakeDelegation.decode_writeReward, ``Svm.StakeDelegation.writeReward_frame,
-    ``Svm.Vote.v4PendingRewards, ``Svm.Vote.pendingDelegatorRewards]
+    ``Svm.Vote.v4PendingRewards, ``Svm.Vote.pendingDelegatorRewards,
+    ``Svm.Precompile.offsets16_read, ``Svm.Precompile.offsets8_read]
   for name in theorems do
     for ax in ← collectAxioms name do
       unless core.contains ax || (native.contains name && ax.components.contains `_native) do

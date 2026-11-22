@@ -669,6 +669,43 @@ theorem record_reads {p : Fields s s} {v : s} (hp : p.Reads v) (hv : (p.enc v).2
   rw [hv] at read
   exact read
 
+theorem u8_fixed : u8.Fixed 1 fun b pos => loadLE b pos 1 := uint_fixed 1
+theorem u16_fixed : u16.Fixed 2 fun b pos => loadLE b pos 2 := uint_fixed 2
+theorem u32_fixed : u32.Fixed 4 fun b pos => loadLE b pos 4 := uint_fixed 4
+theorem u64_fixed : u64.Fixed 8 fun b pos => loadLE b pos 8 := uint_fixed 8
+
+/-- `Fixed`, with its width and closed form, for a record of fixed pieces.  It
+matches the pieces as written, so a codec defined by name is unfolded first. -/
+macro "codec_fixed" : tactic => `(tactic| with_reducible repeat' first
+  | exact Fields.pure_fixed _
+  | exact u8_fixed
+  | exact u16_fixed
+  | exact u32_fixed
+  | exact u64_fixed
+  | exact uint_fixed _
+  | exact skip_fixed _
+  | exact key_fixed
+  | apply record_fixed
+  | apply Fields.field_fixed
+  | apply Fields.bind_fixed
+  | intro _)
+
+/-- A fixed piece read with `readAt` at its own width: its closed form, on a
+buffer padded with zeros if the piece runs past the end. -/
+theorem readAt_fixed [Inhabited α] {c : Codec α} {w : Nat} {read : ByteArray → Nat → α} (h : c.Fixed w read)
+    {width : Nat} (hw : w = width) (b : ByteArray) (pos : Nat) :
+    c.readAt width b pos = read (if pos + width ≤ b.size then b else b ++ Bytes.zeros (pos + width - b.size)) pos := by
+  unfold readAt
+  generalize hb : (if pos + width ≤ b.size then b else b ++ Bytes.zeros (pos + width - b.size)) = b'
+  have hs : pos + width ≤ b'.size := by
+    subst hb
+    split
+    · assumption
+    · have hz : (Bytes.zeros (pos + width - b.size)).size = pos + width - b.size := Array.size_replicate ..
+      rw [ByteArray.size_append, hz]
+      omega
+  simp only [h b' pos (by omega), show ¬ b'.size < pos + w by omega, ite_false]
+
 end Codec
 end Bincode
 end Svm
