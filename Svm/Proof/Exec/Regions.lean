@@ -68,11 +68,9 @@ derive_inv_for (FixedCtx r i0) regs keccak256
 derive_inv_for (FixedCtx r i0) regs sha512
 derive_inv_for (FixedCtx r i0) regs secp256k1Recover
 derive_inv_for (FixedCtx r i0) regs curveGroup
-derive_inv_for (FixedCtx r i0) regs p256Enabled
-derive_inv_for (FixedCtx r i0) regs p256Result
-derive_inv_for (FixedCtx r i0) regs p256GroupOp
+derive_inv_for (FixedCtx r i0) regs writeCurveResult
+derive_inv_for (FixedCtx r i0) regs readCurveBytes
 derive_inv_for (FixedCtx r i0) regs curveValidatePoint
-derive_inv_for (FixedCtx r i0) regs blsGroupOp
 derive_inv_for (FixedCtx r i0) regs curveGroupOp
 derive_inv_for (FixedCtx r i0) regs curveMultiscalarMul
 derive_inv_for (FixedCtx r i0) regs curveDecompress

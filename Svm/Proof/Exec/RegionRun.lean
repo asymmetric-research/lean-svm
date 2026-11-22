@@ -66,7 +66,7 @@ region_frames charge, chargeMemOp, setR0, getCtx, getMem, checkAlign, finishTran
   sliceLd, sliceSt, translateMut, readBytes, readSlice, writeBytes, writeSlice
 region_frames abort, translateString, panic, log, log64, logComputeUnits, logPubkey, logData, allocFree,
   memmoveCore, memmove, memcpy, memcmp, memset, hashSyscall, sha256, keccak256, sha512, secp256k1Recover
-region_frames curveGroup, p256Enabled, p256Result, p256GroupOp, curveValidatePoint, blsGroupOp, curveGroupOp,
+region_frames curveGroup, writeCurveResult, readCurveBytes, curveValidatePoint, curveGroupOp,
   curveMultiscalarMul, curveDecompress, curvePairingMap, bnSyscall, altBn128GroupOp, altBn128Compression,
   poseidon, bigModExp, sysvarOut, getClock, getEpochSchedule, getRent, getLastRestartSlot, getEpochRewards,
   getEpochStake, getSysvar, getStackHeight, getProcessedSiblingInstruction, getReturnData, setReturnData,
