@@ -6,10 +6,8 @@ accounts are observed at their real bank keys. -/
 namespace Svm
 
 theorem storedNonce_owner {a : Account} {authority : Pubkey} {hash : ByteArray}
-    (ok : storedNonce a = some (authority, hash)) : a.owner = Pubkey.systemProgram := by
-  apply Classical.byContradiction
-  intro foreign
-  simp [storedNonce, foreign] at ok
+    (ok : storedNonce a = some (authority, hash)) : a.owner = Pubkey.systemProgram :=
+  (storedNonce_bytes ok).owner
 
 private theorem validateFeePayer_foreign (bank : Bank) (rent : RentSysvar) (fee : Nat) (payer : Account)
     (foreign : payer.owner ≠ Pubkey.systemProgram) :

@@ -1,7 +1,7 @@
 import Svm.Proof.Lib.Bytes
 import Svm.Proof.Outcome
 import Svm.Proof.StatusCache
-import Svm.Proof.Memory
+import Svm.Proof.Lib.NonceState
 
 /-!
 # Durable nonces are used once
@@ -15,6 +15,37 @@ rejected.
 
 namespace Svm
 
+private theorem guard_some {p : Prop} [Decidable p] {u : Unit} : (guard p : Option Unit) = some u ↔ p := by
+  cases u; by_cases h : p <;> simp [guard, h, pure, failure]
+
+/-- The instruction and account selected by a successful nonce check, together with
+what it writes. Unpack the Option computation once for the three projections below. -/
+private structure NonceUseWitness (bank : Bank) (tx : Txn) (writable : Array Bool)
+    (accounts : Array Account) (n : NonceInfo) where
+  ix : CompiledInstr
+  acct : Account
+  authority : Pubkey
+  first : tx.instrs[0]? = some ix
+  index : ix.accounts[0]? = some n.index
+  program : tx.staticKeys[ix.programIdx]? = some Pubkey.systemProgram
+  room : 4 ≤ ix.data.size
+  tag : loadLE ix.data 0 4 = 4
+  writableRef : writable.getD n.index false = true
+  staticRef : n.index < tx.staticKeys.size
+  account : accounts[n.index]? = some acct
+  stored : storedNonce acct = some (authority, tx.recentBlockhash)
+  fresh : System.durableNonce (bank.blockhashQueue.back?.getD (ByteArray.empty, 0)).1 ≠ tx.recentBlockhash
+  advanced : let last := bank.blockhashQueue.back?.getD (ByteArray.empty, 0)
+             let enc := System.NonceState.encode ⟨1, some (authority, System.durableNonce last.1, last.2)⟩
+             n.advancedData = enc.copySlice 0 acct.data 0 enc.size
+
+private theorem nonceUse_witness {bank tx keys writable accounts n} (h : nonceUse bank tx keys writable accounts = some n) :
+    Nonempty (NonceUseWitness bank tx writable accounts n) := by
+  simp only [nonceUse, bind, Option.bind_eq_some_iff, guard_some, exists_const, Prod.exists, Bool.and_eq_true,
+    decide_eq_true_eq, pure, Option.some.injEq] at h
+  obtain ⟨fresh, ix, first, i, idx, prog, room, tag, ⟨hw, hs⟩, acct, ha, auth, _, stored, rfl, _, _, rfl⟩ := h
+  exact ⟨⟨ix, acct, auth, first, idx, prog, room, tag, hw, hs, ha, stored, fresh, rfl⟩⟩
+
 /-- What `nonceUse` established when it accepts. -/
 theorem nonceUse_some {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable : Array Bool}
     {accounts : Array Account} {n : NonceInfo}
@@ -25,44 +56,8 @@ theorem nonceUse_some {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable :
       n.index < tx.staticKeys.size ∧
       (tx.instrs[0]?.bind (·.accounts[0]?)) = some n.index ∧
       System.durableNonce (bank.blockhashQueue.back?.getD (ByteArray.empty, 0)).1 ≠ tx.recentBlockhash := by
-  unfold nonceUse at h
-  simp only [] at h
-  split at h
-  · contradiction
-  rename_i hnext
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  rename_i _ ixv hix _ nonceIdx hidx
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  rename_i hw
-  split at h
-  · contradiction
-  rename_i acct hacct
-  split at h
-  · contradiction
-  rename_i authority durable hst
-  split at h
-  · contradiction
-  rename_i hd
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  simp only [Option.some.injEq] at h
-  subst h
-  refine ⟨acct, authority, hacct, ?_, ?_, ?_, hnext⟩
-  · simp only [ne_eq, Decidable.not_not] at hd
-    rw [hst, hd]
-  · simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_or, Nat.not_le] at hw
-    exact hw.2
-  · simp [hix, hidx]
+  obtain ⟨w⟩ := nonceUse_witness h
+  exact ⟨w.acct, w.authority, w.account, w.stored, w.staticRef, by simp [w.first, w.index], w.fresh⟩
 
 /-- The first instruction of a transaction admitted on a nonce: a system
 program instruction with the tag of `AdvanceNonceAccount`, whose first
@@ -73,39 +68,8 @@ theorem nonceUse_shape {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable 
     ∃ ix, tx.instrs[0]? = some ix ∧ ix.accounts[0]? = some n.index ∧
       tx.staticKeys[ix.programIdx]? = some Pubkey.systemProgram ∧
       4 ≤ ix.data.size ∧ loadLE ix.data 0 4 = 4 ∧ writable.getD n.index false = true := by
-  unfold nonceUse at h
-  simp only [] at h
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  rename_i _ ixv hix _ nonceIdx hidx
-  split at h
-  · contradiction
-  rename_i hprog
-  split at h
-  · contradiction
-  rename_i hdata
-  split at h
-  · contradiction
-  rename_i hw
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  simp only [Option.some.injEq] at h
-  subst h
-  simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt, ne_eq, Decidable.not_not,
-    Bool.not_eq_true', Nat.not_le] at hprog hdata hw
-  exact ⟨ixv, hix, hidx, hprog, hdata.1, hdata.2, by simpa using hw.1⟩
+  obtain ⟨w⟩ := nonceUse_witness h
+  exact ⟨w.ix, w.first, w.index, w.program, w.room, w.tag, w.writableRef⟩
 
 /-- What the age check established when it accepts a nonce. -/
 theorem checkAge_nonce {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writable : Array Bool}
@@ -129,18 +93,31 @@ theorem Admitted.Facts.nonceUse_eq {bank : Bank} {tx : Txn} {a : Admitted} {n : 
     nonceUse bank tx a.keys a.writable a.before = some n :=
   checkAge_nonce (hn ▸ f.age)
 
+/-- Account and wire-layout facts for a decoded current, initialized nonce. -/
+structure StoredNonceFacts (acct : Account) (nonce : ByteArray) : Prop where
+  owner : acct.owner = Pubkey.systemProgram
+  minSize : 80 ≤ acct.data.size
+  version : loadLE acct.data 0 4 = 1
+  kind : loadLE acct.data 4 4 = 1
+  value : nonce = acct.data.extract 40 72
+
+/-- Recover the wire fields from the System decoder's specification. -/
+theorem storedNonce_bytes {acct : Account} {auth : Pubkey} {v : ByteArray}
+    (h : storedNonce acct = some (auth, v)) : StoredNonceFacts acct v := by
+  unfold storedNonce at h
+  split at h <;> try contradiction
+  rename_i live
+  have ⟨_, owner⟩ : acct.lamports ≠ 0 ∧ acct.owner = Pubkey.systemProgram := by simpa using live
+  split at h <;> try contradiction
+  rename_i k hash fee hd
+  cases h
+  obtain ⟨sz, version, _, kind, value⟩ := System.NonceState.decode_data hd rfl
+  exact { owner, minSize := sz, version := version.symm, kind, value }
+
 /-- The nonce value an account holds is bytes 40 to 72 of its data. -/
 theorem storedNonce_value {acct : Account} {a : Pubkey} {d : ByteArray}
-    (h : storedNonce acct = some (a, d)) : d = acct.data.extract 40 72 := by
-  unfold storedNonce at h
-  simp only [] at h
-  split at h
-  · simp at h
-  split at h
-  · simp at h
-  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-  obtain ⟨_, _, _, rfl⟩ := h
-  rfl
+    (h : storedNonce acct = some (a, d)) : d = acct.data.extract 40 72 :=
+  (storedNonce_bytes h).value
 
 /-- An encoded initialised nonce state is 80 bytes with the nonce value at
 bytes 40 to 72. -/
@@ -166,39 +143,10 @@ theorem nonceUse_advanced {bank : Bank} {tx : Txn} {keys : Array Pubkey} {writab
     (h : nonceUse bank tx keys writable accounts = some n)
     (hsize : (System.durableNonce (bank.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32) :
     n.advancedData.extract 40 72 ≠ tx.recentBlockhash := by
-  unfold nonceUse at h
-  simp only [] at h
-  split at h
-  · contradiction
-  rename_i hnext
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  rename_i acct _
-  split at h
-  · contradiction
-  rename_i authority durable _
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  split at h
-  · contradiction
-  simp only [Option.some.injEq] at h
-  subst h
-  obtain ⟨hsz, hval⟩ := encode_nonce_value authority _ (bank.blockhashQueue.back?.getD (ByteArray.empty, 0)).2 hsize
-  simp only []
-  rw [copySlice_prefix, ByteArray.extract_append, hval, hsz]
-  simpa using hnext
+  obtain ⟨w⟩ := nonceUse_witness h
+  obtain ⟨hsz, hval⟩ := encode_nonce_value w.authority _ (bank.blockhashQueue.back?.getD (ByteArray.empty, 0)).2 hsize
+  rw [w.advanced, copySlice_prefix, ByteArray.extract_append, hval, hsz]
+  simpa using w.fresh
 
 /-- The nonce account is spent for `tx`: it does not hold the value `tx`
 names as its blockhash (it holds another, or is no nonce account at all). -/

@@ -144,52 +144,38 @@ def instructionsSysvarOverflows (tx : Txn) : Bool :=
 
 end Txn
 
-/-- The authority and the durable nonce an account holds, if it is an
-initialised nonce account of the current version, owned by the system
-program.  The account data is bincode `nonce::versions::Versions`
-(`System.NonceState`): version (4 bytes, 1 = current), state (4 bytes,
-1 = initialised), authority (32), durable nonce (32), lamports per
-signature (8). -/
+/-- Only a funded, system-owned, initialized nonce of the current version can
+stand in for a recent blockhash. The System decoder also accepts legacy states. -/
 def storedNonce (acct : Account) : Option (Pubkey × ByteArray) :=
-  let d := acct.data
   if acct.lamports = 0 || acct.owner ≠ Pubkey.systemProgram then none
-  else if d.size < 80 || loadLE d 0 4 ≠ 1 || loadLE d 4 4 ≠ 1 then none
-  else (Pubkey.ofBytes? (d.extract 8 40)).map fun authority => (authority, d.extract 40 72)
+  else match System.NonceState.decode acct.data with
+    | some ⟨1, some (authority, durable, _)⟩ => some (authority, durable)
+    | _ => none
 
 /-- The durable nonce a transaction uses, if its recent blockhash is one:
 its first instruction advances a nonce account that holds that value and
 whose authority signed.  The result names the account and its data with the
 nonce advanced. -/
 def nonceUse (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bool)
-    (accounts : Array Account) : Option NonceInfo :=
+    (accounts : Array Account) : Option NonceInfo := do
   let last := bank.blockhashQueue.back?.getD (ByteArray.empty, 0)
   let next := System.durableNonce last.1
-  if next = tx.recentBlockhash then none else
-  match tx.instrs[0]? with
-  | none => none
-  | some ix =>
-    match ix.accounts[0]? with
-    | none => none
-    | some nonceIdx =>
-      if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.systemProgram then none
-      else if ix.data.size < 4 || loadLE ix.data 0 4 ≠ 4 then none
-       -- SIMD-0242: the nonce must be writable and statically named. A
-       -- lookup-table key cannot make a stale blockhash usable as a nonce.
-      else if !writable.getD nonceIdx false || nonceIdx ≥ tx.staticKeys.size then none
-      else match accounts[nonceIdx]? with
-        | none => none
-        | some acct =>
-          match storedNonce acct with
-          | none => none
-          | some (authority, durable) =>
-            if durable ≠ tx.recentBlockhash then none
-            -- Its authority must have signed.
-            else if !ix.accounts.any (fun i => tx.isSigner i && keys[i]? = some authority) then none
-            else
-              let advanced : System.NonceState := { version := 1, data := some (authority, next, last.2) }
-              let enc := advanced.encode
-              if enc.size > acct.data.size then none
-              else some { index := nonceIdx, advancedData := enc.copySlice 0 acct.data 0 enc.size }
+  guard (next ≠ tx.recentBlockhash)
+  let ix ← tx.instrs[0]?
+  let nonceIdx ← ix.accounts[0]?
+  guard (tx.staticKeys[ix.programIdx]? = some Pubkey.systemProgram)
+  guard (4 ≤ ix.data.size)
+  guard (loadLE ix.data 0 4 = 4)
+  -- SIMD-0242: a lookup-table key cannot make a stale blockhash usable as a nonce.
+  guard (writable.getD nonceIdx false && nonceIdx < tx.staticKeys.size)
+  let acct ← accounts[nonceIdx]?
+  let (authority, durable) ← storedNonce acct
+  guard (durable = tx.recentBlockhash)
+  guard (ix.accounts.any fun i => tx.isSigner i && keys[i]? = some authority)
+  let advanced : System.NonceState := ⟨1, some (authority, next, last.2)⟩
+  let enc := advanced.encode
+  guard (enc.size ≤ acct.data.size)
+  return { index := nonceIdx, advancedData := enc.copySlice 0 acct.data 0 enc.size }
 
 /-- Firedancer `fd_check_transaction_age`: the recent blockhash is recent
 enough, or the transaction advances a durable nonce that equals it.  Every
@@ -232,62 +218,64 @@ def programDataOf (a : Account) : Option Pubkey :=
     | some (.program pd) => some pd
     | _ => none
 
-/-- SIMD-0186 (`fd_executor_load_transaction_accounts`): the size of what
-the transaction loads, checked against its limit as it accumulates, and the
-existence of its programs.  On failure the size accumulated so far is
-returned as well. -/
-def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Array Account)
-    (limit : Nat) : Nat × Except TxnError Unit := Id.run do
+private inductive LoadCharge where
+  | bytes (size : Nat)
+  | instructionsOverflow
+
+private def loadCharges (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Array Account) :
+    Array LoadCharge := Id.run do
   let floor := bank.features.active .loaderv3_programdata_size_floor
-  let mut size := 0
   let mut counted : Array Pubkey := #[]
-  -- Each addition is checked; (size, error) is returned at the first excess.
-  let mut pending : List Nat := [addressLookupTableBaseSize * tx.lookups.size]
+  let mut charges := #[LoadCharge.bytes (addressLookupTableBaseSize * tx.lookups.size)]
   for i in [0:keys.size] do
+    let key := keys[i]!
     -- `fd_sysvar_instructions_serialize_account`: an instructions sysvar
     -- whose offsets overflow fails at its own place in the meter, after the
     -- accounts before it have been counted.
-    if i ≠ 0 && keys[i]! = Pubkey.sysvarInstructions && tx.instructionsSysvarOverflows then
-      return (size, .error .maxLoadedAccountsDataSizeExceeded)
+    if i ≠ 0 && key = Pubkey.sysvarInstructions && tx.instructionsSysvarOverflows then
+      return charges.push .instructionsOverflow
     let a := accounts[i]!
-    let own :=
-      if i = 0 then transactionAccountBaseSize + a.data.size
-      else if keys[i]! = Pubkey.sysvarInstructions then 0
-      else if a.lamports = 0 then 0
-      else transactionAccountBaseSize + a.data.size
-    pending := pending ++ [own]
+    if i = 0 || (key ≠ Pubkey.sysvarInstructions && a.lamports ≠ 0) then
+      charges := charges.push (.bytes (transactionAccountBaseSize + a.data.size))
     -- The program data of an upgradeable program counts too, once, unless
     -- the transaction names it itself.
-    if let some pd := programDataOf a then
-      if !keys.contains pd && !counted.contains pd then
-        let live := bank.account pd
-        let extra :=
-          -- SIMD-0186 says a missing ProgramData account contributes zero.
-          -- Firedancer's later `loaderv3_programdata_size_floor` rule charges
-          -- the base plus at least the metadata size here, even when absent.
-          if floor then
-            transactionAccountBaseSize + max ((live.map (·.data.size)).getD 0) programdataMetadataSize
-          else match live with
-            | some p => transactionAccountBaseSize + p.data.size
-            | none => 0
-        pending := pending ++ [extra]
-        counted := counted.push pd
-    for delta in pending do
-      if delta > 2 ^ 32 - 1 then return (size, .error .maxLoadedAccountsDataSizeExceeded)
-      size := size + delta
-      if size > limit then return (size, .error .maxLoadedAccountsDataSizeExceeded)
-    pending := []
-  for delta in pending do
-    if delta > 2 ^ 32 - 1 then return (size, .error .maxLoadedAccountsDataSizeExceeded)
-    size := size + delta
-    if size > limit then return (size, .error .maxLoadedAccountsDataSizeExceeded)
+    let some pd := programDataOf a | continue
+    if keys.contains pd || counted.contains pd then continue
+    let live := bank.account pd
+    -- The floor charges the base plus at least the metadata size, even for
+    -- absent ProgramData. Without the floor an absent account costs nothing.
+    let extra := if floor then
+        transactionAccountBaseSize + max ((live.map (·.data.size)).getD 0) programdataMetadataSize
+      else (live.map fun p => transactionAccountBaseSize + p.data.size).getD 0
+    charges := charges.push (.bytes extra)
+    counted := counted.push pd
+  return charges
+
+/-- On error, report the size before an unrepresentable charge, or the size
+including the first representable charge that exceeded the limit. -/
+private def meterLoadCharges (limit : Nat) (charges : Array LoadCharge) : Except Nat Nat :=
+  charges.foldlM (init := 0) fun size charge => do
+    let .bytes delta := charge | throw size
+    if delta > 2 ^ 32 - 1 then throw size
+    let total := size + delta
+    if total > limit then throw total
+    return total
+
+private def checkLoadedPrograms (tx : Txn) (accounts : Array Account) : Except TxnError Unit := do
   for ix in tx.instrs do
-    let some p := accounts[ix.programIdx]? | return (size, .error .programAccountNotFound)
-    if p.lamports = 0 then return (size, .error .programAccountNotFound)
+    let some p := accounts[ix.programIdx]? | throw .programAccountNotFound
+    if p.lamports = 0 then throw .programAccountNotFound
     -- SIMD-0162 / SIMD-0186: validate the loader, not the executable bit.
     if p.owner ≠ Pubkey.nativeLoader && !bpfLoaders.contains p.owner && p.owner ≠ Pubkey.loaderV4 then
-      return (size, .error .invalidProgramForExecution)
-  return (size, .ok ())
+      throw .invalidProgramForExecution
+
+/-- SIMD-0186 (`fd_executor_load_transaction_accounts`): meter the ordered
+account charges before checking the programs. Failures retain the metered size. -/
+def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Array Account)
+    (limit : Nat) : Nat × Except TxnError Unit :=
+  match meterLoadCharges limit (loadCharges bank tx keys accounts) with
+  | .error size => (size, .error .maxLoadedAccountsDataSizeExceeded)
+  | .ok size => (size, checkLoadedPrograms tx accounts)
 
 /-- Firedancer `fd_executor_txn_check`: after successful execution, no
 writable account may have become rent paying (the incinerator excepted),

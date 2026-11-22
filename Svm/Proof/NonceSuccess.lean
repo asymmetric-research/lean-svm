@@ -62,29 +62,12 @@ theorem executeTxn_no_instr_error {bank : Bank} {tx : Txn} {a : Admitted} {o : T
   cases Except.ok.inj (had.symm.trans ha)
   exact success.noInstructionError
 
-/-- What a stored nonce means in bytes. -/
-theorem storedNonce_bytes {acct : Account} {auth : Pubkey} {v : ByteArray}
-    (h : storedNonce acct = some (auth, v)) :
-    acct.owner = Pubkey.systemProgram ∧ 80 ≤ acct.data.size ∧ loadLE acct.data 0 4 = 1 ∧
-      loadLE acct.data 4 4 = 1 ∧ v = acct.data.extract 40 72 := by
-  have hv := storedNonce_value h
-  unfold storedNonce at h
-  simp only [] at h
-  split at h
-  · simp at h
-  rename_i h1
-  split at h
-  · simp at h
-  rename_i h2
-  simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Nat.not_lt, ne_eq, Decidable.not_not] at h1 h2
-  exact ⟨h1.2, h2.1.1, h2.1.2, h2.2, hv⟩
-
 /-- An account that is `NonceGone old` does not hold `old` as its stored nonce. -/
 theorem NonceGone.not_stored {old : ByteArray} {acct : Account} (h : NonceGone old acct) (auth : Pubkey) :
     storedNonce acct ≠ some (auth, old) := by
   intro hs
-  obtain ⟨ho, h80, hv, hk, hval⟩ := storedNonce_bytes hs
-  exact (h ho h80 hk (by rw [hv]; decide)).2 hval.symm
+  have facts := storedNonce_bytes hs
+  exact (h facts.owner facts.minSize facts.kind (by rw [facts.version]; decide)).2 facts.value.symm
 
 theorem sysvarInstructions_reserved : Pubkey.sysvarInstructions ∈ reservedKeys := by decide
 
