@@ -61,8 +61,8 @@ def slotHashesContains (slots : Array Nat) (slot : Nat) : Bool :=
       else
         let half := size / 2
         let mid := base + half
-        go fuel (if slot > slots[mid]! then base else mid) (size - half)
-  slots.size ≠ 0 && slots[go slots.size 0 slots.size]! = slot
+        go fuel (if slot > slots.getD mid 0 then base else mid) (size - half)
+  slots.size ≠ 0 && slots.getD (go slots.size 0 slots.size) 0 = slot
 
 /-- Firedancer `fd_alut_interp_next`: the addresses one lookup loads, as
 (writable, readonly). -/

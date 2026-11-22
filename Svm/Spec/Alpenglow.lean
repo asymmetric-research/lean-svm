@@ -96,7 +96,7 @@ def creditsIncrement (ec : Array EpochCredits) (migrationEpoch epoch credits : N
   | none => ec.push { epoch, credits, prevCredits := 0 }
   | some last =>
     if isMarker last then
-      let tower := if ec.size ≥ 2 then (ec[ec.size - 2]!).credits else 0
+      let tower := if h : ec.size ≥ 2 then ec[ec.size - 2].credits else 0
       trim (ec.push { epoch, credits := satAdd credits tower, prevCredits := tower })
     else if last.epoch = epoch then
       ec.set! (ec.size - 1) { last with credits := satAdd last.credits credits }

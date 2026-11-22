@@ -93,6 +93,7 @@ theorem checkAfter_ok {bank : Bank} {rent : RentSysvar} {keys : Array Pubkey} {w
   split at h
   · simp at h
   rename_i hsum
+  simp only [← Array.getElem!_eq_getD] at hsum
   simpa using hsum
 
 /-! ## What a transaction's outcome can be -/

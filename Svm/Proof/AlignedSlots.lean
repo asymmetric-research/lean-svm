@@ -155,7 +155,7 @@ private theorem fresh_slot {cfg : SerializeCfg} {instr : InstrInfo} {pre : Array
   | some a => exact ⟨a, rfl⟩
   | none =>
     have bang := getBang_of_getElem? pos
-    simp only [abiV1Step, bang, fresh, Bool.false_eq_true, ite_false] at ran
+    simp only [abiV1Step, getD_default, getD_zero, bang, fresh, Bool.false_eq_true, ite_false] at ran
     obtain ⟨a, mid, read, _⟩ := Wp.bind_eq_ok ran
     have fail : (acctOf instr i).run t = (.error .missingAccount, t) := by
       simp only [acctOf, run_bind, run_get, TxnCtx.instrAcct?, pos, Option.bind_some, slot, Option.map_none]

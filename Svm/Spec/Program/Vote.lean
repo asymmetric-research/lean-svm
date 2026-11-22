@@ -286,10 +286,10 @@ def slotsWalk (lastVoted : Option Nat) (slots : Array Nat) (sh : SlotHashes) :
     Nat → Nat → Nat → Nat × Nat
   | 0, i, j => (i, j)
   | fuel + 1, i, j =>
-    if i < slots.size && j > 0 then
-      if (lastVoted.map fun l => decide (slots[i]! ≤ l)).getD false then
+    if h : i < slots.size ∧ j > 0 then
+      if (lastVoted.map fun l => decide (slots[i] ≤ l)).getD false then
         slotsWalk lastVoted slots sh fuel (i + 1) j
-      else if slots[i]! ≠ (sh[j - 1]!).1 then slotsWalk lastVoted slots sh fuel i (j - 1)
+      else if slots[i] ≠ (sh.getD (j - 1) default).1 then slotsWalk lastVoted slots sh fuel i (j - 1)
       else slotsWalk lastVoted slots sh fuel (i + 1) (j - 1)
     else (i, j)
 
@@ -330,12 +330,12 @@ def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) :
     Nat → Option Nat → Nat → Nat → Array Nat → Except InstrError (Nat × Nat × Array Nat)
   | 0, _, idx, shIdx, drop => .ok (idx, shIdx, drop)
   | fuel + 1, rootToCheck, idx, shIdx, drop =>
-    if idx < lockouts.size && shIdx > 0 then
-      let slot := rootToCheck.getD (lockouts[idx]!).slot
-      if rootToCheck.isNone && idx > 0 && slot ≤ (lockouts[idx - 1]!).slot then
+    if h : idx < lockouts.size ∧ shIdx > 0 then
+      let slot := rootToCheck.getD lockouts[idx].slot
+      if rootToCheck.isNone && idx > 0 && slot ≤ lockouts[idx - 1].slot then
         .error (.custom errSlotsNotOrdered)
       else
-        let ancestor := (sh[shIdx - 1]!).1
+        let ancestor := (sh.getD (shIdx - 1) default).1
         if slot < ancestor then
           if shIdx = sh.size then
             -- Older than the whole history, whose oldest slot is `ancestor`:
@@ -386,9 +386,9 @@ def mergeWalk (votes : Array LandedVote) :
     Nat → Nat → Nat → Array LandedVote → Except InstrError (Array LandedVote)
   | 0, _, _, ns => .ok ns
   | fuel + 1, ci, ni, ns =>
-    if ci < votes.size && ni < ns.size then
-      let c := votes[ci]!
-      let n := ns[ni]!
+    if h : ci < votes.size ∧ ni < ns.size then
+      let c := votes[ci]
+      let n := ns[ni]
       if c.slot < n.slot then
         if lastLockedOutSlot c ≥ n.slot then .error (.custom errLockoutConflict)
         else mergeWalk votes fuel (ci + 1) ni ns

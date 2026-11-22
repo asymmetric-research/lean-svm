@@ -213,7 +213,7 @@ private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : Resol
   by_cases same : s.arg.indexInTxn = d.arg.indexInTxn <;> cases ref : authorityRef s d a
   all_goals
     simp [same] at second
-    simp only [serializeParameters, Serialize.run, Serialize.writeParameters, n, show ¬ 3 > maxInstrAccounts by decide,
+    simp only [serializeParameters, Serialize.run, Serialize.writeParameters, ← Array.getElem!_eq_getD, n, show ¬ 3 > maxInstrAccounts by decide,
       ite_false, prog, loop3, List.forIn_cons, List.forIn_nil, a0, a1, a2,
       first, second, third, ref,
       s.accountAt, d.accountAt, a.accountAt, s.keyAt, d.keyAt, a.keyAt, write_flat,

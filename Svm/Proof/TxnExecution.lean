@@ -47,7 +47,7 @@ theorem Admitted.instructionContext_slot {a : Admitted} {bank : Bank} {tx : Txn}
   obtain ⟨room, keyAt⟩ := Array.getElem?_eq_some_iff.mp slot
   simp only [instructionContext, Array.getElem?_mapIdx]
   change ((a.before.set! 0 payer)[i]?).map _ = _
-  rw [paid, Option.map_some, getElem!_pos a.keys i room, keyAt]
+  rw [paid, Option.map_some, ← Array.getElem!_eq_getD, getElem!_pos a.keys i room, keyAt]
 
 /-- A single compiled instruction supplies the returned account table even
 when a later rent check turns the transaction into a failure. -/

@@ -229,13 +229,13 @@ def writeParameters (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : 
   let mut preLens : Array Nat := Array.replicate n 0
   s := s.push (u64le n)
   for i in [0:n] do
-    let ia := instr.accounts[i]!
+    let ia := instr.accounts.getD i default
     match duplicateOf instr.accounts i ia with
     | some first =>
       -- Duplicate: the index of the first occurrence.
       if v0 then s := s.push (ByteArray.mk #[UInt8.ofNat first])
       else s := s.push ((ByteArray.mk #[UInt8.ofNat first]) ++ zeros (AlignedRecord.duplicateSize - 1))
-      metas := metas.set! i metas[first]!
+      metas := metas.set! i (metas.getD first default)
     | none =>
       let some acc := t.accounts[ia.indexInTxn]? | throw .notEnoughAccountKeys
       let some k := t.keys[ia.indexInTxn]? | throw .notEnoughAccountKeys
@@ -277,7 +277,7 @@ def writeParameters (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : 
     let cur := s.vaddr
     s := s.push (zeros (alignUp cur bpfAlignOfU128 - cur))
     for i in [0:n] do
-      s := s.push (u64le metas[i]!.vmAddr)
+      s := s.push (u64le (metas.getD i default).vmAddr)
   let lastSz := s.buf.size - s.regionStart
   s := s.pushRegion s.regionStart lastSz lastSz true none false
   return { buffer := s.buf, regions := s.regions, metas, preLens, instrDataAddr }

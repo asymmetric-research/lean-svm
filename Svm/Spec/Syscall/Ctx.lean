@@ -163,9 +163,9 @@ def translateMut (qs : List Query) : SysM (List (Option Loc)) := do
   for q in qs do
     let l ← if q.isSlice then sliceSt q.vaddr q.align q.sz else some <$> st q.vaddr q.align q.sz
     locs := locs.push (l, q.sz)
-  for i in [0:locs.size] do
-    for j in [0:i] do
-      match locs[i]!, locs[j]! with
+  for (li, i) in locs.zipIdx do
+    for lj in locs.extract 0 i do
+      match li, lj with
       | (some a, sa), (some b, sb) =>
         if a.region = b.region ∧ overlaps a.off sa b.off sb then fail .syscall
       | _, _ => pure ()

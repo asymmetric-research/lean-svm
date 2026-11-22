@@ -136,7 +136,7 @@ account's data region becomes an account error (Firedancer `bpf_execute`). -/
 def remapAccessViolation (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
     (isDeprecated : Bool) (vaddr len : Nat) (store : Bool) : Option InstrError := Id.run do
   for i in [0:instr.accounts.size] do
-    let m := sr.metas[i]!
+    let m := sr.metas.getD i default
     let some ri := m.regionIdx | continue
     let some mreg := sr.regions[ri]? | continue
     let start := inputRegionStart.toNat + mreg.vaddrOffset + mreg.regionSz

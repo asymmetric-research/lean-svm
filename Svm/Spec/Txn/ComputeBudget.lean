@@ -77,8 +77,8 @@ structure BudgetRequest where
 every kind of request at most once, each well-formed. -/
 def Txn.budgetRequest (tx : Txn) : Except TxnError BudgetRequest := do
   let mut r : BudgetRequest := {}
-  for i in [0:tx.instrs.size] do
-    let ix := tx.instrs[i]!
+  for h : i in [0:tx.instrs.size] do
+    let ix := tx.instrs[i]
     if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.computeBudgetProgram then continue
     match ComputeBudgetInstr.decode ix.data with
     | some (.requestHeapFrame n) =>

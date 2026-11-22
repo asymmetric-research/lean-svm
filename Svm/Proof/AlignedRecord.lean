@@ -40,6 +40,6 @@ theorem duplicate {cfg : SerializeCfg} {instr : InstrInfo} {i start : Nat} {seen
     (pre : Array Nat) (buf : ByteArray) (t : TxnCtx)
     (alias : seen.contains (instr.accounts[i]!.indexInTxn) = true) :
     Runs (abiV1Step cfg instr pre buf i (start, seen)) t (.yield (start+8, seen)) t := by
-  simp only [Runs, abiV1Step, alias, ite_true, run_pure]
+  simp only [Runs, abiV1Step, ← Array.getElem!_eq_getD, alias, ite_true, run_pure]
 
 end Svm.AlignedOutput

@@ -1,5 +1,6 @@
 import Svm.Proof.AlignedInput
 import Svm.Spec.Runtime.AccountRegions
+import Svm.Proof.Lib.Array
 
 /-! Writeback for the aligned, contiguous ABI. A record is identified by its
 transaction index. The cursor for the next record depends on the original data
@@ -53,7 +54,7 @@ theorem fresh {instr : InstrInfo} {i start : Nat} {seen : Array Nat} {pre : Arra
   have own : Pubkey.ofBytes? (buf.extract (start+40) (start+40+32)) = some a.owner := record.owner
   change (abiV1Step _ _ _ _ _ _).run t = (.ok _, out)
   have extracted : buf.extract (start+88) (start+88+a.data.size) = data := rfl
-  simp only [abiV1Step, ia, first, Bool.false_eq_true, ite_false, run_bind, run_acct look,
+  simp only [abiV1Step, getD_default, getD_zero, ia, first, Bool.false_eq_true, ite_false, run_bind, run_acct look,
     record.lamports, ne_eq, eq_self, not_true_eq_false, len, record.length, Nat.sub_self, Nat.not_lt_zero,
     Nat.not_lt_of_ge record.validLength, or_self, AlignedInput.flatCfg, Bool.not_false, Bool.false_and,
     ite_true, Nat.not_lt_of_ge record.fits, run_get, extracted, own, next]

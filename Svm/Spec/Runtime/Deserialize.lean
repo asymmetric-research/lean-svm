@@ -49,7 +49,7 @@ marker and retains the state established by the first reference to the slot.
 The step is reducible so account invariants can follow the loop body. -/
 @[inline, reducible] def abiV1Step (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat)
     (buf : ByteArray) (i : Nat) (cursor : Nat × Array Nat) : M (ForInStep (Nat × Array Nat)) := do
-  let idx := instr.accounts[i]!.indexInTxn
+  let idx := (instr.accounts.getD i default).indexInTxn
   let base := cursor.1
   if cursor.2.contains idx then return .yield (base + AlignedRecord.duplicateSize, cursor.2)
   let seen := cursor.2.push idx
@@ -58,7 +58,7 @@ The step is reducible so account invariants can follow the loop body. -/
   if lamports ≠ (← acctOf instr i).lamports then upd (·.setLamports instr i lamports)
   let postLen := u64At buf (base + AlignedRecord.dataLenOff)
   let start := base + AlignedRecord.dataOff
-  let preLen := preLens[i]!
+  let preLen := preLens.getD i 0
   let alignPad := Serialize.alignUp preLen bpfAlignOfU128 - preLen
   if postLen - preLen > maxPermittedDataIncrease ∨ postLen > maxPermittedDataLength then
     throw .invalidRealloc
@@ -95,7 +95,7 @@ def abiV0 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : 
   let mut cursor := 8
   let mut seen : Array Nat := #[]
   for i in [0:instr.accounts.size] do
-    let idx := instr.accounts[i]!.indexInTxn
+    let idx := (instr.accounts.getD i default).indexInTxn
     if seen.contains idx then
       cursor := cursor + UnalignedRecord.duplicateSize
       continue
@@ -103,7 +103,7 @@ def abiV0 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : 
     let lamports := u64At buf (cursor + UnalignedRecord.lamportsOff)
     if (← acctOf instr i).lamports ≠ lamports then upd (·.setLamports instr i lamports)
     let start := cursor + UnalignedRecord.dataOff
-    let preLen := preLens[i]!
+    let preLen := preLens.getD i 0
     let postData := buf.extract start (start + preLen)
     let acc ← acctOf instr i
     if !cfg.vasAdjust then

@@ -140,10 +140,10 @@ private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Exc
       commission, collector := vote.inflationRewardsCollector, pending := vote.pendingDelegatorRewards
       credits := vote.epochCredits.filter fun entry =>
         !(entry.epoch == u64Max && entry.credits == u64Max && entry.prevCredits == u64Max) }
-  if validators.size > maxValidators then
-    let byStake := validators.toList.mergeSort fun left right => left.stake ≥ right.stake
-    let cutoff := byStake[maxValidators]!.stake
-    validators := validators.filter (·.stake > cutoff)
+  -- Beyond `maxValidators`, only those staked above the first one left out stay.
+  let byStake := validators.toList.mergeSort fun left right => left.stake ≥ right.stake
+  if let some cut := byStake[maxValidators]? then
+    validators := validators.filter (·.stake > cut.stake)
   return (validators.toList.mergeSort fun left right => !Leaders.keyLt right.vote left.vote).toArray
 
 /-- Encode the vote-address-ordered snapshot from `readVotes`. -/

@@ -102,7 +102,7 @@ def codec : Codec RecentBlockhashes := CountedSysvar.codec capacity ((bytes 32).
 def decode (b : ByteArray) : Option RecentBlockhashes := codec.decode b
 def encode (s : RecentBlockhashes) : ByteArray := codec.enc s
 def ofQueue (q : Array (ByteArray × Nat)) : ByteArray :=
-  let entries := (Array.range (min q.size capacity)).map fun i => q[q.size-1-i]!
+  let entries := q.reverse.extract 0 capacity
   CountedSysvar.padded byteSize (encode ⟨entries, .empty⟩)
 end RecentBlockhashes
 

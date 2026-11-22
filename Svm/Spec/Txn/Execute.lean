@@ -227,14 +227,14 @@ private def loadCharges (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts
   let floor := bank.features.active .loaderv3_programdata_size_floor
   let mut counted : Array Pubkey := #[]
   let mut charges := #[LoadCharge.bytes (addressLookupTableBaseSize * tx.lookups.size)]
-  for i in [0:keys.size] do
-    let key := keys[i]!
+  for h : i in [0:keys.size] do
+    let key := keys[i]
     -- `fd_sysvar_instructions_serialize_account`: an instructions sysvar
     -- whose offsets overflow fails at its own place in the meter, after the
     -- accounts before it have been counted.
     if i ≠ 0 && key = Pubkey.sysvarInstructions && tx.instructionsSysvarOverflows then
       return charges.push .instructionsOverflow
-    let a := accounts[i]!
+    let a := accounts.getD i default
     if i = 0 || (key ≠ Pubkey.sysvarInstructions && a.lamports ≠ 0) then
       charges := charges.push (.bytes (transactionAccountBaseSize + a.data.size))
     -- The program data of an upgradeable program counts too, once, unless
@@ -286,16 +286,16 @@ def checkAfter (bank : Bank) (rent : RentSysvar) (keys : Array Pubkey) (writable
   -- The writable accounts, and what each held when execution started: the
   -- fee payer has paid the fee by then.
   let idx := (List.range keys.size).filter fun i => writable.getD i false
-  let start (i : Nat) : Nat := if i = 0 then feePayerLamports else (before[i]!).lamports
+  let start (i : Nat) : Nat := if i = 0 then feePayerLamports else (before.getD i default).lamports
   let rentOk (i : Nat) : Bool :=
-    let b := before[i]!
-    let a := after[i]!
+    let b := before.getD i default
+    let a := after.getD i default
     let pre := preRentState (start i) b.data.size (rentExemptMinimum rent b.data.size) relax
     let relaxed := relax && b.data.size ≥ a.data.size && pre = .rentExempt && b.owner = a.owner
     let post := postRentState a.lamports a.data.size (rentExemptMinimum rent a.data.size) pre (start i) relaxed
-    keys[i]! = Pubkey.incinerator || rentTransitionAllowed pre post
+    keys.getD i default = Pubkey.incinerator || rentTransitionAllowed pre post
   if !idx.all rentOk then .error .insufficientFundsForRent
-  else if (idx.map start).sum ≠ (idx.map fun i => (after[i]!).lamports).sum then
+  else if (idx.map start).sum ≠ (idx.map fun i => (after.getD i default).lamports).sum then
     .error .unbalancedTransaction
   else .ok ()
 
@@ -348,7 +348,7 @@ def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) 
   let lookedUp ← tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
   let keys := tx.staticKeys ++ lookedUp
   if keys.size > maxTxnAccounts then .error .tooManyAccountLocks
-  else if (List.range keys.size).any fun i => (keys.extract (i + 1) keys.size).contains keys[i]! then
+  else if (List.finRange keys.size).any fun i => (keys.extract (i.1 + 1) keys.size).contains keys[i] then
     .error .accountLoadedTwice
   else return keys
 
@@ -373,7 +373,7 @@ the fee and materializing the instructions sysvar. -/
 def Admitted.instructionContext (a : Admitted) (tx : Txn) (feePayerLamports : Nat) : TxnCtx :=
   let payer := a.before[0]?.getD emptyAccount
   let accounts := (a.before.set! 0 {payer with lamports := feePayerLamports}).mapIdx fun i acct =>
-    if a.keys[i]! = Pubkey.sysvarInstructions then tx.instructionsSysvar a.keys a.writable else acct
+    if a.keys.getD i default = Pubkey.sysvarInstructions then tx.instructionsSysvar a.keys a.writable else acct
   { keys := a.keys, accounts, txnInstrData := tx.instrs.map (·.data) }
 
 /-- Environment passed to the instructions of an admitted transaction. The

@@ -286,8 +286,8 @@ instruction.  `infoKeys` are the keys of the caller's account infos. -/
 def translateAccounts (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
     (infoKeys : Array ByteArray) (callee : InstrInfo) : SysM (Array CallerAccount) := do
   let mut out : Array CallerAccount := #[]
-  for i in [0:callee.accounts.size] do
-    let a := callee.accounts[i]!
+  for h : i in [0:callee.accounts.size] do
+    let a := callee.accounts[i]
     if callee.accounts.findIdx? (·.indexInTxn == a.indexInTxn) ≠ some i then continue
     let t := (← getCtx).txn
     let some acct := t.accounts[a.indexInTxn]? | fail (.instr .missingAccount)
