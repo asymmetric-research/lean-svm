@@ -6,6 +6,7 @@ import Svm.Test.Ed25519
 import Svm.Test.EpochStake
 import Svm.Test.BlockCapture
 import Svm.Test.Observable
+import Svm.Test.PairingTower
 import Svm.Test.EpochChain
 import Svm.Test.Gap
 import Svm.Test.SipHash
@@ -30,6 +31,7 @@ def tests : List (String × IO Unit) :=
    ("EpochStake", EpochStake.run),
    ("BlockCapture", BlockCapture.run),
    ("Observable", Observable.run),
+   ("PairingTower", PairingTower.run),
    ("EpochChain.epoch", EpochChain.run "epoch"),
    ("EpochChain.resume", EpochChain.run "resume"),
    ("Gap", Gap.run),

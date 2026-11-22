@@ -164,7 +164,7 @@ def g1Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 64 then none
   match ← g1Raw input be with
   | none => return withFlag (zeros 32) be (topByte (input.extract 32 64) be &&& flagInf)
-  | some (x, y) => return if fIsNeg y then withFlag (ofNat x be) be flagNeg else ofNat x be
+  | some (x, y) => return if fIsLargest y then withFlag (ofNat x be) be flagNeg else ofNat x be
 
 /-- Firedancer `fd_bn254_g1_decompress`. -/
 def g1Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
@@ -173,7 +173,7 @@ def g1Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
   let (x, isInf, isNeg) ← fp input be true
   if isInf then return zeros 64
   let y ← fsqrt (fadd (fmul (fmul x x) x) g1B)
-  let y := if isNeg != fIsNeg y then fneg y else y
+  let y := if isNeg != fIsLargest y then fneg y else y
   return ofNat x be ++ ofNat y be
 
 /-- Firedancer `fd_bn254_g2_compress`. -/
@@ -181,7 +181,7 @@ def g2Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 128 then none
   match ← g2Raw input be with
   | none => return withFlag (zeros 64) be (topByte (input.extract 64 128) be &&& flagInf)
-  | some (x, y) => return if y.isNeg then withFlag (fp2Bytes x be) be flagNeg else fp2Bytes x be
+  | some (x, y) => return if y.isLargest then withFlag (fp2Bytes x be) be flagNeg else fp2Bytes x be
 
 /-- Firedancer `fd_bn254_g2_decompress`. -/
 def g2Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
@@ -190,7 +190,7 @@ def g2Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
   let (x, isInf, isNeg) ← fp2 input be true
   if isInf then return zeros 128
   let y ← (((x.mul x).mul x).add g2B).sqrt
-  let y := if isNeg != y.isNeg then y.neg else y
+  let y := if isNeg != y.isLargest then y.neg else y
   return fp2Bytes x be ++ fp2Bytes y be
 
 end Bn
