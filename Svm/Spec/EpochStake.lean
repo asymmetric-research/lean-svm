@@ -77,6 +77,14 @@ structure Payout where
   inflation : Nat
   blockFees : Nat
 
+/-- Inflation schedule from genesis; the foundation term is measured in years. -/
+structure InflationParams where
+  initial : Float
+  terminal : Float
+  taper : Float
+  foundation : Float
+  foundationTerm : Float
+
 structure Inputs where
   -- SIMD-0149 concerns the snapshot encoding. Replay consumes decoded stake
   -- accounts and vote snapshots; it does not read or write bank snapshot archives.
@@ -88,8 +96,7 @@ structure Inputs where
   t2 : Array Validator := #[]
   t3 : Array Validator := #[]
   genesisSlotsPerYear : Option Float := none
-  -- Initial, terminal, taper, foundation, and foundation term from genesis.
-  inflation : Option (Array Float) := none
+  inflation : Option InflationParams := none
   plan : Option (Array (Array Payout)) := none
   /-- The bank knows the state of all feature accounts, including absences. -/
   featuresComplete : Bool := false

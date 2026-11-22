@@ -106,7 +106,7 @@ structure BlockCapture where
   poh : ByteArray
   epochStakes : EpochStakes
   votes : VoteSnapshots
-  inflation : Array Float
+  inflation : Epoch.InflationParams
 
 def BlockCapture.decode (input : Pb.Msg) : Except String BlockCapture := do
   let some bank := input.sub 6 | throw "bad bank"
@@ -123,6 +123,7 @@ def BlockCapture.decode (input : Pb.Msg) : Except String BlockCapture := do
   let epochStakes ← readEpochStakes bank
   let votes ← readSnapshots input bank header
   let some inflation := bank.sub 8 | throw "bad inflation"
+  let readFloat (field : Nat) := Float.ofBits (UInt64.ofNat (inflation.nat field))
   let lthash := bank.bytes 12
   let parentBankHash := bank.bytes 11
   if lthash.size != LtHash.size || parentBankHash.size != 32 then throw "bad parent hashes"
@@ -131,7 +132,8 @@ def BlockCapture.decode (input : Pb.Msg) : Except String BlockCapture := do
            fees := ⟨fees.nat 1, fees.nat 2, fees.nat 3, fees.nat 4, fees.nat 5⟩
            lamportsPerSignature := bank.nat 2, capitalization := bank.nat 6, lthash, parentBankHash
            parentSignatureCount := bank.nat 13, poh := bank.bytes 10, epochStakes, votes
-           inflation := (Array.range 5).map fun i => Float.ofBits (UInt64.ofNat (inflation.nat (i+1))) }
+           inflation := { initial := readFloat 1, terminal := readFloat 2, taper := readFloat 3
+                          foundation := readFloat 4, foundationTerm := readFloat 5 } }
 
 /-- No binding: the dump did not report this address. A binding to `none`:
 it explicitly reported zero lamports. The first protobuf row wins on duplicates. -/

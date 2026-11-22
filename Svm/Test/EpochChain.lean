@@ -118,6 +118,18 @@ private def checkCreditUpdates (bank : SlotBank) : IO Unit := do
   check { stake with activation := 2 } 0 10 (some (7, 0, 0)) -- no reward budget: record anyway
   check { stake with activation := 1 } 10 10 (some (7, 0, 0))
 
+/-- With one epoch per year, the foundation share expires exactly when the
+decaying rate hits its floor. These binary fractions incur no rounding. -/
+private def checkGenesisInflation (bank : SlotBank) : IO Unit := do
+  let params : Epoch.InflationParams := {
+    initial := 0.5, terminal := 0.125, taper := 0.5, foundation := 0.25, foundationTerm := 2 }
+  let bank := { bank with features := .ofList [], epochSchedule := { slotsPerEpoch := 32 }
+                          slotParamsDefault := {}, epochInputs.genesisSlotsPerYear := some 32
+                          epochInputs.inflation := some params }
+  for (slot, expected) in [(0, 192), (32, 96), (64, 64), (96, 64)] do
+    unless Epoch.budget { bank with slot } 512 == some expected do
+      throw (IO.userError s!"incorrect genesis inflation budget at slot {slot}: expected {expected}")
+
 /-- Replay the vector `Svm/Test/data/epoch/<name>.ctx` (`epoch` or `resume`). -/
 def run (name : String) : IO Unit := do
   let raw ← IO.FS.readBinFile (← dataFile s!"epoch/{name}.ctx")
@@ -130,6 +142,7 @@ def run (name : String) : IO Unit := do
     checkVoteMaps
     checkVotePayments setup.bank
     checkCreditUpdates setup.bank
+    checkGenesisInflation setup.bank
   let rows ← IO.FS.lines (← dataFile s!"epoch/{name}.expected")
   unless rows.size == 4 do throw (IO.userError "expected four reference banks")
   let mut b := setup.bank

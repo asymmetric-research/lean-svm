@@ -73,11 +73,10 @@ def budget (bank : SlotBank) (capitalization : Nat) : Option Nat := do
     let rate := max floorRate (decay change stop atChange 30)
     return (capitalization * rate / rateScale) * slotCount * bank.slotParams.nsPerSlot / nsPerYear
   let inflation ← bank.epochInputs.inflation
-  guard (inflation.size == 5)
   let years := (segments bank start stop).foldl
     (fun (elapsed : Float) (count, params) => elapsed + asFloat count / yearSlots bank params) 0
-  let total := max (inflation[0]! * Float.pow ((1 : Float) - inflation[2]!) years) inflation[1]!
-  let rate := total - (if years < inflation[4]! then inflation[3]! * total else 0)
+  let total := max (inflation.initial * Float.pow (1 - inflation.taper) years) inflation.terminal
+  let rate := total - (if years < inflation.foundationTerm then inflation.foundation * total else 0)
   return ((rate * asFloat capitalization) * (asFloat slotCount / yearSlots bank bank.slotParams)).toUInt64.toNat
 
 end Svm.Epoch

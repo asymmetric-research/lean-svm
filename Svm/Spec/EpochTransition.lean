@@ -54,13 +54,11 @@ private def updateRent (bank : SlotBank) : SlotBank := Id.run do
       next := ({ next with rent }).setSysvar Pubkey.sysvarRent rent.encode
   return next
 
-private def updateInflationParameters (bank : SlotBank) : SlotBank := Id.run do
-  let mut next := bank
-  if activatedHere bank .remove_runtime_float_ops then
-    next := { next with epochInputs.inflation := next.epochInputs.inflation.map (·.set! 0 0.08) }
-  if activatedHere bank .double_disinflation_rate then
-    next := { next with epochInputs.inflation := next.epochInputs.inflation.map (·.set! 2 0.30) }
-  return next
+private def updateInflationParameters (bank : SlotBank) : SlotBank :=
+  let inflation := bank.epochInputs.inflation.map fun params =>
+    let params := if activatedHere bank .remove_runtime_float_ops then { params with initial := 0.08 } else params
+    if activatedHere bank .double_disinflation_rate then { params with taper := 0.30 } else params
+  { bank with epochInputs.inflation := inflation }
 
 private def createBuiltinAccounts (bank : SlotBank) : SlotBank := Id.run do
   let mut next := bank
