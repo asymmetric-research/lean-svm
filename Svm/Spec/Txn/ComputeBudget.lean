@@ -31,7 +31,7 @@ structure ComputeBudget where
   unitLimit : Nat := 200000
   /-- Micro-lamports per compute unit. -/
   unitPrice : Nat := 0
-  heapSize : Nat := 32 * 1024
+  heapSize : Nat := heapDefault
   loadedAccountsDataSizeLimit : Nat := maxLoadedAccountsDataSize
   /-- v1: the priority fee in lamports, given directly. -/
   priorityFeeLamports : Option Nat := none
@@ -102,7 +102,7 @@ limit a transaction gets 3000 units per cheap builtin instruction and
 200000 per other instruction. -/
 def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError ComputeBudget := do
   if let some (i, n) := r.heap then
-    if n < 32 * 1024 || n > 256 * 1024 || n % 1024 ≠ 0 then
+    if !heapSizeValid n then
       throw (.instructionError i .invalidInstructionData)
   let cheap := (tx.instrs.filter fun ix =>
     (tx.staticKeys[ix.programIdx]?.map cheapBuiltins.contains).getD false).size
@@ -110,7 +110,7 @@ def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError Comp
   if r.loadedLimit = some 0 then throw .invalidLoadedAccountsDataSizeLimit
   return { unitLimit := min maxComputeUnitLimit limit
            unitPrice := r.unitPrice.getD 0
-           heapSize := (r.heap.map (·.2)).getD (32 * 1024)
+           heapSize := (r.heap.map (·.2)).getD heapDefault
            loadedAccountsDataSizeLimit :=
              min maxLoadedAccountsDataSize (r.loadedLimit.getD maxLoadedAccountsDataSize) }
 
@@ -131,7 +131,7 @@ def PendingBudget.resolve (pending : PendingBudget) (tx : Txn) : Except TxnError
   | .instructions r => r.sanitize tx
   | .header cfg => .ok {
       unitLimit := min maxComputeUnitLimit (cfg.computeUnitLimit.getD 0)
-      heapSize := cfg.heapSize.getD (32 * 1024)
+      heapSize := cfg.heapSize.getD heapDefault
       loadedAccountsDataSizeLimit := min maxLoadedAccountsDataSize (cfg.loadedAccountsDataSizeLimit.getD 0)
       priorityFeeLamports := some (cfg.priorityFee.getD 0) }
 

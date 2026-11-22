@@ -96,7 +96,7 @@ def v1Message : Codec Txn := record do
   let computeUnitLimit ← field (·.v1.computeUnitLimit) (when (flags &&& 4 != 0) u32)
   let loadedAccountsDataSizeLimit ← field (·.v1.loadedAccountsDataSizeLimit) (when (flags &&& 8 != 0) u32)
   let heapSize ← field (·.v1.heapSize) ((when (flags &&& 16 != 0) u32).filter fun
-    | some h => 32768 ≤ h && h ≤ 262144 && h % 1024 == 0
+    | some h => heapSizeValid h
     | none => true)
   let headers ← field (fun t => t.instrs.map fun ix => (ix.programIdx, ix.accounts.size, ix.data.size))
     (many ni v1Header)

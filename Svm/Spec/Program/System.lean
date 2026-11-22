@@ -2,6 +2,7 @@ import Svm.Spec.Codec
 import Svm.Spec.Runtime.Borrowed
 import Svm.Spec.Runtime.Sysvar
 import Svm.Spec.Crypto.Sha256
+import Svm.Spec.Txn.Message
 
 /-!
 # System program
@@ -80,12 +81,9 @@ def Instruction.codec : Codec Instruction := variants u32 [
 /-- The instruction's bytes, as the loader's native CPI writes them. -/
 def Instruction.encode (ix : Instruction) : ByteArray := Instruction.codec.enc ix
 
-/-- `PACKET_DATA_SIZE`: only this prefix of the data is decoded. -/
-def packetDataSize : Nat := 1232
-
-/-- Only the first `packetDataSize` bytes are available to the decoder;
-bytes after the last field are ignored. -/
-def decode (data : ByteArray) : Option Instruction := Instruction.codec.decode (data.extract 0 packetDataSize)
+/-- Only the first `txnMtuV0` bytes are available to the decoder; bytes
+after the last field are ignored. -/
+def decode (data : ByteArray) : Option Instruction := Instruction.codec.decode (data.extract 0 txnMtuV0)
 
 /-- `SystemError` codes, returned as custom errors. -/
 def errAccountAlreadyInUse : U32 := 0

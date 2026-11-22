@@ -19,7 +19,7 @@ structure Signed where
 def parse (raw : ByteArray) : Option Signed := do
   let (first, r) ← (⟨raw, 0⟩ : Rd).u8
   let v1 := first == 129
-  guard (raw.size ≤ (if v1 then 4096 else 1232))
+  guard (raw.size ≤ (if v1 then txnMtu else txnMtuV0))
   let (n, r) ← if v1 then r.u8 else pure (first, r)
   guard (1 ≤ n ∧ n ≤ 12)
   let sigs := (Codec.many n (Codec.bytes 64)).dec

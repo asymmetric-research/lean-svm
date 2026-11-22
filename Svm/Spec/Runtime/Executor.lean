@@ -46,7 +46,7 @@ structure ExecEnv where
   (Firedancer `txn_out->accounts.executable`). -/
   executables : Array (Pubkey × Account) := #[]
   /-- Requested heap size (compute budget). -/
-  heapSize : Nat := 32 * 1024
+  heapSize : Nat := heapDefault
   /-- Newest entry of the blockhash queue: hash and lamports per signature. -/
   lastBlockhash : ByteArray × Nat := (ByteArray.mk (Array.replicate 32 0), 0)
   /-- Slot of the migration to Alpenglow, once its genesis certificate

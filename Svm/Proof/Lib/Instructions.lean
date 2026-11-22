@@ -17,7 +17,7 @@ namespace Svm.Hand
 open Bincode
 
 def systemDecode (data : ByteArray) : Option System.Instruction := do
-  let r : Bincode.Rd := { b := data.extract 0 System.packetDataSize }
+  let r : Bincode.Rd := { b := data.extract 0 txnMtuV0 }
   let (tag, r) ← r.u32
   match tag with
   | 0 =>
@@ -84,7 +84,7 @@ def systemEncode (ix : System.Instruction) : ByteArray :=
   | .createAccountAllowPrefund l n k => tag 13 ++ word l ++ word n ++ k.bytes
 
 def loaderDecode (unbound : Bool) (data : ByteArray) : Option LoaderV3.Instruction := do
-  let r : Bincode.Rd := { b := if unbound then data else data.extract 0 System.packetDataSize }
+  let r : Bincode.Rd := { b := if unbound then data else data.extract 0 txnMtuV0 }
   let (tag, r) ← r.u32
   match tag with
   | 0 => return .initializeBuffer
@@ -162,7 +162,7 @@ def commissionKind : Nat → Option CommissionKind
   | _ => none
 
 def decode (data : ByteArray) : Option Instruction := do
-  let r : Rd := { b := data.extract 0 System.packetDataSize }
+  let r : Rd := { b := data.extract 0 txnMtuV0 }
   let (tag, r) ← r.u32
   match tag with
   | 0 =>
@@ -238,8 +238,8 @@ open Bincode Codec
 
 theorem System.decode_eq (data : ByteArray) : System.decode data = Hand.systemDecode data := by
   simp only [System.decode, Hand.systemDecode, Codec.decode, Instruction.codec, variants_dec]
-  rw [show u32.dec { b := data.extract 0 packetDataSize } = Rd.u32 { b := data.extract 0 packetDataSize } from rfl]
-  cases Rd.u32 ({ b := data.extract 0 packetDataSize } : Rd) with
+  rw [show u32.dec { b := data.extract 0 txnMtuV0 } = Rd.u32 { b := data.extract 0 txnMtuV0 } from rfl]
+  cases Rd.u32 ({ b := data.extract 0 txnMtuV0 } : Rd) with
   | none => rfl
   | some w =>
     obtain ⟨tag, r⟩ := w
@@ -260,7 +260,7 @@ theorem System.encode_eq (ix : System.Instruction) : ix.encode = Hand.systemEnco
 theorem LoaderV3.decode_eq (unbound : Bool) (data : ByteArray) :
     LoaderV3.decode unbound data = Hand.loaderDecode unbound data := by
   simp only [LoaderV3.decode, Hand.loaderDecode, Codec.decode, instrCodec, variants_dec]
-  generalize (if unbound then data else data.extract 0 System.packetDataSize) = d
+  generalize (if unbound then data else data.extract 0 txnMtuV0) = d
   rw [show u32.dec { b := d } = Rd.u32 { b := d } from rfl]
   cases Rd.u32 ({ b := d } : Rd) with
   | none => rfl
@@ -365,9 +365,9 @@ end Vote
 
 theorem Vote.decodeInstr_eq (data : ByteArray) : Vote.decodeInstr data = Hand.Vote.decode data := by
   simp only [Vote.decodeInstr, Hand.Vote.decode, Codec.decode, Vote.instrCodec, variants_dec]
-  rw [show u32.dec { b := data.extract 0 System.packetDataSize } =
-    Rd.u32 { b := data.extract 0 System.packetDataSize } from rfl]
-  cases Rd.u32 ({ b := data.extract 0 System.packetDataSize } : Rd) with
+  rw [show u32.dec { b := data.extract 0 txnMtuV0 } =
+    Rd.u32 { b := data.extract 0 txnMtuV0 } from rfl]
+  cases Rd.u32 ({ b := data.extract 0 txnMtuV0 } : Rd) with
   | none => rfl
   | some w =>
     obtain ⟨tag, r⟩ := w

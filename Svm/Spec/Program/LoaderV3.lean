@@ -75,10 +75,10 @@ def instrCodec : Codec Instruction := variants u32 [
 
 /-- Firedancer `fd_bpf_instruction_decode` (bincode
 `UpgradeableLoaderInstruction`); trailing bytes are ignored.  Without
-SIMD-0648 (`unbound_loader_v3_instruction_data`) only the first `PACKET_DATA_SIZE`
+SIMD-0648 (`unbound_loader_v3_instruction_data`) only the first `txnMtuV0`
 bytes are decoded. -/
 def decode (unbound : Bool) (data : ByteArray) : Option Instruction :=
-  instrCodec.decode (if unbound then data else data.extract 0 System.packetDataSize)
+  instrCodec.decode (if unbound then data else data.extract 0 txnMtuV0)
 
 /-- What the loader reads besides its accounts. -/
 structure Env where

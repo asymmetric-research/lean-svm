@@ -41,6 +41,22 @@ structure TableLookup where
   readonly : Array Nat
   deriving DecidableEq
 
+/-- `FD_TXN_MTU`: the largest serialized transaction, which only the v1
+format (SIMD-0385) may reach. -/
+def txnMtu : Nat := 4096
+
+/-- `FD_TXN_MTU_V0` (Agave `PACKET_DATA_SIZE`): the largest legacy or v0
+transaction.  Native programs decode at most this much instruction data. -/
+def txnMtuV0 : Nat := 1232
+
+/-- `FD_VM_HEAP_DEFAULT`: the heap of a transaction that requests none. -/
+def heapDefault : Nat := 32 * 1024
+
+/-- A heap a transaction may request: 32 to 256 KiB, in whole KiB.  Firedancer
+`sanitize_requested_heap_size` for compute budget instructions; the v1 header
+parser checks the same bounds (`FD_TXN_V1_{MIN,MAX}_HEAP_SZ`). -/
+def heapSizeValid (n : Nat) : Bool := 32 * 1024 ≤ n && n ≤ 256 * 1024 && n % 1024 == 0
+
 /-- The execution configuration a v1 transaction carries in place of
 compute budget instructions. -/
 structure V1Config where

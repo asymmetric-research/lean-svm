@@ -96,7 +96,7 @@ def readV1 (n : Nat) : Read Txn := do
     if mask &&& bit = 0 then pure none else some <$> f
   let cfg : V1Config := ⟨← opt 1 Rd.u64, ← opt 4 Rd.u32, ← opt 8 Rd.u32, ← opt 16 Rd.u32⟩
   if let some heap := cfg.heapSize then
-    guard (32768 ≤ heap ∧ heap ≤ 262144 ∧ heap % 1024 = 0)
+    guard (heapSizeValid heap)
   let headers ← seqN ni do return (← Rd.u8, ← Rd.u8, ← Rd.u16)
   let instrs ← headers.mapM fun (p, a, d) => do
     let accts ← take a
@@ -106,7 +106,7 @@ def readV1 (n : Nat) : Read Txn := do
 def parse (raw : ByteArray) : Option Svm.Wire.Signed := do
   let (first, r) ← (⟨raw, 0⟩ : Rd).u8
   let v1 := first == 129
-  guard (raw.size ≤ (if v1 then 4096 else 1232))
+  guard (raw.size ≤ (if v1 then txnMtu else txnMtuV0))
   let (n, r) ← if v1 then r.u8 else pure (first, r)
   guard (1 ≤ n ∧ n ≤ 12)
   let sigs := seqN n (take 64)
@@ -338,8 +338,7 @@ theorem readV1_eq (r : Rd) : v1Message.dec r =
                 simp only [sbind, spure, ite_true]
                 rfl
               | some hp =>
-                simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, sbind, spure, sfail, ite_app,
-                  ite_some_bind, and_assoc]
+                simp only [sbind, spure, sfail, ite_app, ite_some_bind]
                 split
                 · rfl
                 · rfl

@@ -56,13 +56,13 @@ theorem decode_advance {data : ByteArray} (hsz : 4 ≤ data.size) (htag : loadLE
     decode data = some .advanceNonceAccount := by
   rw [decode_eq]
   unfold Hand.systemDecode
-  have hp : 4 ≤ packetDataSize := by decide
-  have hsz' : 4 ≤ (data.extract 0 packetDataSize).size := by
+  have hp : 4 ≤ txnMtuV0 := by decide
+  have hsz' : 4 ≤ (data.extract 0 txnMtuV0).size := by
     rw [ByteArray.size_extract]; omega
-  have h1 : ({ b := data.extract 0 packetDataSize } : Rd).u32
-      = some (4, { b := data.extract 0 packetDataSize, pos := 4 }) := by
+  have h1 : ({ b := data.extract 0 txnMtuV0 } : Rd).u32
+      = some (4, { b := data.extract 0 txnMtuV0, pos := 4 }) := by
     unfold Rd.u32 Rd.uint
-    have : ¬ (0 + 4 > (data.extract 0 packetDataSize).size) := by omega
+    have : ¬ (0 + 4 > (data.extract 0 txnMtuV0).size) := by omega
     simp only [this, ite_false, Nat.zero_add]
     rw [loadLE_extract _ _ _ _ _ (by omega)]
     simp [htag]

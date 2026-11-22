@@ -165,10 +165,10 @@ def instrCodec : Codec Instruction := variants u32 [
 
 end
 
-/-- Firedancer `fd_vote_instruction_deserialize`: only the first 1232 bytes
-are read, trailing bytes are ignored. -/
+/-- Firedancer `fd_vote_instruction_deserialize`: only the first `txnMtuV0`
+bytes are read, trailing bytes are ignored. -/
 def decodeInstr (data : ByteArray) : Option Instruction :=
-  instrCodec.decode (data.extract 0 System.packetDataSize)
+  instrCodec.decode (data.extract 0 txnMtuV0)
 
 /-! ## Errors -/
 
