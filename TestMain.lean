@@ -1,6 +1,7 @@
 import Svm.Test.Admission
 import Svm.Test.AccountAliases
 import Svm.Test.AccountRegions
+import Svm.Test.AccountCodecs
 import Svm.Test.Ed25519
 import Svm.Test.EpochStake
 import Svm.Test.BlockCapture
@@ -24,6 +25,7 @@ def tests : List (String × IO Unit) :=
   [("Admission", Admission.run),
    ("AccountAliases", AccountAliases.run),
    ("AccountRegions", AccountRegions.run),
+   ("AccountCodecs", AccountCodecs.run),
    ("Ed25519", Ed25519.run),
    ("EpochStake", EpochStake.run),
    ("BlockCapture", BlockCapture.run),

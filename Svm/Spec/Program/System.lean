@@ -59,6 +59,27 @@ inductive Instruction where
   | upgradeNonceAccount
   | createAccountAllowPrefund (lamports space : Nat) (owner : Pubkey)
 
+/-- Bincode `SystemInstruction`, also used by the loader's native CPI. -/
+def Instruction.encode (ix : Instruction) : ByteArray :=
+  let tag := Bytes.le 4
+  let word := Bytes.le 8
+  let str := fun (s : ByteArray) => word s.size ++ s
+  match ix with
+  | .createAccount l n k => tag 0 ++ word l ++ word n ++ k.bytes
+  | .assign k => tag 1 ++ k.bytes
+  | .transfer l => tag 2 ++ word l
+  | .createAccountWithSeed b s l n k => tag 3 ++ b.bytes ++ str s ++ word l ++ word n ++ k.bytes
+  | .advanceNonceAccount => tag 4
+  | .withdrawNonceAccount l => tag 5 ++ word l
+  | .initializeNonceAccount k => tag 6 ++ k.bytes
+  | .authorizeNonceAccount k => tag 7 ++ k.bytes
+  | .allocate n => tag 8 ++ word n
+  | .allocateWithSeed b s n k => tag 9 ++ b.bytes ++ str s ++ word n ++ k.bytes
+  | .assignWithSeed b s k => tag 10 ++ b.bytes ++ str s ++ k.bytes
+  | .transferWithSeed l s k => tag 11 ++ word l ++ str s ++ k.bytes
+  | .upgradeNonceAccount => tag 12
+  | .createAccountAllowPrefund l n k => tag 13 ++ word l ++ word n ++ k.bytes
+
 /-- `PACKET_DATA_SIZE`: only this prefix of the data is decoded. -/
 def packetDataSize : Nat := 1232
 

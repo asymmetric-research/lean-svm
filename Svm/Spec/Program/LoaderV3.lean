@@ -82,18 +82,16 @@ def decode (unbound : Bool) (data : ByteArray) : Option Instruction := do
   | 9 => let (n, _) ← r.u32; return .extendProgramChecked n
   | _ => none
 
-def le (n bytes : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate bytes 0)) 0 n bytes
-
 def encodeOptKey : Option Pubkey → ByteArray
   | none => ByteArray.mk #[0]
   | some k => ByteArray.mk #[1] ++ k.bytes
 
 /-- Firedancer `fd_bpf_state_encode`. -/
 def encodeState : LoaderState → ByteArray
-  | .uninitialized => le 0 4
-  | .buffer auth => le 1 4 ++ encodeOptKey auth
-  | .program pd => le 2 4 ++ pd.bytes
-  | .programData slot auth => le 3 4 ++ le slot 8 ++ encodeOptKey auth
+  | .uninitialized => Bytes.le 4 0
+  | .buffer auth => Bytes.le 4 1 ++ encodeOptKey auth
+  | .program pd => Bytes.le 4 2 ++ pd.bytes
+  | .programData slot auth => Bytes.le 4 3 ++ Bytes.le 8 slot ++ encodeOptKey auth
 
 /-- What the loader reads besides its accounts. -/
 structure Env where
@@ -302,11 +300,10 @@ def deployWithMaxDataLen (env : Env) (loader : Pubkey) (maxDataLen : Nat) : M Un
     -- the payer supplies only the missing rent-exempt balance.
     if env.features.active .loader_v3_allow_prefunded_programdata then do
       let topUp := rentExemptMinimum rent programDataLen - (← acctAt instr 1).lamports
-      pure (le 13 4 ++ le topUp 8 ++ le programDataLen 8 ++ loader.bytes,
+      pure ((System.Instruction.createAccountAllowPrefund topUp programDataLen loader).encode,
             #[signerWritable programData] ++ (if topUp > 0 then #[signerWritable payer] else #[]))
     else
-      pure (le 0 4 ++ le (max 1 (rentExemptMinimum rent programDataLen)) 8 ++ le programDataLen 8
-              ++ loader.bytes,
+      pure ((System.Instruction.createAccount (max 1 (rentExemptMinimum rent programDataLen)) programDataLen loader).encode,
             #[signerWritable payer, signerWritable programData])
   invokeSystem instr env data (metas.push { key := buffer, isWritable := true, isSigner := false })
     #[derived]
@@ -505,7 +502,7 @@ def extendProgram (env : Env) (loader : Pubkey) (additional : Nat) : M Unit := d
   let payment := max (rentExemptMinimum rent newLen) 1 - pd.lamports
   if payment > 0 then
     let payer ← keyAt instr 3
-    invokeSystem instr env (le 2 4 ++ le payment 8)
+    invokeSystem instr env (System.Instruction.transfer payment).encode
       #[{ key := payer, isWritable := true, isSigner := true },
         { key := programData, isWritable := true, isSigner := false }] #[]
   setDataLength instr 0 newLen
