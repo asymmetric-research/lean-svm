@@ -8,7 +8,7 @@ Failed instruction scratch state is deliberately not treated as committed state.
 -/
 namespace Svm.Harness.PToken
 
-def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
+export Bytes (zeros)
 def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 abbrev tokenId := Pubkey.tokenProgram
 

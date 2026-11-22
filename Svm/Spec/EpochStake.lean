@@ -5,7 +5,7 @@ import Svm.Spec.Leaders
 `stakeOrder = none` denotes a sparse account dump, not an empty stake set. -/
 namespace Svm.Epoch
 
-def u64Max : Nat := 2^64-1
+export Bytes (u64Max)
 
 structure Delegation where
   key : Pubkey

@@ -60,7 +60,7 @@ private theorem reencode_field (d : ByteArray) (off n : Nat) (h : off+n ≤ d.si
     apply Array.size_replicate
   have right : (d.extract off (off+n)).size = n := by simp [ByteArray.size_extract, Nat.min_eq_left h]
   have word : loadLE bytes 0 n = loadLE d off n :=
-    loadLE_storeLE_self _ _ _ _ (by simp [ByteArray.size]) (loadLE_lt ..)
+    loadLE_storeLE_self _ _ _ _ (by simp [Bytes.zeros, ByteArray.size]) (loadLE_lt ..)
   apply bytes_eq_of_loadLE (left.trans right.symm)
   intro i hi
   change i < bytes.size at hi

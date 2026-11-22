@@ -31,7 +31,7 @@ def decode (data : ByteArray) : Option EpochRewardsSysvar :=
     active := data.get! activeOffset == 1 }
   else none
 
-private def le (width n : Nat) := storeLE (ByteArray.mk (Array.replicate width 0)) 0 n width
+export Bytes (le)
 
 def encode (s : EpochRewardsSysvar) : ByteArray :=
   le 8 s.distributionStartHeight ++ le 8 s.partitionCount ++ s.parentBlockhash ++

@@ -91,7 +91,7 @@ private def record {t : TxnCtx} (a : ResolvedAccount t) : ByteArray :=
 
 private theorem mk_size (xs : Array UInt8) : (ByteArray.mk xs).size = xs.size := rfl
 private theorem zeros_size (n : Nat) : (Serialize.zeros n).size = n := by simp [Serialize.zeros, mk_size]
-private theorem word_size (n : Nat) : (Serialize.u64le n).size = 8 := by simp [Serialize.u64le, mk_size]
+private theorem word_size (n : Nat) : (Serialize.u64le n).size = 8 := by simp [Bytes.u64le, Bytes.le, Bytes.zeros, mk_size]
 /-- Recover the natural number in an eight-byte ABI field when it fits in u64. -/
 theorem read_word {buf : ByteArray} {off n : Nat} (h : BytesAt buf off (Serialize.u64le n))
     (fits : n < 2^64) : loadLE buf off 8 = n := by

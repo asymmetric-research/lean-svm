@@ -9,8 +9,7 @@ any such `tx` is passed to execution or the status cache. -/
 namespace Svm
 namespace Wire
 
-def le (width n : Nat) : ByteArray :=
-  ⟨(Array.range width).map fun i => (n >>> (8 * i)).toUInt8⟩
+export Bytes (le)
 
 def short (n : Nat) : ByteArray :=
   if n < 128 then le 1 n

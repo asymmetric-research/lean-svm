@@ -145,10 +145,9 @@ def NonceState.decode (d : ByteArray) : Option NonceState := do
   | _ => none
 
 def NonceState.encode (s : NonceState) : ByteArray :=
-  let w (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
   match s.data with
-  | none => w 4 s.version ++ w 4 0
-  | some (auth, nonce, lps) => w 4 s.version ++ w 4 1 ++ auth.bytes ++ nonce ++ w 8 lps
+  | none => Bytes.le 4 s.version ++ Bytes.le 4 0
+  | some (auth, nonce, lps) => Bytes.le 4 s.version ++ Bytes.le 4 1 ++ auth.bytes ++ nonce ++ Bytes.le 8 lps
 
 /-- `DURABLE_NONCE` derived from a blockhash. -/
 def durableNonce (blockhash : ByteArray) : ByteArray :=

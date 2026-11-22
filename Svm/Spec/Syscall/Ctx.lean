@@ -59,13 +59,13 @@ namespace Sys
 
 abbrev fail {α} (e : SyscallErr) : SysM α := throw (.failed e)
 
-def u64Max : Nat := 2 ^ 64 - 1
+export Bytes (u64Max)
 
 /-- Rust `isize::MAX`: the largest slice length. -/
 def longMax : Nat := 2 ^ 63 - 1
 
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
-def satMul (a b : Nat) : Nat := min (a * b) u64Max
+export Bytes (satAdd)
+export Bytes (satMul)
 
 /-- `FD_VM_SYSCALL_BASE_COST`. -/
 def syscallBaseCost : Nat := 100
@@ -192,7 +192,7 @@ def writeSlice (l : Option Loc) (b : ByteArray) : SysM Unit :=
 /-- Little-endian u64 at byte offset `off` of `b`. -/
 def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
 
-def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
+export Bytes (zeros)
 
 end Sys
 

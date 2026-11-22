@@ -79,8 +79,7 @@ def clockAddress : Option Pubkey := do
 default rent parameters. -/
 def clockLamports : Nat := (128 + 8) * 3480 * 2
 
-def u64Max : Nat := 2 ^ 64 - 1
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
+export Bytes (u64Max satAdd)
 
 /-- The entry that separates tower credits from Alpenglow credits. -/
 def marker : EpochCredits := { epoch := u64Max, credits := u64Max, prevCredits := u64Max }

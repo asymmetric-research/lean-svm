@@ -180,8 +180,7 @@ def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned := do
 
 /-! ## Encoding -/
 
-/-- `n` little-endian bytes of `v`. -/
-def le (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
+export Bytes (le)
 
 /-- Firedancer `fd_vote_state_versioned_serialize` for V4. -/
 def VoteState.encode (s : VoteState) : ByteArray :=

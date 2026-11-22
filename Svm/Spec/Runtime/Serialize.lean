@@ -72,9 +72,7 @@ structure Serialized where
 
 namespace Serialize
 
-def u64le (n : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate 8 0)) 0 n 8
-
-def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
+export Bytes (u64le zeros)
 
 def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 

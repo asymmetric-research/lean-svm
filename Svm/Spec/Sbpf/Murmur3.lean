@@ -37,7 +37,7 @@ def murmur3 (data : ByteArray) (seed : UInt32 := 0) : UInt32 := Id.run do
 
 /-- Key of an internal call target: Murmur3 of the 64-bit little-endian pc
 (Firedancer `fd_pchash`). -/
-def pchash (pc : Nat) : UInt32 := murmur3 (storeLE (ByteArray.mk (Array.replicate 8 0)) 0 pc 8)
+def pchash (pc : Nat) : UInt32 := murmur3 (Bytes.le 8 pc)
 
 /-- Key of a syscall or named function. -/
 def symbolKey (name : String) : UInt32 := murmur3 name.toUTF8

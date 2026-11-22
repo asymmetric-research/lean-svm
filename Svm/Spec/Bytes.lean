@@ -1,0 +1,46 @@
+import Svm.Spec.Basic
+
+/-! Fixed-width little-endian fields and unsigned 64-bit size arithmetic. -/
+namespace Svm
+
+/-- Little-endian load of `n` bytes at `off`. -/
+def loadLE (b : ByteArray) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => (b.get! off).toNat + 256 * loadLE b (off + 1) n
+
+/-- A load narrowed to a VM register. -/
+def loadLE64 (b : ByteArray) (off n : Nat) : UInt64 := UInt64.ofNat (loadLE b off n)
+
+theorem loadLE_lt (b : ByteArray) (off n : Nat) : loadLE b off n < 256 ^ n := by
+  induction n generalizing off with
+  | zero => simp [loadLE]
+  | succ n ih =>
+    have h := ih (off + 1)
+    have hb := (b.get! off).toNat_lt
+    simp only [loadLE, Nat.pow_succ]
+    omega
+
+theorem loadLE64_toNat (b : ByteArray) (off n : Nat) (hn : n ≤ 8) :
+    (loadLE64 b off n).toNat = loadLE b off n := by
+  apply Nat.mod_eq_of_lt
+  exact Nat.lt_of_lt_of_le (loadLE_lt b off n) (Nat.pow_le_pow_right (by decide : 0 < 256) hn)
+
+/-- Little-endian store of the low `n` bytes of `v` at `off`. -/
+def storeLE (b : ByteArray) (off : Nat) (v : Nat) : Nat → ByteArray
+  | 0 => b
+  | n + 1 => storeLE (b.set! off (UInt8.ofNat (v % 256))) (off + 1) (v / 256) n
+
+namespace Bytes
+
+def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
+
+def le (width value : Nat) : ByteArray := storeLE (zeros width) 0 value width
+
+abbrev u64le := le 8
+
+def u64Max : Nat := 2 ^ 64 - 1
+def satAdd (a b : Nat) : Nat := min (a + b) u64Max
+def satMul (a b : Nat) : Nat := min (a * b) u64Max
+
+end Bytes
+end Svm

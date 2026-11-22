@@ -80,9 +80,7 @@ def accounts (b : SlotBank) := b.changes.applyTo b.parentStore
 @[simp] theorem lookup_accounts (b : SlotBank) (k : Pubkey) : b.accounts.lookup k = b.account k :=
   AccountDelta.lookup_applyTo ..
 
-def le (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
-
-def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
+export Bytes (le zeros)
 
 /-- The state of an address; an account that does not exist reads as
 empty. -/

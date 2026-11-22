@@ -44,8 +44,7 @@ def bufferMetadataSize : Nat := 37
 /-- `MINIMUM_EXTEND_PROGRAM_BYTES`. -/
 def minimumExtendProgramBytes : Nat := 10240
 
-def u64Max : Nat := 2 ^ 64 - 1
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
+export Bytes (u64Max satAdd)
 
 inductive Instruction where
   | initializeBuffer

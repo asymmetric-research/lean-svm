@@ -1,3 +1,4 @@
+import Svm.Spec.Bytes
 import Svm.Spec.Loader.ElfConstants
 import Svm.Spec.Sbpf.Murmur3
 import Svm.Spec.Sbpf.Version
@@ -66,9 +67,7 @@ def ParseError.toElf : ParseError → ElfError
 
 /-! ## Byte-level access -/
 
-def u64Max : Nat := 2 ^ 64 - 1
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
-def satMul (a b : Nat) : Nat := min (a * b) u64Max
+export Bytes (u64Max satAdd satMul)
 
 /-- Byte at `i`, zero past the end. -/
 def byteAt (b : ByteArray) (i : Nat) : UInt8 := if h : i < b.size then b[i] else 0

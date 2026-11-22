@@ -1,3 +1,4 @@
+import Svm.Spec.Bytes
 import Svm.Spec.Crypto.Keccak256
 
 /-! Merlin transcripts, using the STROBE-128 operations used by Solana's
@@ -11,8 +12,7 @@ structure Merlin where
 
 namespace Merlin
 
-def leBytes (width value : Nat) : ByteArray :=
-  ⟨(Array.range width).map fun i => UInt8.ofNat (value >>> (8*i))⟩
+abbrev leBytes := Bytes.le
 
 private def xorByte (s : Merlin) (i : Nat) (v : UInt8) : Merlin :=
   {s with lanes := s.lanes.modify (i / 8) (· ^^^ (v.toUInt64 <<< (8 * (i % 8)).toUInt64))}
