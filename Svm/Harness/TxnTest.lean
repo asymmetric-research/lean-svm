@@ -1,6 +1,6 @@
 import Svm.Harness.Gap
 import Svm.Harness.InstrCtx
-import Svm.Harness.FdHash
+import Svm.Conformance.Observable
 
 /-!
 # `txn` fixtures
@@ -18,11 +18,8 @@ parser rejects have no effects and are skipped here.
 
 namespace Svm.Harness.TxnTest
 
-def acctSummary (key : Pubkey) (a : Account) : ByteArray × Nat × Nat × Bool × ByteArray :=
-  (key.bytes, a.lamports, (solfuzzHash a.data).toNat, a.executable, a.owner.bytes)
-
-def expSummary (m : Pb.Msg) : ByteArray × Nat × Nat × Bool × ByteArray :=
-  (m.bytes 1, m.nat 2, m.nat 8, m.bool 4, m.bytes 6)
+private def expSummary (m : Pb.Msg) : Conformance.KeyedAccount :=
+  (m.bytes 1, accountEffects m)
 
 /-- The transaction of a `SanitizedTransaction` message, as the harness
 serializes it. -/
@@ -74,9 +71,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let accts ← acctMsgs.mapM parseAcct
   let store (k : Pubkey) : Option Account :=
     match accts.find? (·.address = k) with
-    | some a => if a.lamports = 0 then none else
-        some { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner
-               executable := a.executable }
+    | some a => if a.lamports = 0 then none else some a.toAccount
     | none => none
   let sysvars := accts.foldl (init := ({} : SysvarCache)) fun c a =>
     match a.data with
@@ -90,64 +85,29 @@ def check (bytes : ByteArray) : Except String (Array String) := do
       blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2) }
   let tx ← parseTxn txm
   let o ← (executeTxn bank tx).mapError fun g => s!"unmodelled: {g}"
-  -- Compare.
+  let got := Conformance.observeTxn features tx o
   let mut errs : Array String := #[]
-  let executed : Bool := o.stage != .rejected
-  if executed ≠ out.bool 1 then errs := errs.push s!"executed {executed}, expected {out.bool 1} ({repr o.error})"
-  let code := (o.error.map (·.code)).getD 0
-  if code ≠ out.nat 6 then errs := errs.push s!"txn error {code} ({repr o.error}), expected {out.nat 6}"
-  let (ie, idx, custom) := match o.error with
-    | some (.instructionError i (.custom c)) =>
-      -- The harness does not report a precompile's custom error code.
-      let byPrecompile := ((tx.instrs[i]?.bind fun ix => o.keys[ix.programIdx]?).map
-        precompiles.contains).getD false
-      (26, i, if byPrecompile && executed then 0 else c.toNat)
-    | some (.instructionError i e) => (e.code, i, 0)
-    | _ => (0, 0, 0)
-  if ie ≠ out.nat 7 then errs := errs.push s!"instruction error {ie} ({repr o.error}), expected {out.nat 7}"
-  if idx ≠ out.nat 8 then errs := errs.push s!"instruction error index {idx}, expected {out.nat 8}"
-  if custom ≠ out.nat 9 then errs := errs.push s!"custom error {custom}, expected {out.nat 9}"
-  if o.loadedAccountsDataSize ≠ out.nat 13 then
-    errs := errs.push s!"loaded accounts data size {o.loadedAccountsDataSize}, expected {out.nat 13}"
-  let charged : Bool := o.stage == .feesOnly || o.stage == .executed
+  if got.execution.isSome ≠ out.bool 1 then
+    errs := errs.push s!"executed {got.execution.isSome}, expected {out.bool 1} ({repr o.error})"
+  if got.txnError ≠ out.nat 6 then errs := errs.push s!"txn error {got.txnError} ({repr o.error}), expected {out.nat 6}"
+  if got.instruction.code ≠ out.nat 7 then
+    errs := errs.push s!"instruction error {got.instruction.code} ({repr o.error}), expected {out.nat 7}"
+  if got.instructionIndex ≠ out.nat 8 then errs := errs.push s!"instruction error index {got.instructionIndex}, expected {out.nat 8}"
+  if got.instruction.custom ≠ out.nat 9 then errs := errs.push s!"custom error {got.instruction.custom}, expected {out.nat 9}"
+  if got.loadedDataSize ≠ out.nat 13 then
+    errs := errs.push s!"loaded accounts data size {got.loadedDataSize}, expected {out.nat 13}"
   let some fees := out.sub 12 | throw "bad fee details"
-  let gotFees := if charged then (o.signatureFee, o.priorityFee) else (0, 0)
-  if gotFees ≠ (fees.nat 1, fees.nat 2) then
-    errs := errs.push s!"fees {gotFees}, expected {(fees.nat 1, fees.nat 2)}"
-  if executed then
-    let units := o.budget.unitLimit - o.computeUnitsLeft
+  if got.fees ≠ (fees.nat 1, fees.nat 2) then
+    errs := errs.push s!"fees {got.fees}, expected {(fees.nat 1, fees.nat 2)}"
+  if let some (units, rh) := got.execution then
     if units ≠ out.nat 11 then errs := errs.push s!"executed units {units}, expected {out.nat 11}"
-    let rh := (solfuzzHash o.returnData.data).toNat
     if rh ≠ out.nat 16 then errs := errs.push "return data hash differs"
-  -- Writable accounts after execution.
   let some expMod := out.subs 14 | throw "bad modified accounts"
-  let clear := features.active .virtual_address_space_adjustments && o.computeUnitsLeft == 0
-    && o.error.isSome
-  let gotMod := if o.stage = .executed then
-      (Array.range o.keys.size).filterMap fun i =>
-        if o.writable.getD i false then
-          let s := acctSummary o.keys[i]! o.after[i]!
-          some (if clear then (s.1, s.2.1, 0, s.2.2.2) else s)
-        else none
-    else #[]
-  if gotMod ≠ expMod.map expSummary then
-    errs := errs.push s!"modified accounts differ ({gotMod.size} vs {expMod.size}): got {gotMod.map (·.2.1)}, expected {(expMod.map expSummary).map (·.2.1)}"
-  -- Fee payer and nonce account of a transaction that failed.
+  if got.modified ≠ expMod.map expSummary then
+    errs := errs.push s!"modified accounts differ: got {got.modified.map (·.2.lamports)}, expected {expMod.map (·.nat 2)}"
   let some expRb := out.subs 15 | throw "bad rollback accounts"
-  let gotRb := if charged && o.error.isSome then
-      let payer := if (o.nonce.map (·.index)) = some 0 then #[]
-        else #[acctSummary o.keys[0]! { o.before[0]! with lamports := o.feePayerLamports }]
-      let nonce := match o.nonce with
-        | some n =>
-          let b := o.before[n.index]!
-          #[acctSummary o.keys[n.index]!
-            { b with data := n.advancedData
-                     lamports := if n.index = 0 then o.feePayerLamports else b.lamports }]
-        | none => #[]
-      payer ++ nonce
-    else #[]
-  if gotRb ≠ expRb.map expSummary then
-    errs := errs.push s!"rollback accounts differ: got {gotRb.map (·.2.1)}, expected {(expRb.map expSummary).map (·.2.1)}"
+  if got.rollback ≠ expRb.map expSummary then
+    errs := errs.push s!"rollback accounts differ: got {got.rollback.map (·.2.lamports)}, expected {expRb.map (·.nat 2)}"
   return errs
 
 end Svm.Harness.TxnTest

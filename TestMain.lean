@@ -3,6 +3,7 @@ import Svm.Test.AccountAliases
 import Svm.Test.Ed25519
 import Svm.Test.EpochStake
 import Svm.Test.BlockCapture
+import Svm.Test.Observable
 import Svm.Test.EpochChain
 import Svm.Test.Gap
 import Svm.Test.SipHash
@@ -24,6 +25,7 @@ def tests : List (String × IO Unit) :=
    ("Ed25519", Ed25519.run),
    ("EpochStake", EpochStake.run),
    ("BlockCapture", BlockCapture.run),
+   ("Observable", Observable.run),
    ("EpochChain.epoch", EpochChain.run "epoch"),
    ("EpochChain.resume", EpochChain.run "resume"),
    ("Gap", Gap.run),
