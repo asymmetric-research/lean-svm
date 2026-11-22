@@ -23,6 +23,7 @@ import Svm.Proof.Lib.Instructions
 import Svm.Proof.Lib.SysvarCache
 import Svm.Proof.Lib.Sysvars
 import Svm.Proof.Lib.VoteState
+import Svm.Proof.Lib.Wire
 import Svm.Proof.Nonce
 import Svm.Proof.ProgramAccounts
 import Svm.Proof.TransactionView

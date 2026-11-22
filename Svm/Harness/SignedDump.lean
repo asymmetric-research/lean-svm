@@ -70,8 +70,8 @@ def recover (ctx : ByteArray) : Except String ByteArray := do
     let sigs := m.bytesAll 4
     let ss := sigs.foldl (· ++ ·) ByteArray.empty
     let raw := if tx.version = .v1 then tx.messageBytes ++ ss else
-      Wire.short sigs.size ++ ss ++ tx.messageBytes
-    bytes := bytes ++ Wire.le 2 raw.size ++ raw
+      Bincode.Codec.compactU16.enc sigs.size ++ ss ++ tx.messageBytes
+    bytes := bytes ++ Bytes.le 2 raw.size ++ raw
   let _ ← checkPackets bytes msgs
   return bytes
 

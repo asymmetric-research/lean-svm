@@ -85,6 +85,14 @@ def u128 : Codec Nat := uint 16
 /-- A two's complement `i64`. -/
 def i64 : Codec Int64 := u64.map (fun n => (UInt64.ofNat n).toInt64) (·.toUInt64.toNat)
 
+/-- No bytes, read as `x`. -/
+@[inline] def const (x : α) : Codec α := ⟨fun _ => .empty, fun r => some (x, r)⟩
+
+/-- A value that is there exactly when `present`, as a flag elsewhere says. -/
+@[inline] def when (present : Bool) (c : Codec α) : Codec (Option α) :=
+  ⟨fun | some x => c.enc x | none => .empty,
+   fun r => if present then (c.dec r).map fun w => (some w.1, w.2) else some (none, r)⟩
+
 /-- A discriminant that must be `n`: a view of one variant of an enum. -/
 @[inline] def tag (c : Codec Nat) (n : Nat) : Codec Unit := (c.filter (· == n)).map (fun _ => ()) fun () => n
 
@@ -117,8 +125,19 @@ decreasing_by omega
 /-- A LEB128 `u64`. -/
 def varint : Codec Nat := ⟨leb128, Rd.varint⟩
 
-/-- The transaction format's compact `u16`: LEB128 in at most three bytes. -/
-def compactU16 : Codec Nat := ⟨leb128, Rd.compactU16⟩
+/-- The transaction format's compact `u16`: seven bits per byte, low bits
+first, in at most three bytes. -/
+def compactU16 : Codec Nat where
+  enc n :=
+    if n < 128 then Bytes.le 1 n
+    else if n < 16384 then Bytes.le 1 (n ||| 128) ++ Bytes.le 1 (n >>> 7)
+    else Bytes.le 1 (n ||| 128) ++ Bytes.le 1 ((n >>> 7) ||| 128) ++ Bytes.le 1 (n >>> 14)
+  dec := Rd.compactU16
+
+/-- A `short_vec`: its compact-`u16` length, at most `max`, then the values. -/
+@[inline] def shortVec (max : Nat) (c : Codec α) : Codec (Array α) :=
+  ⟨fun xs => compactU16.enc xs.size ++ (many xs.size c).enc xs,
+   fun r => (compactU16.dec r).bind fun w => if w.1 > max then none else Rd.many c.dec w.1 w.2⟩
 
 /-! ## Enums -/
 
