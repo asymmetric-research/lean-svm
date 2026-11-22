@@ -107,23 +107,21 @@ def towerUpdateCodec : Codec TowerUpdate := record do
   let timestamp ← field (·.timestamp) timestampCodec
   return { lockouts, root, hash, timestamp }
 
-/-- Lockouts stored as slot offsets from the previous lockout (or the
-root); the sums must fit in a `u64`. -/
-def readOffsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVote × Rd)
-  | 0, _, acc, r => some (acc, r)
-  | n + 1, slot, acc, r => do
-    let (off, r) ← r.varint
-    let (confirmations, r) ← r.u8
-    let slot := slot + off
-    if slot ≥ 2 ^ 64 then none
-    readOffsets n slot (acc.push { latency := 0, slot, confirmations }) r
+/-- Lockouts from slot offsets: each slot is the one before it (the first,
+`base`) plus its offset. -/
+def lockoutsOf (base : Nat) (offs : Array (Nat × Nat)) : Array LandedVote :=
+  (offs.foldl (init := (#[], base)) fun (ls, prev) (off, confirmations) =>
+    (ls.push { latency := 0, slot := prev + off, confirmations }, prev + off)).1
+
+/-- The slot offsets of lockouts, from `base`. -/
+def offsetsOf (base : Nat) (ls : Array LandedVote) : Array (Nat × Nat) :=
+  (ls.foldl (init := (#[], base)) fun (os, prev) l => (os.push (l.slot - prev, l.confirmations), l.slot)).1
 
 /-- `n` lockouts, each a LEB128 slot offset from the one before (the first
-from `base`) and a one-byte confirmation count. -/
-def offsetsCodec (base n : Nat) : Codec (Array LandedVote) where
-  enc ls := (ls.foldl (init := (ByteArray.empty, base)) fun (b, prev) l =>
-    (b ++ varint.enc (l.slot - prev) ++ u8.enc l.confirmations, l.slot)).1
-  dec := readOffsets n base #[]
+from `base`) and a one-byte confirmation count.  Every slot must fit in a `u64`. -/
+def offsetsCodec (base n : Nat) : Codec (Array LandedVote) :=
+  ((many n (varint.prod u8)).filter fun offs => (lockoutsOf base offs).all (·.slot < 2 ^ 64)).map
+    (lockoutsOf base) (offsetsOf base)
 
 /-- The compact encoding shared by `CompactUpdateVoteState` and `TowerSync`:
 a root of `u64::MAX` means no root, and the lockouts are counted with a

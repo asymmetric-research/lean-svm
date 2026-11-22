@@ -8,8 +8,7 @@ import Svm.Spec.Txn.ComputeBudget
 
 The codec-built instruction decoders (and the system encoder), restated as
 they were written out by hand before codecs (`Hand`).  The LEB128 reader and
-the vote program's offset reader moved unchanged into `Rd.varint` and
-`Vote.readOffsets`, so the hand-written vote decoder refers to them.
+the vote program's offset reader are `Rd.varint` and `readOffsets`.
 -/
 
 namespace Svm.Hand
@@ -145,6 +144,17 @@ def towerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
   let (hash, r) ← r.take 32
   let (ts, r) ← r.optU64
   return ({ lockouts, root, hash, timestamp := ts }, r)
+
+/-- Lockouts stored as slot offsets from the previous lockout (or the
+root); the sums must fit in a `u64`. -/
+def readOffsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVote × Rd)
+  | 0, _, acc, r => some (acc, r)
+  | n + 1, slot, acc, r => do
+    let (off, r) ← r.varint
+    let (confirmations, r) ← r.u8
+    let slot := slot + off
+    if slot ≥ 2 ^ 64 then none
+    readOffsets n slot (acc.push { latency := 0, slot, confirmations }) r
 
 def compactTowerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
   let (rawRoot, r) ← r.u64
@@ -331,10 +341,94 @@ theorem towerUpdate_dec : towerUpdateCodec.dec = Hand.Vote.towerUpdate := by
     timestampCodec, option_u64_dec, bytes_dec, Hand.Vote.towerUpdate, Option.bind_eq_bind, Option.pure_def]
   rfl
 
+/-- `n + 1` items: the first, then `n` more. -/
+theorem many_front (f : Rd → Option (α × Rd)) : ∀ (n : Nat) (r : Rd),
+    Rd.many f (n + 1) r = (f r).bind fun w => (Rd.many f n w.2).map fun w' => (#[w.1] ++ w'.1, w'.2)
+  | 0, r => by
+    simp only [Rd.many, Option.bind_eq_bind, Option.bind_some, Option.map_some]
+    cases f r <;> simp
+  | n + 1, r => by
+    rw [Rd.many, many_front f n r]
+    simp only [Option.bind_eq_bind, Option.bind_assoc]
+    cases f r with
+    | none => rfl
+    | some w =>
+      simp only [Option.bind_some, Rd.many, Option.bind_eq_bind, Option.bind_map, Option.map_bind]
+      congr 1; funext w'
+      simp only [Function.comp_apply]
+      cases f w'.2 with
+      | none => rfl
+      | some y => simp only [Option.bind_some, Option.map_some, Option.pure_def, Array.append_push]
+
+private theorem lockouts_acc (l : List (Nat × Nat)) (acc : Array LandedVote) (p : Nat) :
+    (l.foldl (fun (s : Array LandedVote × Nat) x => (s.1.push ⟨0, s.2 + x.1, x.2⟩, s.2 + x.1)) (acc, p)).1 =
+      acc ++ (l.foldl (fun (s : Array LandedVote × Nat) x => (s.1.push ⟨0, s.2 + x.1, x.2⟩, s.2 + x.1)) (#[], p)).1 := by
+  induction l generalizing acc p with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    rw [ih, ih (#[].push _)]
+    simp
+
+private theorem lockoutsOf_toList (base : Nat) (offs : Array (Nat × Nat)) : lockoutsOf base offs =
+    (offs.toList.foldl (fun (s : Array LandedVote × Nat) x => (s.1.push ⟨0, s.2 + x.1, x.2⟩, s.2 + x.1)) (#[], base)).1 := by
+  rw [lockoutsOf, ← Array.foldl_toList]
+
+theorem lockoutsOf_front (base off c : Nat) (rest : Array (Nat × Nat)) :
+    lockoutsOf base (#[(off, c)] ++ rest) = #[⟨0, base + off, c⟩] ++ lockoutsOf (base + off) rest := by
+  rw [lockoutsOf_toList, lockoutsOf_toList, Array.toList_append,
+    show (#[(off, c)] : Array (Nat × Nat)).toList = [(off, c)] from rfl]
+  simp only [List.foldl_append, List.foldl_cons, List.foldl_nil]
+  rw [lockouts_acc]
+  rfl
+
+/-- The hand-written reader reads every offset first and then checks the slots. -/
+theorem readOffsets_eq (base n : Nat) (acc : Array LandedVote) (r : Rd) : Hand.Vote.readOffsets n base acc r =
+      ((many n (varint.prod u8)).dec r).bind fun w =>
+        if (lockoutsOf base w.1).all (·.slot < 2 ^ 64) then some (acc ++ lockoutsOf base w.1, w.2) else none := by
+  induction n generalizing base acc r with
+  | zero => simp [Hand.Vote.readOffsets, many, Rd.many, lockoutsOf]
+  | succ n ih =>
+    show _ = ((Rd.many (varint.prod u8).dec (n + 1) r).bind _)
+    rw [many_front, Hand.Vote.readOffsets]
+    simp only [prod_dec, show varint.dec = Rd.varint from rfl, show u8.dec = Rd.u8 from rfl, Option.bind_eq_bind,
+      Option.bind_assoc]
+    cases Rd.varint r with
+    | none => rfl
+    | some w1 =>
+      simp only [Option.bind_some]
+      cases w1.2.u8 with
+      | none => rfl
+      | some w2 =>
+        simp only [Option.bind_some, Option.bind_map, Function.comp_def, lockoutsOf_front, Array.all_append]
+        have one : ∀ (x : LandedVote), (#[x].all fun l => decide (l.slot < 2 ^ 64)) = decide (x.slot < 2 ^ 64) :=
+          fun x => by simp
+        simp only [one]
+        by_cases hs : base + w1.1 ≥ 2 ^ 64
+        · simp only [hs, ite_true, Option.bind_none, show decide (base + w1.1 < 2 ^ 64) = false by simp; omega,
+            Bool.false_and, Bool.false_eq_true, ite_false]
+          cases Rd.many (varint.prod u8).dec n w2.2 <;> rfl
+        · simp only [hs, ite_false]
+          rw [ih]
+          simp only [show (many n (varint.prod u8)).dec = Rd.many (varint.prod u8).dec n from rfl,
+            show decide (base + w1.1 < 2 ^ 64) = true by simp; omega, Bool.true_and]
+          congr 1; funext w
+          simp only [Array.push_eq_append, Array.append_assoc]
+
+/-- The offsets codec reads what the hand-written offset reader reads. -/
+theorem offsetsCodec_dec (base n : Nat) : (offsetsCodec base n).dec = Hand.Vote.readOffsets n base #[] := by
+  funext r
+  rw [readOffsets_eq]
+  simp only [offsetsCodec, map_dec, filter_dec, Option.map_bind]
+  congr 1; funext w
+  simp only [Function.comp_apply]
+  split <;> simp
+
 theorem compactTowerUpdate_dec : compactTowerUpdateCodec.dec = Hand.Vote.compactTowerUpdate := by
   funext r
   simp only [compactTowerUpdateCodec, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, map_dec,
-    filter_dec, timestampCodec, option_u64_dec, bytes_dec, Hand.Vote.compactTowerUpdate, Option.bind_eq_bind,
+    filter_dec, timestampCodec, option_u64_dec, bytes_dec, offsetsCodec_dec, Hand.Vote.compactTowerUpdate,
+    Option.bind_eq_bind,
     Option.bind_assoc, Option.bind_some, Option.bind_map, Option.pure_def, Function.comp_def, Option.ite_bind,
     Option.bind_none, decide_eq_true_eq, gt_iff_lt, show ∀ n : Nat, (n > 616) = ¬ (n ≤ 616) from
       fun n => propext Nat.not_le.symm, ite_not]

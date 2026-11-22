@@ -351,7 +351,7 @@ theorem sigs_dec (n : Nat) : (many n (bytes 64)).dec = Hand.Wire.seqN n (Hand.Wi
 
 theorem parse_eq (raw : ByteArray) : parse raw = Hand.Wire.parse raw := by
   unfold parse Hand.Wire.parse
-  simp only [readV1_eq, readOld_eq, sigs_dec, Option.bind_eq_bind, Option.pure_def]
+  simp only [readV1_eq, readOld_eq, sigs_dec, u8_dec, Option.bind_eq_bind, Option.pure_def]
   cases (⟨raw, 0⟩ : Rd).u8 with
   | none => rfl
   | some w =>

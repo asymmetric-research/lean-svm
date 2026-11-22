@@ -17,10 +17,10 @@ structure Signed where
   signatures : Array ByteArray
 
 def parse (raw : ByteArray) : Option Signed := do
-  let (first, r) ← (⟨raw, 0⟩ : Rd).u8
+  let (first, r) ← Codec.u8.dec ⟨raw, 0⟩
   let v1 := first == 129
   guard (raw.size ≤ (if v1 then txnMtu else txnMtuV0))
-  let (n, r) ← if v1 then r.u8 else pure (first, r)
+  let (n, r) ← if v1 then Codec.u8.dec r else pure (first, r)
   guard (1 ≤ n ∧ n ≤ 12)
   let sigs := (Codec.many n (Codec.bytes 64)).dec
   let (signed, endPos) ← if v1 then do
