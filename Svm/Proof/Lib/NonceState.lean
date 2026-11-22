@@ -29,23 +29,22 @@ theorem take_some {r r' : Rd} {n : Nat} {x : ByteArray} (h : r.take n = some (x,
   · simp only [Option.some.injEq, Prod.mk.injEq] at h
     exact ⟨by omega, h.1.symm, h.2.symm⟩
 
+theorem uint_some {r r' : Rd} {n v : Nat} (h : r.uint n = some (v, r')) :
+    r.pos + n ≤ r.b.size ∧ v = loadLE r.b r.pos n ∧ r' = { b := r.b, pos := r.pos + n } := by
+  unfold uint at h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    exact ⟨by omega, h.1.symm, h.2.symm⟩
+
 theorem u32_some {r r' : Rd} {v : Nat} (h : r.u32 = some (v, r')) :
-    r.pos + 4 ≤ r.b.size ∧ v = loadLE r.b r.pos 4 ∧ r' = { b := r.b, pos := r.pos + 4 } := by
-  unfold u32 at h
-  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-  obtain ⟨⟨x, r1⟩, ht, hv, hr⟩ := h
-  obtain ⟨hb, hx, hr1⟩ := take_some ht
-  refine ⟨hb, ?_, by rw [← hr, hr1]⟩
-  rw [← hv, hx, loadLE_extract _ _ _ _ _ (by simp [ByteArray.size_extract]; omega)]
-  simp
+    r.pos + 4 ≤ r.b.size ∧ v = loadLE r.b r.pos 4 ∧ r' = { b := r.b, pos := r.pos + 4 } :=
+  uint_some h
 
 theorem u64_some {r r' : Rd} {v : Nat} (h : r.u64 = some (v, r')) :
-    r.pos + 8 ≤ r.b.size ∧ r' = { b := r.b, pos := r.pos + 8 } := by
-  unfold u64 at h
-  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-  obtain ⟨⟨x, r1⟩, ht, _, hr⟩ := h
-  obtain ⟨hb, _, hr1⟩ := take_some ht
-  exact ⟨hb, by rw [← hr, hr1]⟩
+    r.pos + 8 ≤ r.b.size ∧ r' = { b := r.b, pos := r.pos + 8 } :=
+  let ⟨hb, _, hr⟩ := uint_some h
+  ⟨hb, hr⟩
 
 theorem key_some {r r' : Rd} {k : Pubkey} (h : r.key = some (k, r')) :
     r.pos + 32 ≤ r.b.size ∧ r' = { b := r.b, pos := r.pos + 32 } := by

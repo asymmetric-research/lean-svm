@@ -1,4 +1,4 @@
-import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Codec
 
 /-! Epoch/slot conversions from Firedancer `fd_sysvar_epoch_schedule.{c,h}`. -/
 namespace Svm
@@ -16,22 +16,29 @@ namespace EpochSchedule
 def minSlotsPerEpoch : Nat := 32
 def byteSize := 33
 
-def valid (data : ByteArray) : Bool := data.size ≥ byteSize && (data.get! 16).toNat ≤ 1
+open Bincode Codec in
+/-- The fields in order, the warmup flag written with `flag`. -/
+def layout (flag : Codec Bool) : Codec EpochSchedule := record do
+  let slotsPerEpoch ← field (·.slotsPerEpoch) u64
+  let leaderScheduleSlotOffset ← field (·.leaderScheduleSlotOffset) u64
+  let warmup ← field (·.warmup) flag
+  let firstNormalEpoch ← field (·.firstNormalEpoch) u64
+  let firstNormalSlot ← field (·.firstNormalSlot) u64
+  return { slotsPerEpoch, leaderScheduleSlotOffset, warmup, firstNormalEpoch, firstNormalSlot }
 
-def decode (data : ByteArray) : Option EpochSchedule := do
-  guard (valid data)
-  return { slotsPerEpoch := loadLE data 0 8, leaderScheduleSlotOffset := loadLE data 8 8
-           warmup := data.get! 16 == 1, firstNormalEpoch := loadLE data 17 8
-           firstNormalSlot := loadLE data 25 8 }
+open Bincode Codec in
+/-- bincode `EpochSchedule`: the warmup flag is a one-byte `bool`. -/
+def codec : Codec EpochSchedule := layout bool
 
-private def encodeWithFlagWidth (s : EpochSchedule) (width : Nat) : ByteArray :=
-  Bytes.le 8 s.slotsPerEpoch ++ Bytes.le 8 s.leaderScheduleSlotOffset ++
-    Bytes.le width (if s.warmup then 1 else 0) ++ Bytes.le 8 s.firstNormalEpoch ++ Bytes.le 8 s.firstNormalSlot
+open Bincode Codec in
+/-- The struct the syscall writes (repr(C)): the flag is padded to eight bytes. -/
+def vmCodec : Codec EpochSchedule := layout (u64.map (· == 1) fun b => if b then 1 else 0)
 
-def encode (s : EpochSchedule) := encodeWithFlagWidth s 1
+def decode (data : ByteArray) : Option EpochSchedule := codec.decode data
 
-/-- The syscall's repr(C) struct pads the one-byte warmup flag to eight bytes. -/
-def encodeVm (s : EpochSchedule) := encodeWithFlagWidth s 8
+def encode (s : EpochSchedule) : ByteArray := codec.enc s
+
+def encodeVm (s : EpochSchedule) : ByteArray := vmCodec.enc s
 
 /-- Firedancer `fd_slot_to_epoch`: warmup epochs double in length, starting at 32 slots. -/
 def epochOf (schedule : EpochSchedule) (slot : Nat) : Nat :=

@@ -1,5 +1,6 @@
 import Svm.Spec.Txn.Message
 import Svm.Spec.Txn.Error
+import Svm.Spec.Codec
 
 /-!
 # Compute budget and fees
@@ -45,15 +46,16 @@ inductive ComputeBudgetInstr where
   | setComputeUnitPrice (microLamports : Nat)
   | setLoadedAccountsDataSizeLimit (bytes : Nat)
 
-def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr :=
-  if d.size < 1 then none
-  else match (d.get! 0).toNat with
-    | 0 => if d.size < 9 then none else some .requestUnitsDeprecated
-    | 1 => if d.size < 5 then none else some (.requestHeapFrame (loadLE d 1 4))
-    | 2 => if d.size < 5 then none else some (.setComputeUnitLimit (loadLE d 1 4))
-    | 3 => if d.size < 9 then none else some (.setComputeUnitPrice (loadLE d 1 8))
-    | 4 => if d.size < 5 then none else some (.setLoadedAccountsDataSizeLimit (loadLE d 1 4))
-    | _ => none
+open Bincode Codec in
+/-- borsh `ComputeBudgetInstruction`: a one-byte tag, then the fields. -/
+def ComputeBudgetInstr.codec : Codec ComputeBudgetInstr := variants u8 [
+  ⟨0, skip 8, fun () => .requestUnitsDeprecated, fun | .requestUnitsDeprecated => some () | _ => none⟩,
+  ⟨1, u32, .requestHeapFrame, fun | .requestHeapFrame n => some n | _ => none⟩,
+  ⟨2, u32, .setComputeUnitLimit, fun | .setComputeUnitLimit n => some n | _ => none⟩,
+  ⟨3, u64, .setComputeUnitPrice, fun | .setComputeUnitPrice n => some n | _ => none⟩,
+  ⟨4, u32, .setLoadedAccountsDataSizeLimit, fun | .setLoadedAccountsDataSizeLimit n => some n | _ => none⟩]
+
+def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr := ComputeBudgetInstr.codec.decode d
 
 /-- SIMD-0170: programs whose instructions get the small default compute allowance
 (Firedancer `get_program_kind` = builtin): the builtins that will not move

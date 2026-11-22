@@ -59,79 +59,39 @@ inductive Instruction where
   | upgradeNonceAccount
   | createAccountAllowPrefund (lamports space : Nat) (owner : Pubkey)
 
-/-- Bincode `SystemInstruction`, also used by the loader's native CPI. -/
-def Instruction.encode (ix : Instruction) : ByteArray :=
-  let tag := Bytes.le 4
-  let word := Bytes.le 8
-  let str := fun (s : ByteArray) => word s.size ++ s
-  match ix with
-  | .createAccount l n k => tag 0 ++ word l ++ word n ++ k.bytes
-  | .assign k => tag 1 ++ k.bytes
-  | .transfer l => tag 2 ++ word l
-  | .createAccountWithSeed b s l n k => tag 3 ++ b.bytes ++ str s ++ word l ++ word n ++ k.bytes
-  | .advanceNonceAccount => tag 4
-  | .withdrawNonceAccount l => tag 5 ++ word l
-  | .initializeNonceAccount k => tag 6 ++ k.bytes
-  | .authorizeNonceAccount k => tag 7 ++ k.bytes
-  | .allocate n => tag 8 ++ word n
-  | .allocateWithSeed b s n k => tag 9 ++ b.bytes ++ str s ++ word n ++ k.bytes
-  | .assignWithSeed b s k => tag 10 ++ b.bytes ++ str s ++ k.bytes
-  | .transferWithSeed l s k => tag 11 ++ word l ++ str s ++ k.bytes
-  | .upgradeNonceAccount => tag 12
-  | .createAccountAllowPrefund l n k => tag 13 ++ word l ++ word n ++ k.bytes
+open Bincode Codec in
+/-- bincode `SystemInstruction`: a `u32` tag, then the fields of the variant. -/
+def Instruction.codec : Codec Instruction := variants u32 [
+  ⟨0, u64.prod (u64.prod key), fun (l, n, k) => .createAccount l n k,
+    fun | .createAccount l n k => some (l, n, k) | _ => none⟩,
+  ⟨1, key, .assign, fun | .assign k => some k | _ => none⟩,
+  ⟨2, u64, .transfer, fun | .transfer l => some l | _ => none⟩,
+  ⟨3, key.prod (str.prod (u64.prod (u64.prod key))), fun (b, s, l, n, k) => .createAccountWithSeed b s l n k,
+    fun | .createAccountWithSeed b s l n k => some (b, s, l, n, k) | _ => none⟩,
+  ⟨4, unit, fun () => .advanceNonceAccount, fun | .advanceNonceAccount => some () | _ => none⟩,
+  ⟨5, u64, .withdrawNonceAccount, fun | .withdrawNonceAccount l => some l | _ => none⟩,
+  ⟨6, key, .initializeNonceAccount, fun | .initializeNonceAccount k => some k | _ => none⟩,
+  ⟨7, key, .authorizeNonceAccount, fun | .authorizeNonceAccount k => some k | _ => none⟩,
+  ⟨8, u64, .allocate, fun | .allocate n => some n | _ => none⟩,
+  ⟨9, key.prod (str.prod (u64.prod key)), fun (b, s, n, k) => .allocateWithSeed b s n k,
+    fun | .allocateWithSeed b s n k => some (b, s, n, k) | _ => none⟩,
+  ⟨10, key.prod (str.prod key), fun (b, s, k) => .assignWithSeed b s k,
+    fun | .assignWithSeed b s k => some (b, s, k) | _ => none⟩,
+  ⟨11, u64.prod (str.prod key), fun (l, s, k) => .transferWithSeed l s k,
+    fun | .transferWithSeed l s k => some (l, s, k) | _ => none⟩,
+  ⟨12, unit, fun () => .upgradeNonceAccount, fun | .upgradeNonceAccount => some () | _ => none⟩,
+  ⟨13, u64.prod (u64.prod key), fun (l, n, k) => .createAccountAllowPrefund l n k,
+    fun | .createAccountAllowPrefund l n k => some (l, n, k) | _ => none⟩]
+
+/-- The instruction's bytes, as the loader's native CPI writes them. -/
+def Instruction.encode (ix : Instruction) : ByteArray := Instruction.codec.enc ix
 
 /-- `PACKET_DATA_SIZE`: only this prefix of the data is decoded. -/
 def packetDataSize : Nat := 1232
 
-/-- A System instruction is a little-endian `u32` tag followed by the fields
-of its variant. Only the first `packetDataSize` bytes are available to the
-decoder; bytes after the last field are ignored. -/
-def decode (data : ByteArray) : Option Instruction := do
-  let r : Bincode.Rd := { b := data.extract 0 packetDataSize }
-  let (tag, r) ← r.u32
-  match tag with
-  | 0 =>
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccount lamports space owner
-  | 1 => let (owner, _) ← r.key; return .assign owner
-  | 2 => let (l, _) ← r.u64; return .transfer l
-  | 3 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccountWithSeed base seed lamports space owner
-  | 4 => return .advanceNonceAccount
-  | 5 => let (l, _) ← r.u64; return .withdrawNonceAccount l
-  | 6 => let (k, _) ← r.key; return .initializeNonceAccount k
-  | 7 => let (k, _) ← r.key; return .authorizeNonceAccount k
-  | 8 => let (s, _) ← r.u64; return .allocate s
-  | 9 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .allocateWithSeed base seed space owner
-  | 10 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (owner, _) ← r.key
-    return .assignWithSeed base seed owner
-  | 11 =>
-    let (lamports, r) ← r.u64
-    let (seed, r) ← r.str
-    let (owner, _) ← r.key
-    return .transferWithSeed lamports seed owner
-  | 12 => return .upgradeNonceAccount
-  | 13 =>
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccountAllowPrefund lamports space owner
-  | _ => none
+/-- Only the first `packetDataSize` bytes are available to the decoder;
+bytes after the last field are ignored. -/
+def decode (data : ByteArray) : Option Instruction := Instruction.codec.decode (data.extract 0 packetDataSize)
 
 /-- `SystemError` codes, returned as custom errors. -/
 def errAccountAlreadyInUse : U32 := 0

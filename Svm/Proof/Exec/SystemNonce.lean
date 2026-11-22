@@ -1,4 +1,5 @@
 import Svm.Proof.Exec.System
+import Svm.Proof.Lib.Instructions
 
 /-!
 # What a successful `AdvanceNonceAccount` leaves
@@ -53,17 +54,17 @@ theorem advanceNonce_ok (env : Env) {s : TxnCtx × InstrInfo} {Q : TxnCtx × Ins
 /-- The instruction data of a nonce advance. -/
 theorem decode_advance {data : ByteArray} (hsz : 4 ≤ data.size) (htag : loadLE data 0 4 = 4) :
     decode data = some .advanceNonceAccount := by
-  unfold decode
+  rw [decode_eq]
+  unfold Hand.systemDecode
   have hp : 4 ≤ packetDataSize := by decide
   have hsz' : 4 ≤ (data.extract 0 packetDataSize).size := by
     rw [ByteArray.size_extract]; omega
   have h1 : ({ b := data.extract 0 packetDataSize } : Rd).u32
       = some (4, { b := data.extract 0 packetDataSize, pos := 4 }) := by
-    unfold Rd.u32 Rd.take
+    unfold Rd.u32 Rd.uint
     have : ¬ (0 + 4 > (data.extract 0 packetDataSize).size) := by omega
-    simp only [this, ite_false, Option.map_some, Nat.zero_add]
-    rw [loadLE_extract _ _ _ _ _ (by simp only [ByteArray.size_extract] at hsz' ⊢; omega),
-      loadLE_extract _ _ _ _ _ (by omega)]
+    simp only [this, ite_false, Nat.zero_add]
+    rw [loadLE_extract _ _ _ _ _ (by omega)]
     simp [htag]
   simp only [bind, h1, Option.bind_some, pure]
 

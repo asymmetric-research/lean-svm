@@ -46,12 +46,6 @@ inductive CommissionKind where
   | blockRevenue
   deriving DecidableEq
 
-/-- The `u32` discriminant: 0 or 1. -/
-def CommissionKind.decode : Nat → Option CommissionKind
-  | 0 => some .inflationRewards
-  | 1 => some .blockRevenue
-  | _ => none
-
 /-- A proposed tower: `VoteStateUpdate` and `TowerSync`, in either
 encoding. -/
 structure TowerUpdate where
@@ -82,155 +76,105 @@ inductive Instruction where
   | depositDelegatorRewards
   | updateLocation
 
-namespace Dec
+/-! ## Instruction layout -/
+
+section
+open Codec
+
+/-- `VoteAuthorize`: the BLS variant carries the key and its proof of possession. -/
+def authorizeCodec : Codec Authorize := variants u32 [
+  ⟨0, unit, fun () => .voter, fun | .voter => some () | _ => none⟩,
+  ⟨1, unit, fun () => .withdrawer, fun | .withdrawer => some () | _ => none⟩,
+  ⟨2, (bytes blsPubkeySize).prod (bytes blsProofSize), fun (pk, proof) => .voterWithBls pk proof,
+    fun | .voterWithBls pk proof => some (pk, proof) | _ => none⟩]
+
+/-- `CommissionKind`: a `u32` discriminant. -/
+def commissionKindCodec : Codec CommissionKind := variants u32 [
+  ⟨0, unit, fun () => .inflationRewards, fun | .inflationRewards => some () | _ => none⟩,
+  ⟨1, unit, fun () => .blockRevenue, fun | .blockRevenue => some () | _ => none⟩]
 
 /-- `Option<i64>`, kept as the raw `u64`. -/
-def timestamp (r : Rd) : Option (Option Nat × Rd) := r.optU64
-
-def authorize (r : Rd) : Option (Authorize × Rd) := do
-  let (kind, r) ← r.u32
-  match kind with
-  | 0 => return (.voter, r)
-  | 1 => return (.withdrawer, r)
-  | 2 =>
-    let (pk, r) ← r.take blsPubkeySize
-    let (proof, r) ← r.take blsProofSize
-    return (.voterWithBls pk proof, r)
-  | _ => none
-
-/-- The compact `u16` of the transaction wire format; non-minimal
-encodings are rejected (Firedancer `fd_cu16_dec`). -/
-abbrev compactU16 := Rd.compactU16
-
-/-- A LEB128 `u64` of at most ten bytes, without truncated bits or a
-trailing zero byte. -/
-def varint (r : Rd) : Option (Nat × Rd) := go 10 r 0 0
-where
-  go : Nat → Rd → Nat → Nat → Option (Nat × Rd)
-    | 0, _, _, _ => none
-    | fuel + 1, r, val, shift => do
-      let (byte, r) ← r.u8
-      let val := (val ||| ((byte &&& 0x7f) <<< shift)) % 2 ^ 64
-      if byte &&& 0x80 == 0 then
-        if val >>> shift != byte then none
-        if byte == 0 && shift != 0 then none
-        return (val, r)
-      else if shift + 7 ≥ 64 then none
-      else go fuel r val (shift + 7)
+def timestampCodec : Codec (Option Nat) := option u64
 
 /-- `Vote`: slots, bank hash, optional timestamp. -/
-def vote (r : Rd) : Option ((Array Nat × ByteArray × Option Nat) × Rd) := do
-  let (slots, r) ← Rd.vec 154 (·.u64) r
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ((slots, hash, ts), r)
-
-def lockout (r : Rd) : Option (LandedVote × Rd) := do
-  let (slot, r) ← r.u64
-  let (confirmations, r) ← r.u32
-  return ({ latency := 0, slot, confirmations }, r)
+def voteCodec : Codec (Array Nat × ByteArray × Option Nat) := (vec 154 u64).prod ((bytes 32).prod timestampCodec)
 
 /-- `VoteStateUpdate`. -/
-def towerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
-  let (lockouts, r) ← Rd.vec 102 lockout r
-  let (root, r) ← r.optU64
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ({ lockouts, root, hash, timestamp := ts }, r)
+def towerUpdateCodec : Codec TowerUpdate := record do
+  let lockouts ← field (·.lockouts) (vec 102 Layout.lockout)
+  let root ← field (·.root) (option u64)
+  let hash ← field (·.hash) (bytes 32)
+  let timestamp ← field (·.timestamp) timestampCodec
+  return { lockouts, root, hash, timestamp }
 
 /-- Lockouts stored as slot offsets from the previous lockout (or the
 root); the sums must fit in a `u64`. -/
-def offsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVote × Rd)
+def readOffsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVote × Rd)
   | 0, _, acc, r => some (acc, r)
   | n + 1, slot, acc, r => do
-    let (off, r) ← varint r
+    let (off, r) ← r.varint
     let (confirmations, r) ← r.u8
     let slot := slot + off
     if slot ≥ 2 ^ 64 then none
-    offsets n slot (acc.push { latency := 0, slot, confirmations }) r
+    readOffsets n slot (acc.push { latency := 0, slot, confirmations }) r
+
+/-- `n` lockouts, each a LEB128 slot offset from the one before (the first
+from `base`) and a one-byte confirmation count. -/
+def offsetsCodec (base n : Nat) : Codec (Array LandedVote) where
+  enc ls := (ls.foldl (init := (ByteArray.empty, base)) fun (b, prev) l =>
+    (b ++ varint.enc (l.slot - prev) ++ u8.enc l.confirmations, l.slot)).1
+  dec := readOffsets n base #[]
 
 /-- The compact encoding shared by `CompactUpdateVoteState` and `TowerSync`:
-a root of `u64::MAX` means no root. -/
-def compactTowerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
-  let (rawRoot, r) ← r.u64
-  let root := if rawRoot = 2 ^ 64 - 1 then none else some rawRoot
-  let (n, r) ← compactU16 r
-  if n > 616 then none
-  let (lockouts, r) ← offsets n (root.getD 0) #[] r
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ({ lockouts, root, hash, timestamp := ts }, r)
+a root of `u64::MAX` means no root, and the lockouts are counted with a
+compact `u16` of at most 616 and stored as offsets. -/
+def compactTowerUpdateCodec : Codec TowerUpdate := record do
+  let root ← field (·.root) (u64.map (fun r => if r = 2 ^ 64 - 1 then none else some r) (·.getD (2 ^ 64 - 1)))
+  let n ← field (·.lockouts.size) (compactU16.filter (· ≤ 616))
+  let lockouts ← field (·.lockouts) (offsetsCodec (root.getD 0) n)
+  let hash ← field (·.hash) (bytes 32)
+  let timestamp ← field (·.timestamp) timestampCodec
+  return { lockouts, root, hash, timestamp }
 
-end Dec
+/-- bincode `VoteInstruction`.  The switch variants and the compact
+`VoteStateUpdate` decode to the same instructions as their plain forms and are
+never written. -/
+def instrCodec : Codec Instruction := variants u32 [
+  ⟨0, key.prod (key.prod (key.prod u8)), fun (n, v, w, c) => .initializeAccount n v w c,
+    fun | .initializeAccount n v w c => some (n, v, w, c) | _ => none⟩,
+  ⟨1, key.prod authorizeCodec, fun (k, a) => .authorize k a, fun | .authorize k a => some (k, a) | _ => none⟩,
+  ⟨2, voteCodec, fun (s, h, t) => .vote s h t, fun | .vote s h t => some (s, h, t) | _ => none⟩,
+  ⟨3, u64, .withdraw, fun | .withdraw l => some l | _ => none⟩,
+  ⟨4, unit, fun () => .updateValidatorIdentity, fun | .updateValidatorIdentity => some () | _ => none⟩,
+  ⟨5, u8, .updateCommission, fun | .updateCommission c => some c | _ => none⟩,
+  ⟨6, voteCodec.prod (skip 32), fun ((s, h, t), ()) => .vote s h t, fun _ => none⟩,
+  ⟨7, authorizeCodec, .authorizeChecked, fun | .authorizeChecked a => some a | _ => none⟩,
+  ⟨8, towerUpdateCodec, .updateVoteState, fun | .updateVoteState u => some u | _ => none⟩,
+  ⟨9, towerUpdateCodec.prod (skip 32), fun (u, ()) => .updateVoteState u, fun _ => none⟩,
+  ⟨10, authorizeCodec.prod (key.prod (str.prod key)), fun (a, o, s, k) => .authorizeWithSeed a o s k,
+    fun | .authorizeWithSeed a o s k => some (a, o, s, k) | _ => none⟩,
+  ⟨11, authorizeCodec.prod (key.prod str), fun (a, o, s) => .authorizeCheckedWithSeed a o s,
+    fun | .authorizeCheckedWithSeed a o s => some (a, o, s) | _ => none⟩,
+  ⟨12, compactTowerUpdateCodec, .updateVoteState, fun _ => none⟩,
+  ⟨13, compactTowerUpdateCodec.prod (skip 32), fun (u, ()) => .updateVoteState u, fun _ => none⟩,
+  -- `TowerSync`: the block id, and the switch proof's hash, are not kept.
+  ⟨14, compactTowerUpdateCodec.prod (skip 32), fun (u, ()) => .towerSync u,
+    fun | .towerSync u => some (u, ()) | _ => none⟩,
+  ⟨15, compactTowerUpdateCodec.prod (skip 64), fun (u, ()) => .towerSync u, fun _ => none⟩,
+  ⟨16, skip (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32), fun () => .initializeAccountV2,
+    fun | .initializeAccountV2 => some () | _ => none⟩,
+  ⟨17, commissionKindCodec, .updateCommissionCollector, fun | .updateCommissionCollector k => some k | _ => none⟩,
+  ⟨18, u16.prod commissionKindCodec, fun (b, k) => .updateCommissionBps b k,
+    fun | .updateCommissionBps b k => some (b, k) | _ => none⟩,
+  ⟨19, skip 8, fun () => .depositDelegatorRewards, fun | .depositDelegatorRewards => some () | _ => none⟩,
+  ⟨20, skip 12, fun () => .updateLocation, fun | .updateLocation => some () | _ => none⟩]
+
+end
 
 /-- Firedancer `fd_vote_instruction_deserialize`: only the first 1232 bytes
 are read, trailing bytes are ignored. -/
-def decodeInstr (data : ByteArray) : Option Instruction := do
-  let r : Rd := { b := data.extract 0 System.packetDataSize }
-  let (tag, r) ← r.u32
-  match tag with
-  | 0 =>
-    let (node, r) ← r.key
-    let (voter, r) ← r.key
-    let (withdrawer, r) ← r.key
-    let (commission, _) ← r.u8
-    return .initializeAccount node voter withdrawer commission
-  | 1 =>
-    let (key, r) ← r.key
-    let (kind, _) ← Dec.authorize r
-    return .authorize key kind
-  | 2 => let ((slots, hash, ts), _) ← Dec.vote r; return .vote slots hash ts
-  | 3 => let (l, _) ← r.u64; return .withdraw l
-  | 4 => return .updateValidatorIdentity
-  | 5 => let (c, _) ← r.u8; return .updateCommission c
-  | 6 =>
-    let ((slots, hash, ts), r) ← Dec.vote r
-    let _ ← r.take 32
-    return .vote slots hash ts
-  | 7 => let (kind, _) ← Dec.authorize r; return .authorizeChecked kind
-  | 8 => let (u, _) ← Dec.towerUpdate r; return .updateVoteState u
-  | 9 =>
-    let (u, r) ← Dec.towerUpdate r
-    let _ ← r.take 32
-    return .updateVoteState u
-  | 10 =>
-    let (kind, r) ← Dec.authorize r
-    let (owner, r) ← r.key
-    let (seed, r) ← r.str
-    let (newAuthority, _) ← r.key
-    return .authorizeWithSeed kind owner seed newAuthority
-  | 11 =>
-    let (kind, r) ← Dec.authorize r
-    let (owner, r) ← r.key
-    let (seed, _) ← r.str
-    return .authorizeCheckedWithSeed kind owner seed
-  | 12 => let (u, _) ← Dec.compactTowerUpdate r; return .updateVoteState u
-  | 13 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let _ ← r.take 32
-    return .updateVoteState u
-  | 14 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let _ ← r.take 32  -- block id
-    return .towerSync u
-  | 15 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let (_, r) ← r.take 32
-    let _ ← r.take 32
-    return .towerSync u
-  | 16 =>
-    let _ ← r.take (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32)
-    return .initializeAccountV2
-  | 17 =>
-    let (kind, _) ← r.u32
-    return .updateCommissionCollector (← CommissionKind.decode kind)
-  | 18 =>
-    let (bps, r) ← r.u16
-    let (kind, _) ← r.u32
-    return .updateCommissionBps bps (← CommissionKind.decode kind)
-  | 19 => let _ ← r.u64; return .depositDelegatorRewards
-  | 20 => let _ ← r.take 12; return .updateLocation
-  | _ => none
+def decodeInstr (data : ByteArray) : Option Instruction :=
+  instrCodec.decode (data.extract 0 System.packetDataSize)
 
 /-! ## Errors -/
 

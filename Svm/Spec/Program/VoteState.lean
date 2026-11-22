@@ -1,4 +1,4 @@
-import Svm.Spec.Bincode
+import Svm.Spec.Codec
 
 /-!
 # Vote account state
@@ -105,109 +105,115 @@ def insertVoter : List (Nat × Pubkey) → Nat → Pubkey → List (Nat × Pubke
     else if epoch = e then (epoch, k) :: rest
     else (e, x) :: insertVoter rest epoch k
 
-/-! ## Decoding -/
+/-! ## Layout -/
 
-namespace Dec
+namespace Layout
+open Codec
 
-/-- A `LandedVote`; V1.14.11 stores bare lockouts, without the latency. -/
-def landedVote (bare : Bool) (r : Rd) : Option (LandedVote × Rd) := do
-  let (latency, r) ← if bare then pure (0, r) else r.u8
-  let (slot, r) ← r.u64
-  let (confirmations, r) ← r.u32
-  return ({ latency, slot, confirmations }, r)
+/-- `LandedVote`: the latency, then the `Lockout` (slot and confirmation count). -/
+def landedVote : Codec LandedVote := record do
+  let latency ← field (·.latency) u8
+  let slot ← field (·.slot) u64
+  let confirmations ← field (·.confirmations) u32
+  return { latency, slot, confirmations }
 
-def voter (r : Rd) : Option ((Nat × Pubkey) × Rd) := do
-  let (epoch, r) ← r.u64
-  let (k, r) ← r.key
-  return ((epoch, k), r)
+/-- A bare `Lockout`, as V1.14.11 stores its votes: the latency reads as 0. -/
+def lockout : Codec LandedVote := record do
+  let slot ← field (·.slot) u64
+  let confirmations ← field (·.confirmations) u32
+  return { latency := 0, slot, confirmations }
 
-def epochCredits (r : Rd) : Option (EpochCredits × Rd) := do
-  let (epoch, r) ← r.u64
-  let (credits, r) ← r.u64
-  let (prevCredits, r) ← r.u64
-  return ({ epoch, credits, prevCredits }, r)
+/-- `AuthorizedVoters`: (epoch, voter) entries, read into an epoch-sorted map. -/
+def voters : Codec (List (Nat × Pubkey)) :=
+  (vec maxAuthorizedVoters (u64.prod key)).map (·.foldl (fun m (e, k) => insertVoter m e k) []) (·.toArray)
 
-/-- The fields every version ends with (V4 has no prior voters). -/
-def tail (bare priorVoters : Bool) (r : Rd) :
-    Option (Array LandedVote × Option Nat × List (Nat × Pubkey) × Array EpochCredits × Nat × Nat) := do
-  let (votes, r) ← Rd.vec maxLockoutHistory (landedVote bare) r
-  let (rootSlot, r) ← r.optU64
-  let (voters, r) ← Rd.vec maxAuthorizedVoters voter r
-  -- Prior voters: a ring of 32 (pubkey, epoch, epoch), its index, and a flag.
-  let r ← if priorVoters then do
-      let (_, r) ← r.take (32 * 48 + 8)
-      let (_, r) ← r.flag
-      pure r
-    else pure r
-  let (credits, r) ← Rd.vec maxEpochCreditsHistory epochCredits r
-  let (tsSlot, r) ← r.u64
-  let (ts, _) ← r.u64
-  return (votes, rootSlot, voters.foldl (fun m (e, k) => insertVoter m e k) [], credits, tsSlot, ts)
+def epochCredits : Codec EpochCredits := record do
+  let epoch ← field (·.epoch) u64
+  let credits ← field (·.credits) u64
+  let prevCredits ← field (·.prevCredits) u64
+  return { epoch, credits, prevCredits }
 
-end Dec
+/-- `prior_voters`: a ring of 32 (voter, start epoch, end epoch), its index
+and its empty flag.  V4 has no prior voters, so the conversion drops them;
+they are written as zeros and an empty ring. -/
+def priorVoters : Codec Unit := ((skip (32 * 48 + 8)).prod bool).map (fun _ => ()) fun () => ((), true)
+
+/-- `VoteState1_14_11` (`bare` lockouts) and `VoteStateV3`, as far as V4 keeps them. -/
+structure Legacy where
+  node : Pubkey
+  withdrawer : Pubkey
+  commission : Nat
+  votes : Array LandedVote
+  rootSlot : Option Nat
+  authorizedVoters : List (Nat × Pubkey)
+  epochCredits : Array EpochCredits
+  lastTimestampSlot : Nat
+  lastTimestamp : Nat
+
+def legacy (bare : Bool) : Codec Legacy := record do
+  let node ← field (·.node) key
+  let withdrawer ← field (·.withdrawer) key
+  let commission ← field (·.commission) u8
+  let votes ← field (·.votes) (vec maxLockoutHistory (if bare then lockout else landedVote))
+  let rootSlot ← field (·.rootSlot) (option u64)
+  let authorizedVoters ← field (·.authorizedVoters) voters
+  field (fun _ => ()) priorVoters
+  let epochCredits ← field (·.epochCredits) (vec maxEpochCreditsHistory epochCredits)
+  let lastTimestampSlot ← field (·.lastTimestampSlot) u64
+  let lastTimestamp ← field (·.lastTimestamp) u64
+  return { node, withdrawer, commission, votes, rootSlot, authorizedVoters, epochCredits,
+           lastTimestampSlot, lastTimestamp }
+
+/-- `VoteStateV4`. -/
+def v4 : Codec VoteState := record do
+  let nodePubkey ← field (·.nodePubkey) key
+  let authorizedWithdrawer ← field (·.authorizedWithdrawer) key
+  let inflationRewardsCollector ← field (·.inflationRewardsCollector) key
+  let blockRevenueCollector ← field (·.blockRevenueCollector) key
+  let inflationRewardsCommissionBps ← field (·.inflationRewardsCommissionBps) u16
+  let blockRevenueCommissionBps ← field (·.blockRevenueCommissionBps) u16
+  let pendingDelegatorRewards ← field (·.pendingDelegatorRewards) u64
+  let blsPubkey ← field (·.blsPubkey) (option (bytes blsPubkeySize))
+  let votes ← field (·.votes) (vec maxLockoutHistory landedVote)
+  let rootSlot ← field (·.rootSlot) (option u64)
+  let authorizedVoters ← field (·.authorizedVoters) voters
+  let epochCredits ← field (·.epochCredits) (vec maxEpochCreditsHistory epochCredits)
+  let lastTimestampSlot ← field (·.lastTimestampSlot) u64
+  let lastTimestamp ← field (·.lastTimestamp) u64
+  return { nodePubkey, authorizedWithdrawer, inflationRewardsCollector, blockRevenueCollector,
+           inflationRewardsCommissionBps, blockRevenueCommissionBps, pendingDelegatorRewards, blsPubkey,
+           votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp }
+
+/-- Firedancer `fd_vsv_try_convert_to_v4` for an older state: the vote
+account collects inflation rewards, the node collects block revenue, and
+the whole-percent commission becomes basis points. -/
+def Legacy.toV4 (voteKey : Pubkey) (s : Legacy) : VoteState :=
+  { nodePubkey := s.node, authorizedWithdrawer := s.withdrawer
+    inflationRewardsCollector := voteKey, blockRevenueCollector := s.node
+    inflationRewardsCommissionBps := s.commission * 100
+    blockRevenueCommissionBps := defaultBlockRevenueCommissionBps
+    votes := s.votes, rootSlot := s.rootSlot, authorizedVoters := s.authorizedVoters
+    epochCredits := s.epochCredits, lastTimestampSlot := s.lastTimestampSlot, lastTimestamp := s.lastTimestamp }
+
+end Layout
 
 /-- Firedancer `fd_vote_state_versioned_deserialize` followed by
-`fd_vsv_try_convert_to_v4`: an older state gets the vote account as
-inflation rewards collector, the node as block revenue collector, and
-whole-percent commission.  Trailing bytes are ignored. -/
+`fd_vsv_try_convert_to_v4`.  Trailing bytes are ignored. -/
 def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned := do
   let r : Rd := { b := d }
-  let (kind, r) ← r.u32
+  let (kind, r) ← Codec.u32.dec r
   match kind with
   | 0 => return .uninitialized
   | 1 | 2 =>
-    let (node, r) ← r.key
-    let (withdrawer, r) ← r.key
-    let (commission, r) ← r.u8
-    let (votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp) ←
-      Dec.tail (kind == 1) true r
-    return .legacy
-      { nodePubkey := node, authorizedWithdrawer := withdrawer
-        inflationRewardsCollector := voteKey, blockRevenueCollector := node
-        inflationRewardsCommissionBps := commission * 100
-        blockRevenueCommissionBps := defaultBlockRevenueCommissionBps
-        votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp }
+    let (s, _) ← (Layout.legacy (kind == 1)).dec r
+    return .legacy (s.toV4 voteKey)
   | 3 =>
-    let (node, r) ← r.key
-    let (withdrawer, r) ← r.key
-    let (irc, r) ← r.key
-    let (brc, r) ← r.key
-    let (irBps, r) ← r.u16
-    let (brBps, r) ← r.u16
-    let (pending, r) ← r.u64
-    let (hasBls, r) ← r.flag
-    let (bls, r) ← if hasBls then (r.take blsPubkeySize).map fun (x, r) => (some x, r)
-      else pure (none, r)
-    let (votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp) ←
-      Dec.tail false false r
-    return .current
-      { nodePubkey := node, authorizedWithdrawer := withdrawer
-        inflationRewardsCollector := irc, blockRevenueCollector := brc
-        inflationRewardsCommissionBps := irBps, blockRevenueCommissionBps := brBps
-        pendingDelegatorRewards := pending, blsPubkey := bls
-        votes, rootSlot, authorizedVoters, epochCredits, lastTimestampSlot, lastTimestamp }
+    let (s, _) ← Layout.v4.dec r
+    return .current s
   | 4 => if d.size = stateV5Size then return .v5 else none
   | _ => none
 
-/-! ## Encoding -/
-
-export Bytes (le)
-
 /-- Firedancer `fd_vote_state_versioned_serialize` for V4. -/
-def VoteState.encode (s : VoteState) : ByteArray :=
-  let cat (xs : List ByteArray) : ByteArray := xs.foldl (· ++ ·) ByteArray.empty
-  le 4 3 ++ s.nodePubkey.bytes ++ s.authorizedWithdrawer.bytes
-    ++ s.inflationRewardsCollector.bytes ++ s.blockRevenueCollector.bytes
-    ++ le 2 s.inflationRewardsCommissionBps ++ le 2 s.blockRevenueCommissionBps
-    ++ le 8 s.pendingDelegatorRewards
-    ++ (match s.blsPubkey with | some k => le 1 1 ++ k | none => le 1 0)
-    ++ le 8 s.votes.size
-    ++ cat (s.votes.toList.map fun v => le 1 v.latency ++ le 8 v.slot ++ le 4 v.confirmations)
-    ++ (match s.rootSlot with | some x => le 1 1 ++ le 8 x | none => le 1 0)
-    ++ le 8 s.authorizedVoters.length
-    ++ cat (s.authorizedVoters.map fun (e, k) => le 8 e ++ k.bytes)
-    ++ le 8 s.epochCredits.size
-    ++ cat (s.epochCredits.toList.map fun c => le 8 c.epoch ++ le 8 c.credits ++ le 8 c.prevCredits)
-    ++ le 8 s.lastTimestampSlot ++ le 8 s.lastTimestamp
+def VoteState.encode (s : VoteState) : ByteArray := Codec.u32.enc 3 ++ Layout.v4.enc s
 
 end Svm.Vote

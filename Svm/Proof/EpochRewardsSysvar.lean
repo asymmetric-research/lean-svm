@@ -1,5 +1,5 @@
 import Svm.Spec.SlotBank
-import Svm.Proof.Memory
+import Svm.Proof.Codec
 
 /-! Byte contracts for epoch-reward accounting. State them against the
 original bincode operations, independently of the codec's layout constants. -/
@@ -10,7 +10,16 @@ theorem decode_layout (d : ByteArray) : decode d =
       distributionStartHeight := loadLE d 0 8, partitionCount := loadLE d 8 8
       parentBlockhash := d.extract 16 48, totalPoints := loadLE d 48 16
       totalRewards := loadLE d 64 8, distributedRewards := loadLE d 72 8
-      active := d.get! 80 == 1 } else none) := rfl
+      active := d.get! 80 == 1 } else none) := by
+  open Bincode Codec in
+  simp only [decode, Codec.decode, codec, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec,
+    show u64 = uint 8 from rfl, show u128 = uint 16 from rfl]
+  rw [show ({ b := d } : Bincode.Rd) = { b := d, pos := 0 } from rfl]
+  simp only [Bincode.Codec.uint_dec, Bincode.Codec.bool_dec, Bincode.Codec.bytes_dec, Bincode.Rd.take_eq,
+    Option.ite_none_bind, Option.ite_none_map, Option.bind_some, Option.map_some, Nat.zero_add,
+    UInt8.toNat_beq_one]
+  repeat' split
+  all_goals first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega)
 
 /-- Exactly the old distribution guard, including inactive, malformed and
 short accounts. No condition is imposed on bytes after the flag. -/
@@ -29,44 +38,17 @@ the supplied blockhash has a nonstandard length or the counters truncate. -/
 theorem encode_layout (s : EpochRewardsSysvar) : s.encode =
     SlotBank.le 8 s.distributionStartHeight ++ SlotBank.le 8 s.partitionCount ++ s.parentBlockhash ++
     SlotBank.le 16 s.totalPoints ++ SlotBank.le 8 s.totalRewards ++ SlotBank.le 8 s.distributedRewards ++
-    ByteArray.mk #[if s.active then 1 else 0] := rfl
+    ByteArray.mk #[if s.active then 1 else 0] := by
+  open Bincode Codec in
+  simp only [encode, codec, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc,
+    ByteArray.append_empty, ByteArray.append_assoc]
+  rfl
 
 theorem writeDistributed_layout (d : ByteArray) (n : Nat) :
     writeDistributed d n = storeLE (d.extract 0 81) 72 n 8 := rfl
 
 theorem deactivate_layout (d : ByteArray) :
     deactivate d = (d.extract 0 81).set! 80 0 := rfl
-
-private theorem equal_word_bytes (a b : ByteArray) (i j n : Nat)
-    (h : loadLE a i n = loadLE b j n) (k : Nat) (hk : k < n) :
-    a.get! (i+k) = b.get! (j+k) := by
-  induction n generalizing i j k with
-  | zero => omega
-  | succ n ih =>
-    simp only [loadLE] at h
-    have := (a.get! i).toNat_lt
-    have := (b.get! j).toNat_lt
-    cases k with
-    | zero => simp only [Nat.add_zero]; apply UInt8.toNat_inj.mp; omega
-    | succ k => simpa only [Nat.add_assoc, Nat.add_comm 1 k] using ih (i+1) (j+1) (by omega) k (by omega)
-
-/-- Reading a whole little-endian field and writing it back preserves every byte. -/
-private theorem reencode_field (d : ByteArray) (off n : Nat) (h : off+n ≤ d.size) :
-    SlotBank.le n (loadLE d off n) = d.extract off (off+n) := by
-  let bytes := SlotBank.le n (loadLE d off n)
-  have left : bytes.size = n := by
-    unfold bytes SlotBank.le
-    rw [storeLE_size]
-    apply Array.size_replicate
-  have right : (d.extract off (off+n)).size = n := by simp [ByteArray.size_extract, Nat.min_eq_left h]
-  have word : loadLE bytes 0 n = loadLE d off n :=
-    loadLE_storeLE_self _ _ _ _ (by simp [Bytes.zeros, ByteArray.size]) (loadLE_lt ..)
-  apply bytes_eq_of_loadLE (left.trans right.symm)
-  intro i hi
-  change i < bytes.size at hi
-  simp only [loadLE, Nat.mul_zero, Nat.add_zero]
-  rw [getByte_extract d off (off+n) i (by omega)]
-  simpa only [Nat.zero_add] using congrArg UInt8.toNat (equal_word_bytes bytes d 0 off n word i (by omega))
 
 /-- An accepted account round-trips byte-for-byte, excluding trailing data.
 This covers inactive accounts as well as active accounts with nonzero points. -/
@@ -90,7 +72,7 @@ theorem encode_of_decode {d : ByteArray} {s : EpochRewardsSysvar} (h : decode d 
     · rw [hz]; rfl
     · rw [ho]; rfl
   rw [encode_layout]
-  simp (disch := omega) only [reencode_field, flag]
+  simp (disch := omega) only [Bytes.le_loadLE, flag]
   simp
 
 /-- A payout writes precisely its u64 and drops any suffix; even the u128

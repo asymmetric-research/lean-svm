@@ -89,7 +89,7 @@ def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run d
         { indexInTxn := i, indexInCaller := i
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
           isSigner := i == c.signerIndex && c.signer } }
-  let env : ExecEnv := { features := features mode, sysvars := { rent := some rent }, epochStakes := .unavailable, slot := 469268065 }
+  let env : ExecEnv := { features := features mode, sysvars := { rentEntry := some ⟨rent, rent.encode⟩ }, epochStakes := .unavailable, slot := 469268065 }
   let o := executeTopLevel env t instr c.cu 0
   let mut errs := #[]
   if let .gap g := o.result then return #[s!"UNMODELLED: {g}"]
@@ -251,7 +251,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz, stack := zeros stackMax,
       heap := zeros 32768, input := sr.inputRegions t instr }
-  let env : ExecEnv := { features := f, sysvars := { rent := some rent }, epochStakes := .unavailable, slot := 469268065 }
+  let env : ExecEnv := { features := f, sysvars := { rentEntry := some ⟨rent, rent.encode⟩ }, epochStakes := .unavailable, slot := 469268065 }
   let mut ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated := false, sysvars := env.sysvars,
       epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }

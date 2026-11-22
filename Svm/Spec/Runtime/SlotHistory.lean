@@ -1,4 +1,4 @@
-import Svm.Spec.Bytes
+import Svm.Spec.Codec
 
 namespace Svm
 
@@ -16,22 +16,19 @@ def maxEntries := 1024 * 1024
 def words := maxEntries / 64
 def byteSize := 25 + 8 * words
 
-def decode (b : ByteArray) : Option SlotHistory := do
-  guard (b.size ≥ 17)
-  let (bits, off) ← match b.get! 0 with
-    | 0 => pure (none, 1)
-    | 1 => do
-      let endBits := 9 + 8 * loadLE b 1 8
-      guard (endBits + 16 ≤ b.size)
-      pure (some (b.extract 9 endBits), endBits)
-    | _ => none
-  return ⟨bits, loadLE b off 8, loadLE b (off+8) 8, b.extract (off+16) b.size⟩
+open Bincode Codec in
+/-- The words of the `BitVec` as bytes, its bit length, the next slot, then
+the account's unused bytes. -/
+def codec : Codec SlotHistory := record do
+  let bits ← field (·.bits) (option (sized u64 8))
+  let bitLength ← field (·.bitLength) u64
+  let nextSlot ← field (·.nextSlot) u64
+  let trailing ← field (·.trailing) rest
+  return { bits, bitLength, nextSlot, trailing }
 
-def encode (s : SlotHistory) : ByteArray :=
-  let head := match s.bits with
-    | none => ByteArray.mk #[0]
-    | some bits => ByteArray.mk #[1] ++ le 8 (bits.size / 8) ++ bits
-  head ++ le 8 s.bitLength ++ le 8 s.nextSlot ++ s.trailing
+def decode (b : ByteArray) : Option SlotHistory := codec.decode b
+
+def encode (s : SlotHistory) : ByteArray := codec.enc s
 
 def fresh : SlotHistory := ⟨some ((zeros (8*words)).set! 0 1), maxEntries, 1, .empty⟩
 

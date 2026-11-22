@@ -1,9 +1,10 @@
-import Svm.Spec.Bytes
+import Svm.Spec.Codec
 
 /-! Bincode sysvar layouts. Counted arrays retain their unused suffix:
 `sol_get_sysvar` exposes the actual cached bytes, including padding. -/
 namespace Svm
 open Bytes (le zeros)
+open Bincode (Codec)
 
 structure ClockSysvar where
   slot : Nat
@@ -14,12 +15,16 @@ structure ClockSysvar where
 
 namespace ClockSysvar
 def byteSize := 40
-def decode (b : ByteArray) : Option ClockSysvar := do
-  guard (b.size ≥ byteSize)
-  return ⟨loadLE b 0 8, (loadLE64 b 8 8).toInt64, loadLE b 16 8, loadLE b 24 8, (loadLE64 b 32 8).toInt64⟩
-def encode (s : ClockSysvar) :=
-  le 8 s.slot ++ le 8 s.epochStartTimestamp.toUInt64.toNat ++ le 8 s.epoch ++
-    le 8 s.leaderScheduleEpoch ++ le 8 s.unixTimestamp.toUInt64.toNat
+open Bincode.Codec in
+def codec : Codec ClockSysvar := record do
+  let slot ← field (·.slot) u64
+  let epochStartTimestamp ← field (·.epochStartTimestamp) i64
+  let epoch ← field (·.epoch) u64
+  let leaderScheduleEpoch ← field (·.leaderScheduleEpoch) u64
+  let unixTimestamp ← field (·.unixTimestamp) i64
+  return { slot, epochStartTimestamp, epoch, leaderScheduleEpoch, unixTimestamp }
+def decode (b : ByteArray) : Option ClockSysvar := codec.decode b
+def encode (s : ClockSysvar) : ByteArray := codec.enc s
 end ClockSysvar
 
 structure RentSysvar where
@@ -30,20 +35,25 @@ structure RentSysvar where
 
 namespace RentSysvar
 def byteSize := 17
-def decode (b : ByteArray) : Option RentSysvar := do
-  guard (b.size ≥ byteSize)
-  return ⟨loadLE b 0 8, loadLE b 8 8, b.get! 16⟩
-def encode (s : RentSysvar) := (le 8 s.lamportsPerByteYear ++ le 8 s.exemptionThresholdBits).push s.burnPercent
+open Bincode.Codec in
+def codec : Codec RentSysvar := record do
+  let lamportsPerByteYear ← field (·.lamportsPerByteYear) u64
+  let exemptionThresholdBits ← field (·.exemptionThresholdBits) u64
+  let burnPercent ← field (·.burnPercent) byte
+  return { lamportsPerByteYear, exemptionThresholdBits, burnPercent }
+def decode (b : ByteArray) : Option RentSysvar := codec.decode b
+def encode (s : RentSysvar) : ByteArray := codec.enc s
 end RentSysvar
 
 structure LastRestartSlot where
   slot : Nat
 namespace LastRestartSlot
 def byteSize := 8
-def decode (b : ByteArray) : Option LastRestartSlot := do
-  guard (b.size == byteSize)
-  return ⟨loadLE b 0 8⟩
-def encode (s : LastRestartSlot) := le 8 s.slot
+open Bincode.Codec in
+def codec : Codec LastRestartSlot := u64.map (⟨·⟩) (·.slot)
+/-- The account must hold exactly the slot. -/
+def decode (b : ByteArray) : Option LastRestartSlot := codec.decodeExact b
+def encode (s : LastRestartSlot) : ByteArray := codec.enc s
 end LastRestartSlot
 
 structure CountedSysvar (α : Type) where
@@ -51,15 +61,12 @@ structure CountedSysvar (α : Type) where
   trailing : ByteArray := .empty
 
 namespace CountedSysvar
-def decode (cap width : Nat) (read : ByteArray → Nat → α) (b : ByteArray) : Option (CountedSysvar α) := do
-  guard (b.size ≥ 8)
-  let n := loadLE b 0 8
-  let stop := 8 + n * width
-  guard (n ≤ cap && stop ≤ b.size)
-  return ⟨(Array.range n).map fun i => read b (8 + width*i), b.extract stop b.size⟩
-
-def encode (write : α → ByteArray) (s : CountedSysvar α) :=
-  s.entries.foldl (init := le 8 s.entries.size) (fun b e => b ++ write e) ++ s.trailing
+open Bincode.Codec in
+/-- A `Vec` of at most `cap` entries, then whatever the account holds after it. -/
+def codec (cap : Nat) (entry : Codec α) : Codec (CountedSysvar α) := record do
+  let entries ← field (·.entries) (vec cap entry)
+  let trailing ← field (·.trailing) rest
+  return { entries, trailing }
 
 def padded (size : Nat) (b : ByteArray) := b ++ zeros (size - b.size)
 end CountedSysvar
@@ -68,8 +75,11 @@ abbrev SlotHashesSysvar := CountedSysvar (Nat × ByteArray)
 namespace SlotHashesSysvar
 def capacity := 512
 def byteSize := 8 + 40 * capacity
-def decode := CountedSysvar.decode capacity 40 fun b off => (loadLE b off 8, b.extract (off+8) (off+40))
-def encode : SlotHashesSysvar → ByteArray := CountedSysvar.encode fun (slot, hash) => le 8 slot ++ hash
+open Bincode.Codec in
+/-- A slot and its bank hash. -/
+def codec : Codec SlotHashesSysvar := CountedSysvar.codec capacity (u64.prod (bytes 32))
+def decode (b : ByteArray) : Option SlotHashesSysvar := codec.decode b
+def encode (s : SlotHashesSysvar) : ByteArray := codec.enc s
 
 /-- Update or prepend the parent's hash without normalizing unused account bytes. -/
 def record (s : SlotHashesSysvar) (slot : Nat) (hash : ByteArray) : SlotHashesSysvar :=
@@ -86,8 +96,11 @@ abbrev RecentBlockhashes := CountedSysvar (ByteArray × Nat)
 namespace RecentBlockhashes
 def capacity := 150
 def byteSize := 8 + 40 * capacity
-def decode := CountedSysvar.decode capacity 40 fun b off => (b.extract off (off+32), loadLE b (off+32) 8)
-def encode : RecentBlockhashes → ByteArray := CountedSysvar.encode fun (hash, fee) => hash ++ le 8 fee
+open Bincode.Codec in
+/-- A blockhash and its lamports per signature. -/
+def codec : Codec RecentBlockhashes := CountedSysvar.codec capacity ((bytes 32).prod u64)
+def decode (b : ByteArray) : Option RecentBlockhashes := codec.decode b
+def encode (s : RecentBlockhashes) : ByteArray := codec.enc s
 def ofQueue (q : Array (ByteArray × Nat)) : ByteArray :=
   let entries := (Array.range (min q.size capacity)).map fun i => q[q.size-1-i]!
   CountedSysvar.padded byteSize (encode ⟨entries, .empty⟩)
@@ -108,9 +121,16 @@ abbrev StakeHistory := CountedSysvar Epoch.Entry
 namespace StakeHistory
 def capacity := 512
 def byteSize := 8 + 32 * capacity
-def decode : ByteArray → Option StakeHistory := CountedSysvar.decode capacity 32 fun b off =>
-  ⟨⟨loadLE b (off+8) 8, loadLE b (off+16) 8, loadLE b (off+24) 8⟩, loadLE b off 8⟩
-def encode : StakeHistory → ByteArray := CountedSysvar.encode fun e =>
-  le 8 e.epoch ++ le 8 e.effective ++ le 8 e.activating ++ le 8 e.deactivating
+open Bincode.Codec in
+/-- An epoch and its effective, activating and deactivating stake. -/
+def entryCodec : Codec Epoch.Entry := record do
+  let epoch ← field (·.epoch) u64
+  let effective ← field (·.effective) u64
+  let activating ← field (·.activating) u64
+  let deactivating ← field (·.deactivating) u64
+  return { epoch, effective, activating, deactivating }
+def codec : Codec StakeHistory := CountedSysvar.codec capacity entryCodec
+def decode (b : ByteArray) : Option StakeHistory := codec.decode b
+def encode (s : StakeHistory) : ByteArray := codec.enc s
 end StakeHistory
 end Svm

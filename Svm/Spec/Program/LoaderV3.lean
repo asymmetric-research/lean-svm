@@ -58,29 +58,26 @@ inductive Instruction where
   | migrate
   | extendProgramChecked (additionalBytes : Nat)
 
+open Bincode Codec in
+/-- bincode `UpgradeableLoaderInstruction`: a `u32` tag, then the fields of the variant. -/
+def instrCodec : Codec Instruction := variants u32 [
+  ⟨0, unit, fun () => .initializeBuffer, fun | .initializeBuffer => some () | _ => none⟩,
+  ⟨1, u32.prod (sized u64 1), fun (o, b) => .write o b, fun | .write o b => some (o, b) | _ => none⟩,
+  ⟨2, u64, .deployWithMaxDataLen, fun | .deployWithMaxDataLen n => some n | _ => none⟩,
+  ⟨3, unit, fun () => .upgrade, fun | .upgrade => some () | _ => none⟩,
+  ⟨4, unit, fun () => .setAuthority, fun | .setAuthority => some () | _ => none⟩,
+  ⟨5, unit, fun () => .close, fun | .close => some () | _ => none⟩,
+  ⟨6, u32, .extendProgram, fun | .extendProgram n => some n | _ => none⟩,
+  ⟨7, unit, fun () => .setAuthorityChecked, fun | .setAuthorityChecked => some () | _ => none⟩,
+  ⟨8, unit, fun () => .migrate, fun | .migrate => some () | _ => none⟩,
+  ⟨9, u32, .extendProgramChecked, fun | .extendProgramChecked n => some n | _ => none⟩]
+
 /-- Firedancer `fd_bpf_instruction_decode` (bincode
 `UpgradeableLoaderInstruction`); trailing bytes are ignored.  Without
 SIMD-0648 (`unbound_loader_v3_instruction_data`) only the first `PACKET_DATA_SIZE`
 bytes are decoded. -/
-def decode (unbound : Bool) (data : ByteArray) : Option Instruction := do
-  let r : Bincode.Rd := { b := if unbound then data else data.extract 0 System.packetDataSize }
-  let (tag, r) ← r.u32
-  match tag with
-  | 0 => return .initializeBuffer
-  | 1 =>
-    let (offset, r) ← r.u32
-    let (n, r) ← r.u64
-    let (bytes, _) ← r.take n
-    return .write offset bytes
-  | 2 => let (n, _) ← r.u64; return .deployWithMaxDataLen n
-  | 3 => return .upgrade
-  | 4 => return .setAuthority
-  | 5 => return .close
-  | 6 => let (n, _) ← r.u32; return .extendProgram n
-  | 7 => return .setAuthorityChecked
-  | 8 => return .migrate
-  | 9 => let (n, _) ← r.u32; return .extendProgramChecked n
-  | _ => none
+def decode (unbound : Bool) (data : ByteArray) : Option Instruction :=
+  instrCodec.decode (if unbound then data else data.extract 0 System.packetDataSize)
 
 /-- What the loader reads besides its accounts. -/
 structure Env where

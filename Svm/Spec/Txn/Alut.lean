@@ -1,3 +1,4 @@
+import Svm.Spec.Codec
 import Svm.Spec.Txn.Message
 import Svm.Spec.Txn.Error
 
@@ -33,15 +34,20 @@ structure LookupTableMeta where
   lastExtendedSlot : Nat
   lastExtendedSlotStartIndex : Nat
 
-/-- Firedancer `fd_alut_state_decode` on the header, for an initialised
-table. -/
-def LookupTableMeta.decode (d : ByteArray) : Option LookupTableMeta :=
-  if d.size < 22 || loadLE d 0 4 ≠ 1 then none
-  else
-    let hasAuth := (d.get! 21).toNat
-    if hasAuth > 1 || d.size < 22 + 32 * hasAuth + 2 then none
-    else some { deactivationSlot := loadLE d 4 8, lastExtendedSlot := loadLE d 12 8
-                lastExtendedSlotStartIndex := (d.get! 20).toNat }
+open Bincode Codec in
+/-- bincode `ProgramState::LookupTable(LookupTableMeta)`: the header of an
+initialised table.  The authority is read but not kept. -/
+def LookupTableMeta.codec : Codec LookupTableMeta := record do
+  field (fun _ => ()) (tag u32 1)
+  let deactivationSlot ← field (·.deactivationSlot) u64
+  let lastExtendedSlot ← field (·.lastExtendedSlot) u64
+  let lastExtendedSlotStartIndex ← field (·.lastExtendedSlotStartIndex) u8
+  let _ ← field (fun _ => none) (option key)  -- the authority
+  field (fun _ => ()) (skip 2)  -- padding
+  return { deactivationSlot, lastExtendedSlot, lastExtendedSlotStartIndex }
+
+/-- Firedancer `fd_alut_state_decode` on the header. -/
+def LookupTableMeta.decode (d : ByteArray) : Option LookupTableMeta := LookupTableMeta.codec.decode d
 
 /-- Firedancer `fd_alut_slot_hashes_position`: Rust's `binary_search_by`
 over the slot hashes (newest slot first), reproduced step for step so that

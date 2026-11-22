@@ -3,7 +3,7 @@ import Svm.Spec.Txn.Execute
 namespace Svm.Test.Admission
 
 private def bank : Bank :=
-  { features := .ofList [], slot := 1, sysvars := { rent := some {} }
+  { features := .ofList [], slot := 1, sysvars := { rentEntry := some ⟨{}, RentSysvar.encode {}⟩ }
     epochStakes := .unavailable, blockhashQueue := #[], account := fun _ => none }
 
 private def request (data : ByteArray) (duplicate : Bool) : Txn :=

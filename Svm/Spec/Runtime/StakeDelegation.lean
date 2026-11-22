@@ -1,5 +1,4 @@
-import Svm.Spec.Runtime.Pubkey
-import Svm.Spec.Bytes
+import Svm.Spec.Codec
 
 namespace Svm
 
@@ -13,18 +12,32 @@ structure StakeDelegation where
   observed : Nat
 
 namespace StakeDelegation
-private def voterOffset := 124
-private def amountOffset := voterOffset + 32
-private def activationOffset := amountOffset + 8
-private def deactivationOffset := activationOffset + 8
-private def observedOffset := deactivationOffset + 16
-def minSize := observedOffset + 9
 
-def decode (b : ByteArray) : Option StakeDelegation := do
-  guard (b.size ≥ minSize && loadLE b 0 4 == 2)
-  let vote ← Pubkey.ofBytes? (b.extract voterOffset amountOffset)
-  return ⟨vote, loadLE b amountOffset 8, loadLE b activationOffset 8,
-    loadLE b deactivationOffset 8, loadLE b observedOffset 8⟩
+/-- `Meta`: the rent reserve, the staker and withdrawer, and the lockup's
+timestamp, epoch and custodian. -/
+def metaSize := 8 + 32 + 32 + 8 + 8 + 32
+
+open Bincode Codec in
+/-- bincode `StakeStateV2::Stake(Meta, Stake, StakeFlags)`, keeping the
+delegation and the credits observed.  Trailing account bytes are allowed. -/
+def codec : Codec StakeDelegation := record do
+  field (fun _ => ()) (tag u32 2)
+  field (fun _ => ()) (skip metaSize)
+  let vote ← field (·.vote) key
+  let amount ← field (·.amount) u64
+  let activation ← field (·.activation) u64
+  let deactivation ← field (·.deactivation) u64
+  field (fun _ => ()) (skip 8)  -- the unused `f64` warmup rate
+  let observed ← field (·.observed) u64
+  field (fun _ => ()) (skip 1)  -- `StakeFlags`
+  return { vote, amount, activation, deactivation, observed }
+
+def decode (b : ByteArray) : Option StakeDelegation := codec.decode b
+
+/-- Where the fields that a payout writes are. -/
+private def amountOffset := 4 + metaSize + 32
+private def deactivationOffset := amountOffset + 8 + 8
+private def observedOffset := deactivationOffset + 8 + 8
 
 def writeReward (b : ByteArray) (amount observed : Nat) (deactivate : Option Nat) : ByteArray :=
   let b := storeLE (storeLE b amountOffset amount 8) observedOffset observed 8

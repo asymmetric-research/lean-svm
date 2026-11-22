@@ -1,4 +1,4 @@
-import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Codec
 
 namespace Svm
 
@@ -15,8 +15,23 @@ structure EpochRewardsSysvar where
 
 namespace EpochRewardsSysvar
 
-private def distributedOffset := 72
-private def activeOffset := 80
+open Bincode Codec in
+/-- bincode `EpochRewards`. -/
+def codec : Codec EpochRewardsSysvar := record do
+  let distributionStartHeight ← field (·.distributionStartHeight) u64
+  let partitionCount ← field (·.partitionCount) u64
+  let parentBlockhash ← field (·.parentBlockhash) (bytes 32)
+  let totalPoints ← field (·.totalPoints) u128
+  let totalRewards ← field (·.totalRewards) u64
+  let distributedRewards ← field (·.distributedRewards) u64
+  let active ← field (·.active) bool
+  return { distributionStartHeight, partitionCount, parentBlockhash, totalPoints, totalRewards,
+           distributedRewards, active }
+
+/-- Where the two fields that change in place are: after four `u64`s, the hash
+and the `u128`. -/
+private def distributedOffset := 8 + 8 + 32 + 16 + 8
+private def activeOffset := distributedOffset + 8
 def byteSize := activeOffset + 1
 
 /-- The `u128` total-points field gives the VM struct its 16-byte alignment. -/
@@ -24,23 +39,9 @@ def vmAlignment := 16
 def vmByteSize := Bytes.alignUp byteSize vmAlignment
 
 /-- Trailing account bytes are allowed; the bincode bool must be 0 or 1. -/
-def valid (data : ByteArray) : Bool :=
-  data.size ≥ byteSize && (data.get! activeOffset).toNat ≤ 1
+def decode (data : ByteArray) : Option EpochRewardsSysvar := codec.decode data
 
-def decode (data : ByteArray) : Option EpochRewardsSysvar :=
-  if valid data then some {
-    distributionStartHeight := loadLE data 0 8, partitionCount := loadLE data 8 8
-    parentBlockhash := data.extract 16 48, totalPoints := loadLE data 48 16
-    totalRewards := loadLE data 64 8, distributedRewards := loadLE data distributedOffset 8
-    active := data.get! activeOffset == 1 }
-  else none
-
-export Bytes (le)
-
-def encode (s : EpochRewardsSysvar) : ByteArray :=
-  le 8 s.distributionStartHeight ++ le 8 s.partitionCount ++ s.parentBlockhash ++
-  le 16 s.totalPoints ++ le 8 s.totalRewards ++ le 8 s.distributedRewards ++
-  ByteArray.mk #[if s.active then 1 else 0]
+def encode (s : EpochRewardsSysvar) : ByteArray := codec.enc s
 
 /-- The VM getter returns the bincode fields followed by the struct's tail padding. -/
 def encodeVm (s : EpochRewardsSysvar) : ByteArray :=

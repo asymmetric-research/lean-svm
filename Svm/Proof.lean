@@ -18,6 +18,11 @@ import Svm.Proof.Invocation
 import Svm.Proof.StatusCache
 import Svm.Proof.Codec
 import Svm.Proof.Lib.LoaderState
+import Svm.Proof.Lib.Accounts
+import Svm.Proof.Lib.Instructions
+import Svm.Proof.Lib.SysvarCache
+import Svm.Proof.Lib.Sysvars
+import Svm.Proof.Lib.VoteState
 import Svm.Proof.Nonce
 import Svm.Proof.ProgramAccounts
 import Svm.Proof.TransactionView
