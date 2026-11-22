@@ -185,14 +185,14 @@ private def sweepPendingDelegatorRewards (bank : SlotBank) (current older : Arra
   let mut swept := 0
   for validator in older do
     let account := next.get validator.vote
-    if account.owner != Pubkey.voteProgram || account.data.size != Vote.stateV4Size || loadLE account.data 0 4 != 3 then
-      continue
-    let pending := loadLE account.data 136 8
+    if account.owner != Pubkey.voteProgram then continue
+    let some off := Vote.v4PendingRewardsOffset account.data | continue
+    let pending := loadLE account.data off 8
     if pending == 0 then continue
     let noWeight := (lookupValidator current validator.vote).isSome && weights.getD validator.vote 0 == 0
     let charge := if noWeight then 0 else pending
     swept := swept + charge
-    next := next.putTracked validator.vote { account with lamports := account.lamports - charge, data := storeLE account.data 136 0 8 }
+    next := next.putTracked validator.vote { account with lamports := account.lamports - charge, data := storeLE account.data off 0 8 }
   return (next, swept)
 
 structure VotePayments where

@@ -29,10 +29,21 @@ def maxLockoutHistory : Nat := 31
 def maxEpochCreditsHistory : Nat := 64
 /-- `MAX_AUTHORIZED_VOTERS`: how many entries a stored state may have. -/
 def maxAuthorizedVoters : Nat := 4
+/-- Size of a V1.14.11 vote account (`FD_VOTE_STATE_V2_SZ`). -/
+def stateV2Size : Nat := 3731
 /-- Size of a V4 (and V3) vote account. -/
 def stateV4Size : Nat := 3762
 /-- Size of a V5 vote account. -/
 def stateV5Size : Nat := 951
+
+/-- In V4 the pending rewards follow the discriminant, four pubkeys and two u16 commissions. -/
+def v4PendingRewardsOffset (data : ByteArray) : Option Nat :=
+  if data.size == stateV4Size && loadLE data 0 4 == 3 then some (4 + 4 * 32 + 2 * 2) else none
+
+/-- Firedancer `pending_delegator_rewards_off`. Fee deposits also support V5. -/
+def pendingDelegatorRewardsOffset (data : ByteArray) : Option Nat :=
+  if data.size == stateV5Size && loadLE data 0 4 == 4 then some 144 else v4PendingRewardsOffset data
+
 /-- `FD_VOTE_DEFAULT_BLOCK_REVENUE_COMMISSION_BPS`. -/
 def defaultBlockRevenueCommissionBps : Nat := 10000
 /-- Compressed BLS12-381 public key. -/

@@ -133,8 +133,8 @@ def openVote (b : SlotBank) (key : Pubkey) : Opened :=
   | some a =>
     if a.owner ≠ Pubkey.voteProgram then .skip
     else if a.data.size = Vote.stateV5Size then .gap .footerVoteV5
-    else if a.data.size ≠ Vote.stateV4Size then
-      if a.data.size = 3731 || a.data.size = 3762 then .gap .footerLegacyVote else .skip
+    else if a.data.size = Vote.stateV2Size then .gap .footerLegacyVote
+    else if a.data.size ≠ Vote.stateV4Size then .skip
     else match Vote.decode key a.data with
       | some (.current s) => .state a s
       | some .uninitialized | none => .skip
