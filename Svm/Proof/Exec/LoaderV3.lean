@@ -1,4 +1,4 @@
-import Svm.Proof.Exec.Context
+import Svm.Proof.Exec.Native
 import Svm.Spec.Program.LoaderV3
 
 /-!
@@ -8,60 +8,15 @@ Its invocations of the system program go through an invoker, which is
 assumed to keep the property.
 -/
 
-namespace Svm
-
-instance instTxnOfLoaderSt : TxnOf LoaderV3.St := ⟨(·.txn)⟩
-
-end Svm
-
 namespace Svm.LoaderV3
 
 variable {W : StoreRule} {P : TxnCtx → Prop}
 
-theorem upd_inv {f : TxnCtx → Except InstrError TxnCtx}
-    (h : ∀ t t', P t → f t = .ok t' → P t') : Keeps P (upd f) := by
-  unfold upd
-  apply Inv.bind_get
-  intro s hs
-  split
-  · rename_i t he
-    apply Inv.modify
-    intro _ _
-    exact h s.txn t hs he
-  · exact Inv.throw _
-
-@[inv] theorem upd_setLamports_inv (hP : CtxInv W P) (instr : InstrInfo) (htop : Running P instr) (i l : Nat) :
-    Keeps P (upd (·.setLamports instr i l)) :=
-  upd_inv fun _ _ h he => TxnCtx.setLamports_keep hP htop.onTop h he
-
-@[inv] theorem upd_setDataLength_inv (hP : CtxInv W P) (instr : InstrInfo) (htop : Running P instr) (i n : Nat) :
-    Keeps P (upd (·.setDataLength instr i n)) :=
-  upd_inv fun _ _ h he => TxnCtx.setDataLength_keep hP htop.onTop htop.notSystem h he
-
-@[inv] theorem upd_setDataFromSlice_inv (hP : CtxInv W P) (instr : InstrInfo) (htop : Running P instr) (i : Nat) (d : ByteArray) :
-    Keeps P (upd (·.setDataFromSlice instr i d)) :=
-  upd_inv fun _ _ h he => TxnCtx.setDataFromSlice_keep hP htop.onTop htop.notSystem h he
-
-@[inv] theorem upd_setOwner_inv (hP : CtxInv W P) (instr : InstrInfo) (htop : Running P instr) (i : Nat) (o : Pubkey) :
-    Keeps P (upd (·.setOwner instr i o)) :=
-  upd_inv fun _ _ h he => TxnCtx.setOwner_keep hP htop.onTop h he
-
 /-- `P` of the transaction context in the loader's state. -/
 abbrev SystemInv (P : TxnCtx → Prop) : St → Prop := fun s => P (TxnOf.txn s)
 
-derive_inv keyAt
-derive_inv acctAt
-derive_inv requireAccts
 derive_inv requireSigner
 derive_inv requireDistinct
-
-@[inv] theorem upd_writeDataAt_inv (hP : CtxInv W P) (instr : InstrInfo) (top : Running P instr)
-    (i off : Nat) (bytes : ByteArray) : Keeps P (upd (·.writeDataAt instr i off bytes)) :=
-  upd_inv fun _ _ h he => TxnCtx.writeDataAt_keep hP top h he
-
-@[inv] theorem upd_setExecutable_inv (hP : CtxInv W P) (instr : InstrInfo) (top : Running P instr)
-    (i : Nat) (minBalance : Nat → Nat) : Keeps P (upd (·.setExecutable instr i minBalance true)) :=
-  upd_inv fun _ _ h he => TxnCtx.setExecutable_keep hP top.onTop h he
 
 derive_inv writeData
 derive_inv stateOf

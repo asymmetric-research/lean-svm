@@ -2,6 +2,7 @@ import Svm.Spec.Runtime.ProgramLoad
 import Svm.Spec.Runtime.Invoke
 import Svm.Spec.Runtime.Sysvar
 import Svm.Spec.Program.System
+import Svm.Spec.Program.Native
 import Svm.Spec.Syscall.Pda
 
 /-!
@@ -87,36 +88,10 @@ structure Env where
   /-- Executes the system program instructions the loader invokes. -/
   invoke : Invoker
 
-/-- Accounts and compute units reached before success or failure. -/
-structure St where
-  txn : TxnCtx
-  cu : Nat
-
-abbrev M := ExceptT (Halt InstrError) (StateM St)
-
-private abbrev fail {α} (e : InstrError) : M α := throw (.failed e)
+export Native (St M fail gap upd keyAt acctAt requireAccts)
 
 section
 variable (instr : InstrInfo)
-
-def upd (f : TxnCtx → Except InstrError TxnCtx) : M Unit := do
-  match f (← get).txn with
-  | .ok t => modify fun s => { s with txn := t }
-  | .error e => fail e
-
-/-- Firedancer `fd_exec_instr_ctx_get_key_of_account_at_index`. -/
-def keyAt (i : Nat) : M Pubkey := do
-  let some ia := instr.accounts[i]? | fail .missingAccount
-  let some k := (← get).txn.keys[ia.indexInTxn]? | fail .missingAccount
-  return k
-
-def acctAt (i : Nat) : M Account := do
-  let some (_, a) := (← get).txn.instrAcct? instr i | fail .missingAccount
-  return a
-
-/-- Firedancer `fd_exec_instr_ctx_check_num_insn_accounts`. -/
-def requireAccts (n : Nat) : M Unit := do
-  if instr.accounts.size < n then fail .missingAccount
 
 /-- The account must have signed (Firedancer `fd_instr_acc_is_signer_idx`
 and the error its callers raise). -/
@@ -196,7 +171,7 @@ def invokeSystem (env : Env) (data : ByteArray) (metas : Array CpiMeta)
     let o := env.invoke t callee s.cu
     set { s with txn := o.txn, cu := o.cu }
     match o.result with
-    | .gap g => throw (.gap g)
+    | .gap g => gap g
     | .error e => fail e
     | .ok () => pure ()
 

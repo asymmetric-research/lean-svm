@@ -1,4 +1,5 @@
 import Svm.Spec.Program.System
+import Svm.Spec.Program.Native
 import Svm.Spec.Program.VoteState
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Features
@@ -515,49 +516,10 @@ structure Env where
   /-- The Alpenglow genesis certificate exists. -/
   alpenglowMigrated : Bool
 
-/-- Accounts and compute units reached before success or failure. -/
-structure St where
-  txn : TxnCtx
-  cu : Nat
-
-abbrev M := ExceptT (Halt InstrError) (StateM St)
-
-private abbrev fail {α} (e : InstrError) : M α := throw (.failed e)
-
-/-- A point the model does not cover. -/
-def gap (what : Gap) : M α := throw (.gap what)
-
-def liftE (x : Except InstrError α) : M α :=
-  match x with
-  | .ok a => pure a
-  | .error e => fail e
-
-def charge (n : Nat) : M Unit := do
-  let s ← get
-  if n > s.cu then
-    set { s with cu := 0 }
-    fail .computationalBudgetExceeded
-  set { s with cu := s.cu - n }
+export Native (St M fail gap liftE charge upd keyAt acctAt requireAccts)
 
 section
 variable (instr : InstrInfo) (env : Env)
-
-def upd (f : TxnCtx → Except InstrError TxnCtx) : M Unit := do
-  match f (← get).txn with
-  | .ok t => modify fun s => { s with txn := t }
-  | .error e => fail e
-
-def keyAt (i : Nat) : M Pubkey := do
-  let some ia := instr.accounts[i]? | fail .missingAccount
-  let some k := (← get).txn.keys[ia.indexInTxn]? | fail .missingAccount
-  return k
-
-def acctAt (i : Nat) : M Account := do
-  let some (_, a) := (← get).txn.instrAcct? instr i | fail .missingAccount
-  return a
-
-def requireAccts (n : Nat) : M Unit := do
-  if instr.accounts.size < n then fail .missingAccount
 
 /-- Firedancer `fd_sysvar_instr_acct_check`: account `i` is the sysvar. -/
 def requireSysvarAcct (i : Nat) (k : Pubkey) : M Unit := do
