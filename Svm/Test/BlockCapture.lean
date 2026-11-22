@@ -76,7 +76,7 @@ def run : IO Unit := do
     throw (IO.userError "sparse dump replaced carried state or resurrected a deletion")
   let post := child.put absent.address {carried with lamports := 24}
   let parentRead := fun (view : BlockTest.LookupTableView) =>
-    (((view.txnBank post).parentAccount absent.address).map (·.lamports)).getD 0
+    (((view.txnBank post post.sysvars).parentAccount absent.address).map (·.lamports)).getD 0
   unless parentRead .currentTransaction == 24 && parentRead .parentSlot == 23 do
     throw (IO.userError "lookup tables read the wrong parent view")
   IO.println "Block capture: fixture, sparse replay, epoch snapshot, carried deletions and parent lookup views matched"

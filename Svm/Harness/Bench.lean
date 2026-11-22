@@ -64,8 +64,10 @@ def run (ctx side wire : ByteArray) : IO String := do
   let mut rows : Array String := #[]
   let mut execNs := 0
   let mut commitNs := 0
+  let mut sysvars := Exec.SysvarMemo.empty
   for tx in setup.txns, sig in setup.sigs do
-    let bank := b.toBank
+    sysvars := sysvars.refresh b
+    let bank := Exec.bankWith b sysvars.cache
     let (r, e) ← timed fun _ => Exec.executeTxn cache bank tx
     let r ← IO.ofExcept (r.mapError fun g => BlockTest.blockError (.gap g))
     let b0 := b

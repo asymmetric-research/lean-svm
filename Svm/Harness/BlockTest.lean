@@ -48,10 +48,10 @@ def outcomeTrace (i : Nat) (r : TxnOutcome) : Array String := Id.run do
 inductive LookupTableView where
   | currentTransaction | parentSlot
 
-def LookupTableView.txnBank (view : LookupTableView) (b : SlotBank) : Bank :=
+def LookupTableView.txnBank (view : LookupTableView) (b : SlotBank) (sysvars : SysvarCache) : Bank :=
   match view with
-  | .currentTransaction => { b.toBank with parentAccount := b.account }
-  | .parentSlot => b.toBank
+  | .currentTransaction => { Exec.bankWith b sysvars with parentAccount := b.account }
+  | .parentSlot => Exec.bankWith b sysvars
 
 /-- Execute step by step so fixture checks or a mainnet probe can inspect
 each transaction. The address-lookup view does not select a bank constructor. -/
@@ -61,11 +61,12 @@ def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : Lookup
     Except (String ⊕ Halt BlockError) Run := do
   let prepared ← bank.prepareBlock.mapError Sum.inr
   let programs := setup.programs.forFeatures prepared.features
-  let (b, results, trace) ← setup.txns.zipIdx.foldlM
-      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String)))
-      fun (b, rs, tr) (tx, i) => do
+  let (b, results, trace, _) ← setup.txns.zipIdx.foldlM
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Exec.SysvarMemo.empty))
+      fun (b, rs, tr, sysvars) (tx, i) => do
     let tr := tr ++ probe i (setup.sigs.getD i ByteArray.empty) b
-    let r ← (Exec.executeTxn programs (view.txnBank b) tx).mapError (Sum.inr ∘ Halt.gap)
+    let sysvars := sysvars.refresh b
+    let r ← (Exec.executeTxn programs (view.txnBank b sysvars.cache) tx).mapError (Sum.inr ∘ Halt.gap)
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
     let b ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
@@ -84,7 +85,7 @@ def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : Lookup
           tr.push s!"txn {i}: its durable nonce is still usable after the transaction"
         else tr
       | none => tr
-    return (b, rs.push r, tr)
+    return (b, rs.push r, tr, sysvars)
   let b ← (b.applyFooter footer).mapError Sum.inr
   let some (b, bankHash) := b.finalize setup.poh
     | throw (.inr (.failed .finalize))
