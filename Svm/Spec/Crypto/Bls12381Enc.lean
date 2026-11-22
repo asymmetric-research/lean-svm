@@ -17,8 +17,6 @@ bytes in `G1`, 96 in `G2`), flags included.
 
 namespace Svm.Crypto.Bls12381
 
-def beNat (b : ByteArray) : Nat := b.foldl (fun acc x => acc * 256 + x.toNat) 0
-
 def be48 (n : Nat) : ByteArray :=
   ByteArray.mk ((Array.range 48).map fun i => UInt8.ofNat (n / 256 ^ (47 - i) % 256))
 

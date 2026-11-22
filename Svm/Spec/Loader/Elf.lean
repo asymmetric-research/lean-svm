@@ -131,7 +131,10 @@ def Ehdr.codec : Codec Ehdr := record do
   return { magic, elfClass, dataEncoding, identVersion, osabi, identPad, type, machine, version, entry,
            phoff, shoff, flags, ehsize, phentsize, phnum, shentsize, shnum, shstrndx }
 
-def Ehdr.read (b : ByteArray) : Ehdr := Ehdr.codec.readAt ehdrSz b 0
+def Ehdr.read (b : ByteArray) (off : Nat) : Ehdr := Ehdr.codec.readAt ehdrSz b off
+
+/-- Where `e_flags` ends: a file at least this long declares its sBPF version. -/
+def Ehdr.flagsEnd : Nat := 52
 
 def Ehdr.phEnd (e : Ehdr) : Nat := e.phoff + e.phnum * phdrSz
 def Ehdr.shEnd (e : Ehdr) : Nat := e.shoff + e.shnum * shdrSz
@@ -306,8 +309,8 @@ structure Loaded where
 /-- Firedancer `fd_sbpf_program_get_sbpf_version_or_err`: the version is
 the ELF header's `e_flags`. -/
 def readVersion (cfg : Config) (b : ByteArray) : Except ElfError Nat := do
-  if b.size < 52 then throw .valueOutOfBounds
-  let flags := (Ehdr.read b).flags
+  if b.size < Ehdr.flagsEnd then throw .valueOutOfBounds
+  let flags := (Ehdr.read b 0).flags
   let v := if flags < 5 then flags else 5
   if !(cfg.minVersion ≤ v ∧ v ≤ cfg.maxVersion) then throw .unsupportedSbpfVersion
   return v
@@ -326,7 +329,7 @@ require `p_offset < file.len()`, even for a zero-length segment. -/
 def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
   let sz := b.size
   if sz < ehdrSz then throw .outOfBounds
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let phEnd := satAdd ehdrSz (satMul e.phnum phdrSz)
   let hdrErr :=
     e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb || e.identVersion ≠ evCurrent
@@ -365,7 +368,7 @@ def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
 
 /-- Firedancer `fd_sbpf_program_load_strict`. -/
 def loadStrict (v : SbpfVersion) (b : ByteArray) (si : StrictInfo) : Loaded :=
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let image := b.extract si.phdr0.offset (si.phdr0.offset + si.rodataSz + si.textSz)
   { version := v, image, rodataSz := si.rodataSz, textAt := si.rodataSz, textOff := 0
     textCnt := si.textSz / 8, textSz := si.textSz, entryPc := (e.entry - si.bytecode.vaddr) / 8, calldests := [] }
@@ -386,7 +389,7 @@ namespace Lenient
 
 def readHeader (b : ByteArray) : Except ParseError Ehdr := do
   if b.size < ehdrSz then throw .outOfBounds
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   if e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb
       || e.identVersion ≠ evCurrent || e.version ≠ evCurrent
       || e.ehsize ≠ ehdrSz || e.phentsize ≠ phdrSz || e.shentsize ≠ shdrSz
@@ -557,7 +560,7 @@ structure VInfo where
 
 /-- Firedancer `fd_sbpf_lenient_elf_validate` (Agave `Executable::validate`). -/
 def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   if e.elfClass ≠ elfClass64 then throw .wrongClass
   if e.dataEncoding ≠ elfDataLsb then throw .wrongEndianness
   if e.osabi ≠ osabiNone then throw .wrongAbi
@@ -718,7 +721,7 @@ read relocations from the original ELF and apply them in order to the modified i
 def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
     Except ElfError LoadSt := do
   let mut st ← fixupRelativeCalls cfg b vi
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   for i in [0:li.dtRelSz / relSz] do
     let r := Rel.read b (li.dtRelOff + i * relSz)
     match r.info % 2 ^ 32 with
@@ -731,7 +734,7 @@ def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
 /-- Firedancer `fd_sbpf_lenient_ro_layout`: highest end address of the
 read-only sections, and those sections (by index) that have file data. -/
 def roLayout (cfg : Config) (b : ByteArray) : Except ElfError (Nat × List Nat) := do
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let names := nthShdr b e e.shstrndx
   let mut lowest := u64Max
   let mut highest := 0
@@ -766,7 +769,7 @@ def loadLenient (cfg : Config) (v : SbpfVersion) (b : ByteArray) : Except ElfErr
   let ts := vi.text
   if (cfg.rejectBroken && ts.addr ≠ ts.offset) || satAdd ts.addr mmBytecode ≥ mmStack then
     throw .valueOutOfBounds
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let st ← relocate cfg b li vi
   let offset := e.entry - ts.addr
   if offset % 8 ≠ 0 then throw .invalidEntrypoint

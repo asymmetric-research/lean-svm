@@ -8,6 +8,9 @@ def loadLE (b : ByteArray) (off : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => (b.get! off).toNat + 256 * loadLE b (off + 1) n
 
+/-- All of `b` as a big-endian integer. -/
+def beNat (b : ByteArray) : Nat := b.foldl (fun acc x => acc * 256 + x.toNat) 0
+
 /-- A load narrowed to a VM register. -/
 def loadLE64 (b : ByteArray) (off n : Nat) : UInt64 := UInt64.ofNat (loadLE b off n)
 

@@ -371,11 +371,12 @@ def setAuthority (env : Env) : M Unit := do
     if auth ≠ present then fail .incorrectAuthority
     requireSigner instr 1
     -- With `disable_sbpf_v0_v1_v2_deployment`, only sBPF v3+ programs can
-    -- be made immutable (the version is the ELF header's `e_flags`).
+    -- be made immutable (the version is the ELF header's `e_flags`); a
+    -- program too short to have one passes.
     let data := (← acctAt instr 0).data
-    let flagsOff := programdataMetadataSize + 48
     if newAuthority.isNone && env.features.active .disable_sbpf_v0_v1_v2_deployment
-        && data.size ≥ flagsOff + 4 && loadLE data flagsOff 4 < 3 then
+        && data.size ≥ programdataMetadataSize + Elf.Ehdr.flagsEnd
+        && (Elf.Ehdr.read data programdataMetadataSize).flags < SbpfVersion.v3.toNat then
       fail .invalidAccountData
     setState instr 0 (.programData slot newAuthority)
   | _ => fail .invalidArgument

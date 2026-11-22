@@ -64,9 +64,6 @@ def liftX (c : Curve) (x : Nat) (odd : Bool) : Option Nat :=
 
 end Curve
 
-/-- Big-endian integer. -/
-def beNat (b : ByteArray) : Nat := b.foldl (fun acc x => acc * 256 + x.toNat) 0
-
 /-- 32-byte big-endian encoding. -/
 def beBytes32 (n : Nat) : ByteArray :=
   ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (n / 256 ^ (31 - i) % 256))

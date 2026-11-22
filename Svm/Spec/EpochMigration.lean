@@ -29,7 +29,7 @@ def migrate (bank : SlotBank) (program buffer : Pubkey) (digest : Nat) (fromV2 :
   if programData.lamports != 0 && (!allowPrefund || programData.owner != Pubkey.systemProgram) then return bank
 
   let elf := source.data.extract LoaderV3.bufferMetadataSize source.data.size
-  let hash := (Crypto.Sha256.hash (trimTrailingZeros elf)).foldl (fun acc byte => acc * 256 + byte.toNat) 0
+  let hash := beNat (Crypto.Sha256.hash (trimTrailingZeros elf))
   -- SIMD-0690: the pinned Firedancer feature map assumes hash validation
   -- for these migrations based on gate ordering; this check is unconditional.
   if hash != digest || (fromV2 && !deployable bank.features elf false) then return bank

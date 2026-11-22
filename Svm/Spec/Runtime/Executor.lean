@@ -56,9 +56,14 @@ structure ExecEnv where
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
 
-/-- Firedancer `calculate_heap_cost`: 8 units per 32 KiB page beyond the
-first. -/
-def heapCost (heapSize : Nat) : Nat := ((heapSize + 32 * 1024 - 1) / (32 * 1024) - 1) * 8
+/-- The heap is charged by the page (`calculate_heap_cost`'s `KIBIBYTE_MUL_PAGES`). -/
+def heapCostPage : Nat := 32 * 1024
+
+/-- `FD_VM_HEAP_COST`: compute units per page. -/
+def heapPageCost : Nat := 8
+
+/-- Firedancer `calculate_heap_cost`: every page beyond the first. -/
+def heapCost (heapSize : Nat) : Nat := ((heapSize + heapCostPage - 1) / heapCostPage - 1) * heapPageCost
 
 /-- Firedancer `program_error_to_instr_error`: a nonzero return value of a
 program. -/

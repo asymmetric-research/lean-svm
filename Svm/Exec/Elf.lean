@@ -73,16 +73,18 @@ macro "read_fields" codec:ident hl:ident : tactic => `(tactic|
     Bincode.Codec.u16, Bincode.Codec.u32, Bincode.Codec.u64, uint_at, skip_at, ite_none_neg, Option.bind_some,
     $hl:ident, Nat.add_assoc, Nat.reduceAdd, Nat.zero_add])
 
-def Ehdr.readFast (b : ByteArray) : Ehdr :=
-  { magic := loadLE b 0 4, elfClass := loadLE b 4 1, dataEncoding := loadLE b 5 1, identVersion := loadLE b 6 1
-    osabi := loadLE b 7 1, identPad := loadLE b 8 8, type := loadLE b 16 2, machine := loadLE b 18 2, version := loadLE b 20 4
-    entry := loadLE b 24 8, phoff := loadLE b 32 8, shoff := loadLE b 40 8, flags := loadLE b 48 4, ehsize := loadLE b 52 2
-    phentsize := loadLE b 54 2, phnum := loadLE b 56 2, shentsize := loadLE b 58 2, shnum := loadLE b 60 2
-    shstrndx := loadLE b 62 2 }
+def Ehdr.readFast (b : ByteArray) (off : Nat) : Ehdr :=
+  { magic := loadLE b off 4, elfClass := loadLE b (off + 4) 1, dataEncoding := loadLE b (off + 5) 1
+    identVersion := loadLE b (off + 6) 1, osabi := loadLE b (off + 7) 1, identPad := loadLE b (off + 8) 8
+    type := loadLE b (off + 16) 2, machine := loadLE b (off + 18) 2, version := loadLE b (off + 20) 4
+    entry := loadLE b (off + 24) 8, phoff := loadLE b (off + 32) 8, shoff := loadLE b (off + 40) 8
+    flags := loadLE b (off + 48) 4, ehsize := loadLE b (off + 52) 2, phentsize := loadLE b (off + 54) 2
+    phnum := loadLE b (off + 56) 2, shentsize := loadLE b (off + 58) 2, shnum := loadLE b (off + 60) 2
+    shstrndx := loadLE b (off + 62) 2 }
 
 @[csimp] theorem Ehdr.read_eq_readFast : @Ehdr.read = @Ehdr.readFast := by
-  funext b
-  obtain ⟨b', hs, hl, e⟩ := readAt_pad Ehdr.codec ehdrSz b 0
+  funext b off
+  obtain ⟨b', hs, hl, e⟩ := readAt_pad Ehdr.codec ehdrSz b off
   simp only [ehdrSz] at hs
   rw [Ehdr.read, e, Ehdr.readFast]
   read_fields Ehdr.codec hl
