@@ -42,4 +42,10 @@ def pchash (pc : Nat) : UInt32 := murmur3 (Bytes.le 8 pc)
 /-- Key of a syscall or named function. -/
 def symbolKey (name : String) : UInt32 := murmur3 name.toUTF8
 
+/-- Key of the function named "entrypoint", which calls to the program's
+entry carry (Firedancer `FD_SBPF_ENTRYPOINT_HASH`). -/
+def entrypointKey : UInt32 := symbolKey "entrypoint"
+
+theorem entrypointKey_eq : entrypointKey = 0x71e3cf81 := by decide +kernel
+
 end Svm

@@ -88,7 +88,7 @@ def execFast (p : Program) (m : Machine) : Instr → ExecResultF
           | .error f => .fault f m
       else .fault .unsupportedInstruction m
     else if p.isSyscall imm then .syscall imm m.advance
-    else if imm = entrypointHash then
+    else if imm = entrypointKey then
       match pushFrame p m with
       | .ok m' => .next (m'.setPc p.entryPc)
       | .error f => .fault f m

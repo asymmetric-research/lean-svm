@@ -604,9 +604,6 @@ def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
 /-- `FD_SBPF_ENTRYPOINT_PC`: the pc whose key is the key of "entrypoint". -/
 def entrypointPc : Nat := 0xb00c380
 
-/-- Key of "entrypoint" (`FD_SBPF_ENTRYPOINT_HASH`). -/
-def entrypointKey : UInt32 := 0x71e3cf81
-
 /-- Loading state: the relocated copy of the file and the function
 registry. -/
 structure LoadSt where

@@ -2,6 +2,7 @@ import Svm.Spec.Sbpf.Decode
 import Svm.Spec.Sbpf.Alu
 import Svm.Spec.Sbpf.Memory
 import Svm.Spec.Gap
+import Svm.Spec.Sbpf.Murmur3
 
 /-!
 # sBPF interpreter: small-step semantics
@@ -31,9 +32,6 @@ def maxCallDepth : Nat := 64
 
 /-- `FD_VM_STACK_FRAME_SZ`. -/
 def stackFrameSize : Nat := 4096
-
-/-- Murmur3 hash of "entrypoint" (`FD_SBPF_ENTRYPOINT_HASH`). -/
-def entrypointHash : U32 := 0x71e3cf81
 
 /-- Firedancer: `fd_pchash_inverse` (`src/ballet/murmur3/fd_murmur3.h`).
 Recovers the target pc from the `imm` of a pre-v3 internal call. -/
@@ -236,7 +234,7 @@ def exec (p : Program) (m : Machine) : Instr → ExecResult
           | .error f => .fault f
       else .fault .unsupportedInstruction
     else if p.isSyscall imm then .syscall imm m.advance
-    else if imm = entrypointHash then
+    else if imm = entrypointKey then
       match pushFrame p m with
       | .ok m' => .next (m'.setPc p.entryPc)
       | .error f => .fault f
