@@ -34,6 +34,9 @@ namespace Bytes
 
 def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
 
+/-- Round a byte count up to a multiple of the (positive) alignment. -/
+def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+
 def le (width value : Nat) : ByteArray := storeLE (zeros width) 0 value width
 
 abbrev u64le := le 8

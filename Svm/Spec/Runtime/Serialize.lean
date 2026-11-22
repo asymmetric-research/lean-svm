@@ -72,9 +72,7 @@ structure Serialized where
 
 namespace Serialize
 
-export Bytes (u64le zeros)
-
-def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+export Bytes (u64le zeros alignUp)
 
 /-- Mutable state of a serialization in progress. -/
 structure St where

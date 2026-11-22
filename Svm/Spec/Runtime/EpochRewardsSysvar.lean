@@ -19,6 +19,10 @@ private def distributedOffset := 72
 private def activeOffset := 80
 def byteSize := activeOffset + 1
 
+/-- The `u128` total-points field gives the VM struct its 16-byte alignment. -/
+def vmAlignment := 16
+def vmByteSize := Bytes.alignUp byteSize vmAlignment
+
 /-- Trailing account bytes are allowed; the bincode bool must be 0 or 1. -/
 def valid (data : ByteArray) : Bool :=
   data.size ≥ byteSize && (data.get! activeOffset).toNat ≤ 1
@@ -37,6 +41,10 @@ def encode (s : EpochRewardsSysvar) : ByteArray :=
   le 8 s.distributionStartHeight ++ le 8 s.partitionCount ++ s.parentBlockhash ++
   le 16 s.totalPoints ++ le 8 s.totalRewards ++ le 8 s.distributedRewards ++
   ByteArray.mk #[if s.active then 1 else 0]
+
+/-- The VM getter returns the bincode fields followed by the struct's tail padding. -/
+def encodeVm (s : EpochRewardsSysvar) : ByteArray :=
+  s.encode ++ Bytes.zeros (vmByteSize - byteSize)
 
 /-- Partition writes change only the indicated field in the bincode prefix.
 In particular, they preserve the stored points and drop any trailing bytes. -/

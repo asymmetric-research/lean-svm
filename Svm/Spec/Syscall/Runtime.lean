@@ -65,14 +65,14 @@ def getLastRestartSlot : Syscall := fun out _ _ _ _ => do
 96-byte, 16-aligned VM struct.  Translated with a plain store, not
 `translateMut`. -/
 def getEpochRewards : Syscall := fun out _ _ _ _ => do
-  charge (sysvarBaseCost + 96)
+  charge (sysvarBaseCost + EpochRewardsSysvar.vmByteSize)
   let ctx ← getCtx
   if ctx.isDeprecated then fail .syscall
   if ctx.features.active .syscall_parameter_address_restrictions ∧ out ≥ inputRegionStart.toNat then
     fail .syscall
-  let l ← st out 16 96
+  let l ← st out EpochRewardsSysvar.vmAlignment EpochRewardsSysvar.vmByteSize
   let some b := ctx.sysvars.epochRewards | fail (.instr .unsupportedSysvar)
-  writeBytes l (b.encode ++ zeros (96 - EpochRewardsSysvar.byteSize))
+  writeBytes l b.encodeVm
   setR0 0
 
 /-- SIMD-0133 `sol_get_epoch_stake`: total stake for a null address, else the stake
