@@ -26,35 +26,15 @@ def delegation? (key : Pubkey) (a : Account) : Option Delegation := do
   return ⟨key, vote, loadLE d 156 8, loadLE d 164 8, loadLE d 172 8,
           loadLE d 188 8, a.lamports, d.size⟩
 
-structure Status where
-  effective : Nat := 0
-  activating : Nat := 0
-  deactivating : Nat := 0
-  deriving Inhabited, BEq
-
-structure Entry extends Status where
-  epoch : Nat
-  deriving Inhabited
-
-def history (data : ByteArray) : Option (Array Entry) := do
-  let n := loadLE data 0 8
-  guard (data.size ≥ 8+32*n && n ≤ 512)
-  return (Array.range n).map fun i =>
-    let field := fun j => loadLE data (8+32*i+8*j) 8
-    ⟨⟨field 1, field 2, field 3⟩, field 0⟩
+def history (data : ByteArray) := (StakeHistory.decode data).map (·.entries)
 
 def insertHistory (es : Array Entry) (e : Entry) : Array Entry :=
   let i := es.findIdx (fun x => x.epoch ≤ e.epoch)
   let found := (es[i]?.map (·.epoch)) == some e.epoch
   ((es.extract 0 i ++ #[e]) ++ es.extract (i + if found then 1 else 0) es.size).extract 0 512
 
-def encodeHistory (es : Array Entry) : ByteArray := Id.run do
-  let mut d := storeLE ⟨Array.replicate (8+32*512) 0⟩ 0 es.size 8
-  for i in [:es.size] do
-    let e := es[i]!
-    for (x,j) in #[e.epoch,e.effective,e.activating,e.deactivating].zipIdx do
-      d := storeLE d (8+32*i+8*j) x 8
-  return d
+def encodeHistory (es : Array Entry) : ByteArray :=
+  CountedSysvar.padded StakeHistory.byteSize (StakeHistory.encode ⟨es, .empty⟩)
 
 private def query (es : Array Entry) (epoch : Nat) : Option Entry := do
   let first ← es[0]?

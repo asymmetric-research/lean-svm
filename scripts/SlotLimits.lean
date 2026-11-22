@@ -47,7 +47,7 @@ def checkCase (v : Array Nat) : Bool := Id.run do
   let bank : SlotBank :=
     { features, slot := v[1]!, parentSlot := v[1]! - 1
       epochStakes := .unavailable
-      rent := ByteArray.empty, epochSchedule := schedule v[0]!
+      rent := {}, epochSchedule := schedule v[0]!
       slotParamsDefault := { nsPerSlot := v[2]! }
       blockhashQueue := #[], feeRateGovernor := ⟨0, 0, 0, 0, 0⟩
       lamportsPerSignature := 0, capitalization := 0, lthash := ByteArray.empty

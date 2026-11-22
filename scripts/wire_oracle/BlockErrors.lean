@@ -6,7 +6,7 @@ open Svm
 reach the distinct execution error `.prepare`. -/
 private def bank : SlotBank :=
   { features := .ofList [], slot := 1, parentSlot := 0,
-    epochStakes := .unavailable, rent := .empty, epochSchedule := {},
+    epochStakes := .unavailable, rent := {}, epochSchedule := {},
     blockhashQueue := #[], feeRateGovernor := ⟨0, 0, 0, 0, 0⟩, lamportsPerSignature := 0,
     capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
 

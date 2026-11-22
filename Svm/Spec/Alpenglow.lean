@@ -167,12 +167,11 @@ def finalUpdate (c : FinalCert) (s : VoteState) : VoteState :=
 /-- Firedancer `apply_footer_clock`. -/
 def applyClock (b : SlotBank) (f : Footer) : Option SlotBank := do
   let old ← b.account Pubkey.sysvarClock
-  if old.data.size < 40 then none
-  let unix := f.producerTimeNanos / 1000000000
-  let epochStart := if b.slot ≠ 0 && b.parentEpoch ≠ b.epoch then unix else loadLE old.data 8 8
-  let b := b.setSysvar Pubkey.sysvarClock
-    (SlotBank.le 8 b.slot ++ SlotBank.le 8 epochStart ++ SlotBank.le 8 b.epoch
-      ++ SlotBank.le 8 (EpochSchedule.leaderScheduleEpochOf b.epochSchedule b.slot) ++ SlotBank.le 8 unix)
+  let clock ← ClockSysvar.decode old.data
+  let unix := (UInt64.ofNat (f.producerTimeNanos / 1000000000)).toInt64
+  let epochStart := if b.slot ≠ 0 && b.parentEpoch ≠ b.epoch then unix else clock.epochStartTimestamp
+  let b := b.setSysvar Pubkey.sysvarClock (ClockSysvar.encode
+    ⟨b.slot, epochStart, b.epoch, b.epochSchedule.leaderScheduleEpochOf b.slot, unix⟩)
   let key ← clockAddress
   return b.putTracked key
     { lamports := clockLamports, data := SlotBank.le 8 f.producerTimeNanos

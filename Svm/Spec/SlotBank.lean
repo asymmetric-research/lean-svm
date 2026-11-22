@@ -36,7 +36,7 @@ structure SlotBank where
   /-- Changes relative to the parent, including explicit deletions. -/
   changes : AccountDelta := ∅
   /-- Rent parameters (bincode `Rent`). -/
-  rent : ByteArray
+  rent : RentSysvar
   epochSchedule : EpochSchedule
   /-- Genesis slot parameters, before feature-driven reductions. -/
   slotParamsDefault : SlotParams := {}

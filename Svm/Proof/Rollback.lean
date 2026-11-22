@@ -11,13 +11,13 @@ theorem storedNonce_owner {a : Account} {authority : Pubkey} {hash : ByteArray}
   intro foreign
   simp [storedNonce, foreign] at ok
 
-private theorem validateFeePayer_foreign (bank : Bank) (rent : ByteArray) (fee : Nat) (payer : Account)
+private theorem validateFeePayer_foreign (bank : Bank) (rent : RentSysvar) (fee : Nat) (payer : Account)
     (foreign : payer.owner ≠ Pubkey.systemProgram) :
     validateFeePayer bank rent payer fee = .error .invalidAccountForFee := by
   by_cases empty : payer.lamports = 0 <;>
     simp [validateFeePayer, empty, foreign]
 
-theorem validateFeePayer_owner {bank : Bank} {rent : ByteArray} {fee left : Nat} {payer : Account}
+theorem validateFeePayer_owner {bank : Bank} {rent : RentSysvar} {fee left : Nat} {payer : Account}
     (paid : validateFeePayer bank rent payer fee = .ok left) : payer.owner = Pubkey.systemProgram := by
   apply Classical.byContradiction
   intro foreign

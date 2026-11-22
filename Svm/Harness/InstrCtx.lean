@@ -154,18 +154,11 @@ def InstrFixtureCtx.execEnv (c : InstrFixtureCtx) : Except String ExecEnv := do
   -- The harness's blockhash queue: a zero placeholder, replaced by the last
   -- entry of the recent blockhashes sysvar when that is non-empty.
   let zeroHash := (ByteArray.mk (Array.replicate 32 0), 0)
-  let lastBlockhash := match sysvars.recentBlockhashes with
-    | some d =>
-      let n := loadLE d 0 8
-      if n = 0 then zeroHash
-      else
-        let off := 8 + (n - 1) * 40
-        (d.extract off (off + 32), loadLE d (off + 32) 8)
-    | none => zeroHash
+  let lastBlockhash := (sysvars.recentBlockhashes.bind (·.entries.back?)).getD zeroHash
   -- The instruction harness keeps the accounts in memory only, so the bank
   -- finds no Alpenglow genesis certificate: `alpenglowMigrationSlot` stays
   -- `none` whatever the fixture contains.
-  pure { features := c.features, sysvars, slot := loadLE clock 0 8, executables := c.executables
+  pure { features := c.features, sysvars, slot := clock.slot, executables := c.executables
          epochStakes := .unavailable
          lastBlockhash }
 

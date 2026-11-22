@@ -18,7 +18,7 @@ private def query (bank : SlotBank) (key : Option UInt8) : InstrOutcome := Id.ru
   let code := args ++ #[word 0x85 0 0 (symbolKey "sol_get_epoch_stake"), word 0x95]
   let image := code.foldl (fun b w => b ++ SlotBank.le 8 w.toNat) ByteArray.empty
   let l : Elf.Loaded := ⟨.v0, image, image.size, 0, 0, code.size, image.size, 0, []⟩
-  let a : Admitted := ⟨.empty, #[Pubkey.zero], #[false], #[emptyAccount], {}, {stage := .executed}, none⟩
+  let a : Admitted := ⟨{}, #[Pubkey.zero], #[false], #[emptyAccount], {}, {stage := .executed}, none⟩
   let env := a.executionEnv bank.toBank a.before
   return bpfExecute (executeInstr env) env {keys := a.keys, accounts := a.before}
     ⟨0, #[], .empty⟩ 1000 ⟨l, l.toProgram bank.features⟩ false
@@ -55,7 +55,7 @@ def run : IO Unit := do
     #[(17, .bytes (row 7 37)), (17, .bytes (row 8 64)), (18, .bytes (row 7 9))])
   let bank : SlotBank :=
     { features := .ofList [.enable_get_epoch_stake_syscall], epochStakes := stakes, slot := 2, parentSlot := 1
-      rent := .empty, epochSchedule := {}
+      rent := {}, epochSchedule := {}
       blockhashQueue := #[], feeRateGovernor := ⟨0,0,0,0,0⟩, lamportsPerSignature := 0,
       capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
   -- A complete store may have a partial traversal hint. Keep first

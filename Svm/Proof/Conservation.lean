@@ -57,7 +57,7 @@ theorem sum_map_update (l : List Nat) (hnd : l.Nodup) (j : Nat) (hj : j ∈ l) (
 /-! ## The fee payer and the balance check -/
 
 /-- A validated fee payer has paid exactly the fee. -/
-theorem validateFeePayer_ok {bank : Bank} {rent : ByteArray} {acct : Account} {fee l : Nat}
+theorem validateFeePayer_ok {bank : Bank} {rent : RentSysvar} {acct : Account} {fee l : Nat}
     (h : validateFeePayer bank rent acct fee = .ok l) : l + fee = acct.lamports := by
   unfold validateFeePayer at h
   simp only [] at h
@@ -79,7 +79,7 @@ theorem validateFeePayer_ok {bank : Bank} {rent : ByteArray} {acct : Account} {f
 
 /-- The balance check passed: the writable accounts hold in total what they
 held when execution started (the fee payer after paying the fee). -/
-theorem checkAfter_ok {bank : Bank} {rent : ByteArray} {keys : Array Pubkey} {writable : Array Bool}
+theorem checkAfter_ok {bank : Bank} {rent : RentSysvar} {keys : Array Pubkey} {writable : Array Bool}
     {before after : Array Account} {fpl : Nat}
     (h : checkAfter bank rent keys writable before after fpl = .ok ()) :
     ((((List.range keys.size).filter fun i => writable.getD i false).map fun i =>
@@ -109,7 +109,7 @@ end SlotBank
 
 /-! ## Conservation -/
 
-theorem validateFeePayer_pos {bank : Bank} {rent : ByteArray} {acct : Account} {fee l : Nat}
+theorem validateFeePayer_pos {bank : Bank} {rent : RentSysvar} {acct : Account} {fee l : Nat}
     (h : validateFeePayer bank rent acct fee = .ok l) : acct.lamports ≠ 0 := by
   unfold validateFeePayer at h
   simp only [] at h

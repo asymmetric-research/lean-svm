@@ -182,13 +182,13 @@ def requireSysvarAccount (i : Nat) (id : Pubkey) : M Unit := do
   let some ia := instr.accounts[i]? | fail .missingAccount
   if (← get).txn.keys[ia.indexInTxn]? ≠ some id then fail .invalidArgument
 
-def rentOf (env : Env) : M ByteArray := do
+def rentOf (env : Env) : M RentSysvar := do
   let some r := env.sysvars.rent | fail .unsupportedSysvar
   return r
 
 def clockSlot (env : Env) : M Nat := do
   let some c := env.sysvars.clock | fail .unsupportedSysvar
-  return loadLE c 0 8
+  return c.slot
 
 /-- Firedancer `fd_borrowed_account_set_executable`. -/
 def setExecutable (env : Env) (i : Nat) : M Unit := do

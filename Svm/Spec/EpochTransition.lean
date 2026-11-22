@@ -43,15 +43,15 @@ private def updateRent (bank : SlotBank) : SlotBank := Id.run do
   let mut next := bank
   -- SIMD-0194: fold the old exemption threshold into the rate and publish 1.0.
   if activatedHere bank .deprecate_rent_exemption_threshold then
-    let oldRate := (UInt64.ofNat (loadLE bank.rent 0 8)).toFloat
-    let threshold := Float.ofBits (UInt64.ofNat (loadLE bank.rent 8 8))
+    let oldRate := (UInt64.ofNat (bank.rent.lamportsPerByteYear)).toFloat
+    let threshold := Float.ofBits (UInt64.ofNat (bank.rent.exemptionThresholdBits))
     let rate := (oldRate * threshold).toUInt64
-    let rent := (le 8 rate.toNat ++ le 8 (1.0 : Float).toBits.toNat).push 50
-    next := ({ next with rent }).setSysvar Pubkey.sysvarRent rent
+    let rent : RentSysvar := ⟨rate.toNat, (1.0 : Float).toBits.toNat, 50⟩
+    next := ({ next with rent }).setSysvar Pubkey.sysvarRent rent.encode
   for (gate, rate) in rentRateGates do
     if activatedHere bank gate then
-      let rent := storeLE (next.rent.extract 0 17) 0 rate 8
-      next := ({ next with rent }).setSysvar Pubkey.sysvarRent rent
+      let rent := {next.rent with lamportsPerByteYear := rate}
+      next := ({ next with rent }).setSysvar Pubkey.sysvarRent rent.encode
   return next
 
 private def updateInflationParameters (bank : SlotBank) : SlotBank := Id.run do

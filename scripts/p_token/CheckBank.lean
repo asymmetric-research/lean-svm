@@ -14,10 +14,10 @@ private def makeBank (elf : ByteArray) : SlotBank := Id.run do
     (tokenId, program), (key 4, {emptyAccount with lamports := 5_000_000}),
     (key 1, account (tokenData 10)), (key 2, account (tokenData 0 (key 6))),
     (key 3, account (mintData 15)), (key 5, account (tokenData 5 (key 6) (key 3) none true)),
-    (Pubkey.sysvarRent, { data := rentData, lamports := 1, owner := Pubkey.sysvarOwner, executable := false })]
+    (Pubkey.sysvarRent, { data := rent.encode, lamports := 1, owner := Pubkey.sysvarOwner, executable := false })]
   let initial : SlotBank :=
     { features := features 0, slot := 10, parentSlot := 9
-      rent := rentData, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
+      rent, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := (rows.map (·.2.lamports)).sum, lthash := LtHash.zero
       parentBankHash := zeros 32, parentSignatureCount := 0 }

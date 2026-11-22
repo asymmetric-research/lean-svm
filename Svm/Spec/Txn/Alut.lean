@@ -58,11 +58,6 @@ def slotHashesContains (slots : Array Nat) (slot : Nat) : Bool :=
         go fuel (if slot > slots[mid]! then base else mid) (size - half)
   slots.size ≠ 0 && slots[go slots.size 0 slots.size]! = slot
 
-/-- Slots of the slot hashes sysvar (bincode: u64 count, then (slot, hash)
-pairs). -/
-def slotHashesSlots (d : ByteArray) : Array Nat :=
-  (Array.range (min (loadLE d 0 8) ((d.size - 8) / 40))).map fun i => loadLE d (8 + 40 * i) 8
-
 /-- Firedancer `fd_alut_interp_next`: the addresses one lookup loads, as
 (writable, readonly). -/
 def resolveLookup (slot : Nat) (slotHashes : Array Nat) (lk : TableLookup) (owner : Pubkey)

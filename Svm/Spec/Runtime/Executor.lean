@@ -308,7 +308,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
           -- sysvar.
           let venv : Vote.Env :=
             { features := env.features, sysvars := env.sysvars
-              bankRent := env.sysvars.rent.getD (ByteArray.mk (Array.replicate 17 0))
+              bankRent := env.sysvars.rent.getD {}
               alpenglowMigrated := env.alpenglowMigrationSlot.isSome }
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
           { txn := s.txn, cu := s.cu, result := .ofHost result }

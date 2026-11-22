@@ -334,10 +334,6 @@ def processNextVoteSlot (s : VoteState) (next epoch currentSlot : Nat) : VoteSta
 first. -/
 abbrev SlotHashes := Array (Nat × ByteArray)
 
-def SlotHashes.ofSysvar (d : ByteArray) : SlotHashes :=
-  (Array.range (loadLE d 0 8)).map fun i =>
-    (loadLE d (8 + 40 * i) 8, d.extract (16 + 40 * i) (48 + 40 * i))
-
 /-- The walk of Firedancer `check_slots_are_valid`: `i` runs through the
 vote slots (oldest first), `j` backwards through the slot hashes. -/
 def slotsWalk (lastVoted : Option Nat) (slots : Array Nat) (sh : SlotHashes) :
@@ -557,7 +553,7 @@ structure Env where
   features : FeatureSet
   sysvars : SysvarCache
   /-- The bank's rent parameters (bincode `Rent`). -/
-  bankRent : ByteArray
+  bankRent : RentSysvar
   /-- The Alpenglow genesis certificate exists. -/
   alpenglowMigrated : Bool
 
@@ -609,7 +605,7 @@ def requireAccts (n : Nat) : M Unit := do
 def requireSysvarAcct (i : Nat) (k : Pubkey) : M Unit := do
   if (← keyAt instr i) ≠ k then fail .invalidArgument
 
-def sysvar (v : Option ByteArray) : M ByteArray :=
+def sysvar {α : Type} (v : Option α) : M α :=
   match v with
   | some d => pure d
   | none => fail .unsupportedSysvar
@@ -623,10 +619,6 @@ def signers : M (List Pubkey) := do
 
 def requireSigned (keys : List Pubkey) (k : Pubkey) : M Unit := do
   if !keys.contains k then fail .missingRequiredSignature
-
-def clockSlot (clock : ByteArray) : Nat := loadLE clock 0 8
-def clockEpoch (clock : ByteArray) : Nat := loadLE clock 16 8
-def clockLeaderScheduleEpoch (clock : ByteArray) : Nat := loadLE clock 24 8
 
 /-- Firedancer `get_vote_state_handler_checked`: the vote account's state,
 converted to V4. -/
@@ -655,16 +647,16 @@ def storeState (s : VoteState) : M Unit := do
 
 /-- Firedancer `authorize`.  `keys` are the keys accepted as signatures:
 the instruction's signers, or the derived key of the seeded variants. -/
-def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clock : ByteArray) :
+def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clock : ClockSysvar) :
     M Unit := do
   let s ← loadState instr
   match kind with
   | .voter =>
     -- With a BLS key registered, the voter can only change together with it.
     if s.blsPubkey.isSome then fail .invalidInstructionData
-    let target := clockLeaderScheduleEpoch clock + 1
+    let target := clock.leaderScheduleEpoch + 1
     if target ≥ 2 ^ 64 then fail .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
+    let s ← liftE (setNewAuthorizedVoter s authorized clock.epoch target
       (keys.contains s.authorizedWithdrawer) keys)
     storeState instr env s
   | .withdrawer =>
@@ -677,9 +669,9 @@ def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clo
     let key ← keyAt instr 0
     if !Crypto.Bls12381.proofOfPossessionVerify ("ALPENGLOW".toUTF8 ++ key.bytes ++ blsKey) proof blsKey then
       fail .invalidArgument
-    let target := clockLeaderScheduleEpoch clock + 1
+    let target := clock.leaderScheduleEpoch + 1
     if target ≥ 2 ^ 64 then fail .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
+    let s ← liftE (setNewAuthorizedVoter s authorized clock.epoch target
       (keys.contains s.authorizedWithdrawer) keys)
     storeState instr env { s with blsPubkey := some blsKey }
 
@@ -700,19 +692,19 @@ def requireSignerAcct (i : Nat) : M Unit := do
 
 /-- The slot hashes and clock every vote needs, and the state with the
 epoch's voter checked against the signers. -/
-def beginVote : M (SlotHashes × ByteArray × VoteState) := do
+def beginVote : M (SlotHashes × ClockSysvar × VoteState) := do
   let sh ← sysvar env.sysvars.slotHashes
   let clock ← sysvar env.sysvars.clock
   let s ← loadState instr
-  let (voter, s) ← liftE (authorizedVoter s (clockEpoch clock))
+  let (voter, s) ← liftE (authorizedVoter s clock.epoch)
   requireSigned (← signers instr) voter
-  return (SlotHashes.ofSysvar sh, clock, s)
+  return (sh.entries, clock, s)
 
 /-- Firedancer `process_vote_state_update` / `process_tower_sync`. -/
 def updateTower (u : TowerUpdate) : M Unit := do
   let (sh, clock, s) ← beginVote instr env
   let (lockouts, root) ← liftE (checkAndFilter s u sh)
-  let s ← liftE (processNewVoteState s lockouts root u.timestamp (clockEpoch clock) (clockSlot clock))
+  let s ← liftE (processNewVoteState s lockouts root u.timestamp clock.epoch clock.slot)
   storeState instr env s
 
 /-- Firedancer `withdraw`: take lamports out of the vote account.  Emptying
@@ -729,7 +721,7 @@ def withdraw (lamports : Nat) : M Unit := do
   let remaining := a.lamports - lamports
   if remaining = 0 then
     if s.pendingDelegatorRewards > 0 then fail .insufficientFunds
-    let active := (s.epochCredits.back?.map fun c => decide (clockEpoch clock - c.epoch < 2)).getD false
+    let active := (s.epochCredits.back?.map fun c => decide (clock.epoch - c.epoch < 2)).getD false
     if active then fail (.custom errActiveVoteAccountClose)
     -- Deinitialize: zero the whole account.
     upd (·.writeDataAt instr 0 0 (ByteArray.mk (Array.replicate a.data.size 0)))
@@ -774,7 +766,7 @@ def process : M Unit := do
         inflationRewardsCollector := key, blockRevenueCollector := node
         inflationRewardsCommissionBps := commission * 100
         blockRevenueCommissionBps := defaultBlockRevenueCommissionBps
-        authorizedVoters := [(clockEpoch clock, voter)] }
+        authorizedVoters := [(clock.epoch, voter)] }
   | .authorize key kind =>
     requireSysvarAcct instr 1 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
@@ -814,7 +806,7 @@ def process : M Unit := do
     let _ ← sysvar env.sysvars.slotHashes
     requireSysvarAcct instr 2 Pubkey.sysvarClock
     let (sh, clock, s) ← beginVote instr env
-    let s ← liftE (processVote s slots hash sh (clockEpoch clock) (clockSlot clock))
+    let s ← liftE (processVote s slots hash sh clock.epoch clock.slot)
     let s ← match timestamp with
       | some ts => liftE (processTimestamp s (slots.foldl max 0) ts)
       | none => pure s

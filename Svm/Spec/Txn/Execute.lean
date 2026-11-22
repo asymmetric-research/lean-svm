@@ -203,7 +203,7 @@ def checkAge (bank : Bank) (tx : Txn) (keys : Array Pubkey) (writable : Array Bo
     | none => .error .blockhashNotFound
 
 /-- Firedancer `fd_validate_fee_payer`: the balance left after the fee. -/
-def validateFeePayer (bank : Bank) (rent : ByteArray) (acct : Account) (fee : Nat) :
+def validateFeePayer (bank : Bank) (rent : RentSysvar) (acct : Account) (fee : Nat) :
     Except TxnError Nat :=
   if acct.lamports = 0 then .error .invalidAccountForFee
   else if acct.owner ≠ Pubkey.systemProgram then .error .invalidAccountForFee
@@ -292,7 +292,7 @@ def loadAccounts (bank : Bank) (tx : Txn) (keys : Array Pubkey) (accounts : Arra
 /-- Firedancer `fd_executor_txn_check`: after successful execution, no
 writable account may have become rent paying (the incinerator excepted),
 and the writable accounts' lamports must add up as before. -/
-def checkAfter (bank : Bank) (rent : ByteArray) (keys : Array Pubkey) (writable : Array Bool)
+def checkAfter (bank : Bank) (rent : RentSysvar) (keys : Array Pubkey) (writable : Array Bool)
     (before after : Array Account) (feePayerLamports : Nat) : Except TxnError Unit :=
   let relax := bank.features.active .relax_post_exec_min_balance_check
   -- The writable accounts, and what each held when execution started: the
@@ -342,7 +342,7 @@ def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnC
 /-- A transaction that may be included: what the checks up to its age
 established. -/
 structure Admitted where
-  rent : ByteArray
+  rent : RentSysvar
   keys : Array Pubkey
   writable : Array Bool
   before : Array Account
@@ -355,7 +355,7 @@ structure Admitted where
 /-- Resolve lookup tables against the parent, then check the lock limit and
 uniqueness on the complete key list, including the static keys. -/
 def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) := do
-  let slotHashes := bank.sysvars.slotHashes.map slotHashesSlots
+  let slotHashes := bank.sysvars.slotHashes.map fun s => s.entries.map Prod.fst
   if tx.version = .v0 && slotHashes.isNone then throw .accountNotFound
   let lookedUp ← tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
   let keys := tx.staticKeys ++ lookedUp

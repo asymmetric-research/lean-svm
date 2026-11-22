@@ -1,3 +1,4 @@
+import Svm.Spec.Runtime.SlotHistory
 import Svm.Spec.EpochTransition
 
 /-!
@@ -65,46 +66,29 @@ The timestamp stays the parent's (it is set from the block footer); a new
 epoch starts at that timestamp.  `none` if there is no clock to update. -/
 def updateClock (b : SlotBank) : Option SlotBank := do
   let old ← b.account Pubkey.sysvarClock
-  if old.data.size < 40 then none
-  let unixTimestamp := loadLE old.data 32 8
-  let epochStart := if b.parentEpoch ≠ b.epoch then unixTimestamp else loadLE old.data 8 8
-  return b.setSysvar Pubkey.sysvarClock
-    (le 8 b.slot ++ le 8 epochStart ++ le 8 b.epoch
-      ++ le 8 (EpochSchedule.leaderScheduleEpochOf b.epochSchedule b.slot) ++ le 8 unixTimestamp)
-
-/-- Size of the slot hashes sysvar. -/
-def slotHashesSize : Nat := 20488
-/-- Entries the slot hashes sysvar holds. -/
-def slotHashesCap : Nat := 512
+  let clock ← ClockSysvar.decode old.data
+  let epochStart := if b.parentEpoch ≠ b.epoch then clock.unixTimestamp else clock.epochStartTimestamp
+  return b.setSysvar Pubkey.sysvarClock (ClockSysvar.encode
+    ⟨b.slot, epochStart, b.epoch, b.epochSchedule.leaderScheduleEpochOf b.slot, clock.unixTimestamp⟩)
 
 /-- Firedancer `fd_sysvar_slot_hashes_update`: record the parent's bank hash,
 newest first.  `none` if the sysvar is malformed. -/
 def updateSlotHashes (b : SlotBank) : Option SlotBank := do
   let b := if (b.account Pubkey.sysvarSlotHashes).isNone then
-      b.setSysvar Pubkey.sysvarSlotHashes (zeros slotHashesSize)
+      b.setSysvar Pubkey.sysvarSlotHashes (zeros SlotHashesSysvar.byteSize)
     else b
   let acc ← b.account Pubkey.sysvarSlotHashes
-  if acc.owner ≠ Pubkey.sysvarOwner || acc.data.size < slotHashesSize then none
-  let cnt := loadLE acc.data 0 8
-  if cnt > slotHashesCap then none
-  let data :=
-    match (List.range cnt).find? fun i => loadLE acc.data (8 + 40 * i) 8 == b.parentSlot with
-    | some i => b.parentBankHash.copySlice 0 acc.data (16 + 40 * i) 32
-    | none =>
-      let keep := min cnt (slotHashesCap - 1)
-      let shifted := acc.data.copySlice 8 acc.data 48 (40 * keep)
-      let d := storeLE shifted 8 b.parentSlot 8
-      let d := b.parentBankHash.copySlice 0 d 16 32
-      storeLE d 0 (keep + 1) 8
+  guard (acc.owner == Pubkey.sysvarOwner && acc.data.size ≥ SlotHashesSysvar.byteSize)
+  let hashes ← SlotHashesSysvar.decode acc.data
+  let data := SlotHashesSysvar.encode (SlotHashesSysvar.record hashes b.parentSlot b.parentBankHash)
   return b.putTracked Pubkey.sysvarSlotHashes (b.toppedUp { acc with data })
 
 /-- SIMD-0047 (`fd_sysvar_last_restart_slot_update`): publish the latest
 hard-fork slot at or before this bank; write only when the value changes. -/
 def updateLastRestartSlot (b : SlotBank) : SlotBank :=
   let want := (b.hardForks.filter (·.1 ≤ b.slot)).foldl (fun m f => max m f.1) 0
-  let have? := (b.account Pubkey.sysvarLastRestartSlot).bind fun a =>
-    if a.data.size = 8 then some (loadLE a.data 0 8) else none
-  if have? = some want then b else b.setSysvar Pubkey.sysvarLastRestartSlot (le 8 want)
+  let have? := (b.account Pubkey.sysvarLastRestartSlot).bind fun a => (LastRestartSlot.decode a.data).map (·.slot)
+  if have? = some want then b else b.setSysvar Pubkey.sysvarLastRestartSlot (LastRestartSlot.encode ⟨want⟩)
 
 /-- Firedancer `fd_runtime_block_sysvar_update_pre_execute` for a slot other
 than genesis. -/
@@ -213,80 +197,25 @@ def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : Except BlockError SlotBa
 
 /-- `MAX_RECENT_BLOCKHASHES`: live entries of the blockhash queue. -/
 def blockhashQueueMax : Nat := 301
-/-- Entries of the recent blockhashes sysvar. -/
-def recentBlockhashesCap : Nat := 150
-def recentBlockhashesSize : Nat := 6008
-
 /-- Firedancer `fd_sysvar_recent_hashes_update`: register the block's hash
 and publish the newest hashes, newest first. -/
 def updateRecentBlockhashes (b : SlotBank) (blockhash : ByteArray) : SlotBank :=
   let q := if b.blockhashQueue.size ≥ blockhashQueueMax then b.blockhashQueue.extract 1 b.blockhashQueue.size
     else b.blockhashQueue
   let q := q.push (blockhash, b.lamportsPerSignature)
-  let n := min q.size recentBlockhashesCap
-  let entries := (List.range n).foldl (init := le 8 n) fun acc i =>
-    let (h, lps) := q[q.size - 1 - i]!
-    acc ++ h ++ le 8 lps
   -- A blockhash that left the queue cannot be named any more; its part of
   -- the status cache goes with it.
   let b := { b with blockhashQueue := q
                     processed := b.processed.filter fun (h, _) => q.any (·.1 = h) }
-  b.setSysvar Pubkey.sysvarRecentBlockhashes (entries ++ zeros (recentBlockhashesSize - entries.size))
+  b.setSysvar Pubkey.sysvarRecentBlockhashes (RecentBlockhashes.ofQueue q)
 
-/-- Slots the slot history covers. -/
-def slotHistoryMaxEntries : Nat := 1024 * 1024
-def slotHistoryWords : Nat := slotHistoryMaxEntries / 64
-def slotHistorySize : Nat := 131097
-
-/-- Set or clear the bit of `slot` in a bit vector of `words` 64-bit words
-starting at byte 9. -/
-def slotHistoryBit (data : ByteArray) (words slot : Nat) (value : Bool) : ByteArray :=
-  let i := 9 + (slot / 64 % words) * 8 + slot % 64 / 8
-  let mask : UInt8 := UInt8.ofNat (2 ^ (slot % 8))
-  let byte := data.get! i
-  data.set! i (if value then byte ||| mask else byte &&& ~~~mask)
-
-/-- The slot history account after this slot: the slot is marked as
-processed and the slots skipped since the last one as not.  `none` if the
-sysvar is malformed. -/
+/-- Mark this slot and clear any skipped slots. Preserve the account's other fields. -/
 def slotHistoryAccount (b : SlotBank) : Option Account := do
-  let fresh : Account :=
-    -- `SlotHistory::default()`: slot 0 is set, the next slot is 1.
-    let d := zeros slotHistorySize
-    let d := d.set! 0 1
-    let d := storeLE d 1 slotHistoryWords 8
-    let d := storeLE d 9 1 8
-    let d := storeLE d (9 + 8 * slotHistoryWords) slotHistoryMaxEntries 8
-    let d := storeLE d (17 + 8 * slotHistoryWords) 1 8
-    { lamports := 0, data := d, owner := Pubkey.sysvarOwner, executable := false }
+  let fresh : Account := { emptyAccount with data := SlotHistory.fresh.encode, owner := Pubkey.sysvarOwner }
   let acc := (b.account Pubkey.sysvarSlotHistory).getD fresh
-  if acc.owner ≠ Pubkey.sysvarOwner then none
-  let d := acc.data
-  -- `fd_sysvar_slot_history_validate`
-  if d.size < 17 then none
-  let hasBits := (d.get! 0).toNat
-  if hasBits > 1 then none
-  if hasBits = 1 && (d.size < 25 || loadLE d 1 8 * 8 + 25 > d.size) then none
-  let d ← if hasBits = 1 then pure d
-    else if d.size < slotHistorySize then none
-    else
-      let d := d.set! 0 1
-      let d := storeLE d 1 slotHistoryWords 8
-      let d := (zeros (8 * slotHistoryWords)).copySlice 0 d 9 (8 * slotHistoryWords)
-      let d := storeLE d (9 + 8 * slotHistoryWords) slotHistoryMaxEntries 8
-      pure (storeLE d (17 + 8 * slotHistoryWords) 0 8)
-  let words := loadLE d 1 8
-  if words = 0 then return { acc with data := d }
-  if words * 8 + 25 > d.size then none
-  let footer := 9 + 8 * words
-  let next := loadLE d (footer + 8) 8
-  let d :=
-    if b.slot > next && b.slot - next ≥ slotHistoryMaxEntries then
-      (zeros (8 * words)).copySlice 0 d 9 (8 * words)
-    else (List.range (b.slot - next)).foldl (init := d) fun d i => slotHistoryBit d words (next + i) false
-  let d := slotHistoryBit d words b.slot true
-  let d := storeLE d (footer + 8) ((b.slot + 1) % 2 ^ 64) 8
-  return { acc with data := d }
+  guard (acc.owner == Pubkey.sysvarOwner)
+  let history ← SlotHistory.decode acc.data
+  return { acc with data := (← history.record b.slot).encode }
 
 /-- Firedancer `fd_sysvar_slot_history_update`. -/
 def updateSlotHistory (b : SlotBank) : Option SlotBank :=

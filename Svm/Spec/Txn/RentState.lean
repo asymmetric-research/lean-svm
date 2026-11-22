@@ -56,7 +56,7 @@ def rentTransitionAllowed (pre post : RentState) : Bool :=
 
 /-- Firedancer `fd_executor_check_static_account_rent_state_transition`:
 an account whose size does not change goes from `pre` to `post` lamports. -/
-def staticRentTransitionAllowed (rent : ByteArray) (pre post dataSize : Nat) (relax : Bool) :
+def staticRentTransitionAllowed (rent : RentSysvar) (pre post dataSize : Nat) (relax : Bool) :
     Bool :=
   let minBalance := rentExemptMinimum rent dataSize
   let preState := preRentState pre dataSize minBalance relax

@@ -24,6 +24,15 @@ def decode (data : ByteArray) : Option EpochSchedule := do
            warmup := data.get! 16 == 1, firstNormalEpoch := loadLE data 17 8
            firstNormalSlot := loadLE data 25 8 }
 
+private def encodeWithFlagWidth (s : EpochSchedule) (width : Nat) : ByteArray :=
+  Bytes.le 8 s.slotsPerEpoch ++ Bytes.le 8 s.leaderScheduleSlotOffset ++
+    Bytes.le width (if s.warmup then 1 else 0) ++ Bytes.le 8 s.firstNormalEpoch ++ Bytes.le 8 s.firstNormalSlot
+
+def encode (s : EpochSchedule) := encodeWithFlagWidth s 1
+
+/-- The syscall's repr(C) struct pads the one-byte warmup flag to eight bytes. -/
+def encodeVm (s : EpochSchedule) := encodeWithFlagWidth s 8
+
 /-- Firedancer `fd_slot_to_epoch`: warmup epochs double in length, starting at 32 slots. -/
 def epochOf (schedule : EpochSchedule) (slot : Nat) : Nat :=
   if slot < schedule.firstNormalSlot then

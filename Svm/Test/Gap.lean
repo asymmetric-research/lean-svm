@@ -13,17 +13,17 @@ private abbrev zeros := SlotBank.zeros
 private def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 
 private def makeBank (elf : ByteArray) : SlotBank :=
-  let rentData := storeLE (storeLE (zeros 17) 0 3480 8) 8 0x4000000000000000 8
+  let rent : RentSysvar := ⟨3480, 0x4000000000000000, 0⟩
   let builtin : Account := {emptyAccount with owner := Pubkey.nativeLoader, executable := true, lamports := 1}
   let b : SlotBank :=
     { features := .ofList ([.reenable_sbpf_v0_execution, .enable_get_epoch_stake_syscall, .reenable_zk_elgamal_proof_program] ++ assumedActive.map Prod.fst), slot := 10, parentSlot := 9
-      rent := rentData, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
+      rent, epochStakes := .unavailable, epochSchedule := {}, blockhashQueue := #[(zeros 32, 5000)]
       feeRateGovernor := ⟨5000, 0, 5000, 5000, 50⟩, lamportsPerSignature := 5000
       capitalization := 20_000_000, lthash := LtHash.zero, parentBankHash := zeros 32, parentSignatureCount := 0 }
   let b := (b.put (key 1) {emptyAccount with lamports := 5_000_000}).put (key 2) {emptyAccount with lamports := 2_000_000}
   let b := (b.put Pubkey.systemProgram builtin).put Pubkey.zkElGamalProofProgram builtin
   let b := b.put (key 3) {builtin with owner := Pubkey.bpfLoader, data := elf}
-  let b := (b.setSysvar Pubkey.sysvarClock (zeros 40)).setSysvar Pubkey.sysvarRent rentData
+  let b := (b.setSysvar Pubkey.sysvarClock (zeros 40)).setSysvar Pubkey.sysvarRent rent.encode
   {b with parentStore := b.accounts, changes := ∅}
 
 private def transfer (gap : Bool) : Txn :=

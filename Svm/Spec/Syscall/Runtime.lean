@@ -35,7 +35,7 @@ layout. -/
 def getClock : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 40 (sysvarBaseCost + 40)
   let some c := (← getCtx).sysvars.clock | fail (.instr .unsupportedSysvar)
-  writeSlice l (c.extract 0 40)
+  writeSlice l c.encode
   setR0 0
 
 /-- `sol_get_epoch_schedule_sysvar`: bincode (8,8,1,8,8) to the padded
@@ -43,7 +43,7 @@ def getClock : Syscall := fun out _ _ _ _ => do
 def getEpochSchedule : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 40 (sysvarBaseCost + 40)
   let some b := (← getCtx).sysvars.epochSchedule | fail (.instr .unsupportedSysvar)
-  writeSlice l (b.extract 0 16 ++ b.extract 16 17 ++ zeros 7 ++ b.extract 17 33)
+  writeSlice l b.encodeVm
   setR0 0
 
 /-- `sol_get_rent_sysvar`: bincode (8,8,1) to the padded 24-byte VM
@@ -51,14 +51,14 @@ struct. -/
 def getRent : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 24 (sysvarBaseCost + 24)
   let some b := (← getCtx).sysvars.rent | fail (.instr .unsupportedSysvar)
-  writeSlice l (b.extract 0 17 ++ zeros 7)
+  writeSlice l (b.encode ++ zeros 7)
   setR0 0
 
 /-- SIMD-0047: copy the cached last restart slot as a little-endian u64. -/
 def getLastRestartSlot : Syscall := fun out _ _ _ _ => do
   let l ← sysvarOut out 8 8 (sysvarBaseCost + 8)
   let some b := (← getCtx).sysvars.lastRestartSlot | fail (.instr .unsupportedSysvar)
-  writeSlice l (b.extract 0 8)
+  writeSlice l b.encode
   setR0 0
 
 /-- `sol_get_epoch_rewards_sysvar`: the 81-byte bincode image padded to the
@@ -72,7 +72,7 @@ def getEpochRewards : Syscall := fun out _ _ _ _ => do
     fail .syscall
   let l ← st out 16 96
   let some b := ctx.sysvars.epochRewards | fail (.instr .unsupportedSysvar)
-  writeBytes l (b.extract 0 EpochRewardsSysvar.byteSize ++ zeros (96 - EpochRewardsSysvar.byteSize))
+  writeBytes l (b.encode ++ zeros (96 - EpochRewardsSysvar.byteSize))
   setR0 0
 
 /-- SIMD-0133 `sol_get_epoch_stake`: total stake for a null address, else the stake
@@ -99,15 +99,7 @@ def getSysvar : Syscall := fun idVaddr out offset sz _ => do
   let id ← readBytes idLoc 32
   if offset + sz > u64Max then fail (.instr .arithmeticOverflow)
   let sv := (← getCtx).sysvars
-  let data? : Option ByteArray :=
-    if id = Pubkey.sysvarClock.bytes then sv.clock
-    else if id = Pubkey.sysvarEpochSchedule.bytes then sv.epochSchedule
-    else if id = Pubkey.sysvarEpochRewards.bytes then sv.epochRewards
-    else if id = Pubkey.sysvarRent.bytes then sv.rent
-    else if id = Pubkey.sysvarSlotHashes.bytes then sv.slotHashes
-    else if id = Pubkey.sysvarStakeHistory.bytes then sv.stakeHistory
-    else if id = Pubkey.sysvarLastRestartSlot.bytes then sv.lastRestartSlot
-    else none
+  let data? := sv.byId id
   match data? with
   | none => setR0 2
   | some data =>

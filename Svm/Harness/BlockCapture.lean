@@ -173,7 +173,7 @@ structure BlockSetup extends BankSeed where
 private def BlockCapture.bankSeed (c : BlockCapture) (accounts : CapturedAccounts)
     (store : AccountStore) (source : EpochAccountSource) (hardForks : List (Nat × Nat)) :
     Except String BankSeed := do
-  let some rent := (store.lookup Pubkey.sysvarRent).map (·.data) | throw "block context lacks rent"
+  let some rent := (store.lookup Pubkey.sysvarRent).bind (RentSysvar.decode ·.data) | throw "missing or invalid rent sysvar"
   let some scheduleAccount := store.lookup Pubkey.sysvarEpochSchedule | throw "block context lacks an epoch schedule"
   let some epochSchedule := EpochSchedule.decode scheduleAccount.data | throw "invalid epoch schedule"
   let pEpoch := EpochSchedule.epochOf epochSchedule c.parentSlot
@@ -220,8 +220,8 @@ the parent's last-restart sysvar stands in for them at bootstrap. Later slots
 derive a child of the carried bank, rather than replacing it with this seed. -/
 def BlockCapture.replayBank (c : BlockCapture) : Except String BankSeed := do
   let accounts := CapturedAccounts.ofRows c.accountRows
-  let forks := ((accounts.lookup Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map
-    fun a => (loadLE a.data 0 8, 1)
+  let restart := (accounts.lookup Pubkey.sysvarLastRestartSlot).bind (LastRestartSlot.decode ·.data)
+  let forks := restart.toList.map fun r => (r.slot, 1)
   let source := match c.header with | .epoch .. => .epochSnapshot | .ordinary .. => .sparseDump
   c.bankSeed accounts accounts.store source forks
 

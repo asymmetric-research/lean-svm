@@ -28,9 +28,9 @@ burn percent).  Thresholds 1.0 and 2.0 are exact integer products; any
 other threshold goes through `f64` arithmetic and Rust's saturating cast,
 modelled with Lean's `Float` (opaque to proofs).  We could consider modelling
 the Float of pure UInt64/Nat, for now this is fine though. -/
-def rentExemptMinimum (rent : ByteArray) (dataLen : Nat) : Nat :=
-  let lpb := loadLE rent 0 8
-  let bits := loadLE rent 8 8
+def rentExemptMinimum (rent : RentSysvar) (dataLen : Nat) : Nat :=
+  let lpb := rent.lamportsPerByteYear
+  let bits := rent.exemptionThresholdBits
   let bytes := dataLen + accountStorageOverhead
   -- SIMD-0194 sets the threshold to 1.0: the first branch needs no float conversion.
   if bits == 0x3ff0000000000000 then (bytes * lpb) % 2 ^ 64
@@ -295,14 +295,14 @@ def requireRecentBlockhashes (i : Nat) (env : Env) : M Unit := do
   requireKey i Pubkey.sysvarRecentBlockhashes
   if env.sysvars.recentBlockhashes.isNone then throw .unsupportedSysvar
 
-def requireRent (i : Nat) (env : Env) : M ByteArray := do
+def requireRent (i : Nat) (env : Env) : M RentSysvar := do
   requireKey i Pubkey.sysvarRent
   let some r := env.sysvars.rent | throw .unsupportedSysvar
   return r
 
 def recentBlockhashesEmpty (env : Env) : Bool :=
   match env.sysvars.recentBlockhashes with
-  | some d => loadLE d 0 8 == 0
+  | some d => d.entries.isEmpty
   | none => true
 
 /-- Firedancer `fd_system_program_set_nonce_state`: overwrite the start of

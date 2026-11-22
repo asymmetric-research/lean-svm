@@ -80,7 +80,7 @@ def check (bytes : ByteArray) : Except String (Array String) := do
   let some clock := sysvars.clock | throw "fixture lacks a valid clock"
   let some queue := bankm.subs 1 | throw "bad blockhash queue"
   let bank : Bank :=
-    { features, slot := loadLE clock 0 8, sysvars, account := store
+    { features, slot := clock.slot, sysvars, account := store
       epochStakes := .known (bankm.nat 4) none
       blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2) }
   let tx ← parseTxn txm
