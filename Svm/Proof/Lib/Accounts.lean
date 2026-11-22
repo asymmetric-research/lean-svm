@@ -1,4 +1,5 @@
 import Svm.Proof.Codec
+import Svm.Proof.ByteFrame
 import Svm.Spec.Txn.Alut
 import Svm.Spec.Runtime.StakeDelegation
 
@@ -28,6 +29,62 @@ theorem StakeDelegation.decode_eq (b : ByteArray) : StakeDelegation.decode b = (
   · cases k <;> simp [h, show ¬ 197 ≤ b.size by omega]
   · cases k <;> by_cases t : loadLE b 0 4 = 2 <;>
       simp [h, t, show 197 ≤ b.size by omega, show ¬ b.size < 4 by omega] <;> omega
+
+namespace StakeDelegation
+
+theorem writeReward_layout (b : ByteArray) (amount observed : Nat) (deactivate : Option Nat) :
+    writeReward b amount observed deactivate =
+      let b := storeLE (storeLE b 156 amount 8) 188 observed 8
+      match deactivate with
+      | some epoch => storeLE b 172 epoch 8
+      | none => b := rfl
+
+private theorem decode_if (b : ByteArray) : decode b =
+    if 197 ≤ b.size ∧ loadLE b 0 4 = 2 then (Pubkey.ofBytes? (b.extract 124 156)).map fun vote =>
+      ⟨vote, loadLE b 156 8, loadLE b 164 8, loadLE b 172 8, loadLE b 188 8⟩ else none := by
+  rw [decode_eq]
+  by_cases hc : 197 ≤ b.size ∧ loadLE b 0 4 = 2
+  · simp only [hc, and_self, guard, failure, decide_true, beq_self_eq_true, Bool.and_self, ite_true]
+    cases Pubkey.ofBytes? (b.extract 124 156) <;> rfl
+  · have : (decide (b.size ≥ 197) && loadLE b 0 4 == 2) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, beq_eq_false_iff_ne]; omega
+    simp only [this, hc, guard, failure, Bool.false_eq_true, ite_false]
+    rfl
+
+/-- A payout changes the delegated amount, the credits observed and, when
+given, the deactivation epoch, and nothing else that the codec reads. -/
+theorem decode_writeReward {b : ByteArray} {s : StakeDelegation} (h : decode b = some s)
+    (amount observed : Nat) (deactivate : Option Nat) :
+    decode (writeReward b amount observed deactivate) = some { s with
+      amount := amount % 2 ^ 64, observed := observed % 2 ^ 64
+      deactivation := (deactivate.map (· % 2 ^ 64)).getD s.deactivation } := by
+  rw [decode_if] at h ⊢
+  by_cases hc : 197 ≤ b.size ∧ loadLE b 0 4 = 2
+  · simp only [hc, and_self, ite_true, Option.map_eq_some_iff] at h
+    obtain ⟨vote, hv, rfl⟩ := h
+    cases deactivate <;>
+    simp (disch := ((try simp only [storeLE_size]); omega)) only [writeReward_layout, storeLE_size,
+      loadLE_storeLE_disjoint, loadLE_storeLE, extract_storeLE_disjoint, hc, hv, and_self, ite_true,
+      Option.map_some, Option.map_none, Option.getD_some, Option.getD_none, show (256 : Nat) ^ 8 = 2 ^ 64 from rfl]
+  · simp only [hc, ite_false, reduceCtorEq] at h
+
+/-- A payout writes only those three fields: the metadata, the activation
+epoch, the warmup rate, the flags and any trailing bytes keep their bytes. -/
+theorem writeReward_frame (b : ByteArray) (amount observed : Nat) (deactivate : Option Nat) :
+    ByteFrame b (writeReward b amount observed deactivate) fun i =>
+      ByteFrame.span 156 8 i ∨ ByteFrame.span 172 8 i ∨ ByteFrame.span 188 8 i := by
+  have store (e : ByteArray) (off v : Nat) (h : off = 156 ∨ off = 172 ∨ off = 188) :
+      ByteFrame e (storeLE e off v 8) fun i =>
+        ByteFrame.span 156 8 i ∨ ByteFrame.span 172 8 i ∨ ByteFrame.span 188 8 i :=
+    (ByteFrame.store e off v 8).weaken fun i _ hi => by
+      rcases h with rfl | rfl | rfl <;> simp only [hi, true_or, or_true]
+  rw [writeReward_layout]
+  cases deactivate with
+  | none => exact (store _ _ _ (by omega)).trans (store _ _ _ (by omega))
+  | some epoch =>
+    exact ((store _ _ _ (by omega)).trans (store _ _ _ (by omega))).trans (store _ _ _ (by omega))
+
+end StakeDelegation
 
 theorem LookupTableMeta.decode_eq (d : ByteArray) : LookupTableMeta.decode d =
     if d.size < 22 || loadLE d 0 4 ≠ 1 then none

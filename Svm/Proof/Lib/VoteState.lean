@@ -1,4 +1,5 @@
 import Svm.Proof.Codec
+import Svm.Proof.Local
 import Svm.Spec.Program.VoteState
 
 /-!
@@ -201,5 +202,88 @@ theorem decode_eq (vk : Pubkey) (d : ByteArray) : decode vk d = Hand.decode vk d
       try rfl
     | 4 => rfl
     | k + 5 => rfl
+
+/-! ## The pending delegator rewards in place
+
+Reward sweeps and fee deposits read and write the pending delegator rewards
+at a byte offset without decoding the account.  For an account that decodes,
+the offset is the codec's `pendingDelegatorRewards` field. -/
+
+theorem v4PendingRewardsOffset_some {d : ByteArray} {off : Nat} (h : v4PendingRewardsOffset d = some off) :
+    off = 136 ∧ d.size = stateV4Size ∧ loadLE d 0 4 = 3 := by
+  unfold v4PendingRewardsOffset at h
+  split at h
+  · rename_i c
+    simp only [Bool.and_eq_true, beq_iff_eq] at c
+    cases h
+    exact ⟨rfl, c.1, c.2⟩
+  · cases h
+
+/-- A V4 account decodes as the V4 layout after its tag. -/
+theorem decode_v4 (vk : Pubkey) {d : ByteArray} (hs : 4 ≤ d.size) (ht : loadLE d 0 4 = 3) :
+    decode vk d = (Layout.v4.dec { b := d, pos := 4 }).map fun w => .current w.1 := by
+  simp only [decode]
+  rw [show Codec.u32.dec { b := d } = (uint 4).dec { b := d, pos := 0 } from rfl, uint_dec]
+  simp only [show ¬ d.size < 0 + 4 by omega, ite_false, ht, Option.bind_eq_bind, Option.bind_some, Nat.zero_add]
+  cases Layout.v4.dec { b := d, pos := 4 } <;> rfl
+
+/-- The bytes at the V4 offset hold the decoded pending rewards, and writing
+them changes the pending rewards and nothing else that the codec reads, even
+though the votes, voters and credits after them have variable lengths. -/
+theorem v4PendingRewards {vk : Pubkey} {d : ByteArray} {s : VoteState} {off : Nat}
+    (hd : decode vk d = some (.current s)) (ho : v4PendingRewardsOffset d = some off) (x : Nat) :
+    loadLE d off 8 = s.pendingDelegatorRewards ∧
+    decode vk (storeLE d off x 8) = some (.current { s with pendingDelegatorRewards := x % 2 ^ 64 }) := by
+  obtain ⟨rfl, hs, ht⟩ := v4PendingRewardsOffset_some ho
+  rw [decode_v4 vk (by rw [hs]; decide) ht] at hd
+  rw [decode_v4 vk (by rw [storeLE_size, hs]; decide) (by rw [loadLE_storeLE_disjoint _ _ _ _ _ _ (by omega), ht])]
+  obtain ⟨⟨s', r⟩, hv, he⟩ := Option.map_eq_some_iff.mp hd
+  simp only [Versioned.current.injEq] at he
+  subst he
+  have hsz : d.size = 3762 := hs
+  have hsz' : (storeLE d 136 x 8).size = 3762 := by rw [storeLE_size, hsz]
+  -- The fields before the pending rewards have fixed widths.
+  simp only [Layout.v4, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, key_dec_at,
+    show u16 = uint 2 from rfl, show u64 = uint 8 from rfl, uint_dec, hsz, hsz', Nat.reduceAdd, Nat.reduceLT,
+    ↓reduceIte, Option.bind_some] at hv ⊢
+  have hkey : ∀ p, p + 32 ≤ 136 → keyAt (storeLE d 136 x 8) p = keyAt d p := fun p hp => by
+    simp only [keyAt, extract_storeLE_disjoint _ _ _ _ _ _ (Or.inl hp)]
+  have hload : ∀ p n, p + n ≤ 136 → loadLE (storeLE d 136 x 8) p n = loadLE d p n := fun p n hp =>
+    loadLE_storeLE_disjoint _ _ _ _ _ _ (Or.inl hp)
+  rw [hkey 4 (by decide), hkey 36 (by decide), hkey 68 (by decide), hkey 100 (by decide), hload 132 2 (by decide),
+    hload 134 2 (by decide), loadLE_storeLE _ _ _ _ (by rw [hsz]; decide), show (256 : Nat) ^ 8 = 2 ^ 64 from rfl]
+  -- The fields after them read the same, since only bytes before them changed.
+  rw [Local.bind_eq (option_local (bytes_local _)) ?hg (SameFrom.storeLE d x (show 136 + 8 ≤ 144 by decide))]
+  · simp only [Option.bind_eq_some_iff] at hv
+    obtain ⟨w7, e7, w8, e8, w9, e9, w10, e10, w11, e11, w12, e12, w13, e13, he⟩ := hv
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    simp only [e7, e8, e9, e10, e11, e12, e13, Option.bind_some, Option.map_some]
+    exact ⟨trivial, trivial⟩
+  · unfold Layout.landedVote Layout.voters Layout.epochCredits
+    codec_local
+
+/-- Fee deposits find the pending rewards of a V4 account where reward sweeps do. -/
+theorem pendingDelegatorRewardsOffset_current {vk : Pubkey} {d : ByteArray} {s : VoteState} {off : Nat}
+    (hd : decode vk d = some (.current s)) (ho : pendingDelegatorRewardsOffset d = some off) :
+    v4PendingRewardsOffset d = some off := by
+  unfold pendingDelegatorRewardsOffset at ho
+  split at ho
+  · rename_i c
+    simp only [Bool.and_eq_true, beq_iff_eq] at c
+    have v5 : decode vk d = some .v5 := by
+      simp only [decode]
+      rw [show Codec.u32.dec { b := d } = (uint 4).dec { b := d, pos := 0 } from rfl, uint_dec]
+      simp [c.1, c.2, stateV5Size]
+    rw [v5] at hd
+    cases hd
+  · exact ho
+
+/-- `v4PendingRewards` at the offset that fee deposits use. -/
+theorem pendingDelegatorRewards {vk : Pubkey} {d : ByteArray} {s : VoteState} {off : Nat}
+    (hd : decode vk d = some (.current s)) (ho : pendingDelegatorRewardsOffset d = some off) (x : Nat) :
+    loadLE d off 8 = s.pendingDelegatorRewards ∧
+    decode vk (storeLE d off x 8) = some (.current { s with pendingDelegatorRewards := x % 2 ^ 64 }) :=
+  v4PendingRewards hd (pendingDelegatorRewardsOffset_current hd ho) x
 
 end Svm.Vote

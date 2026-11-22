@@ -36,7 +36,9 @@ def stateV4Size : Nat := 3762
 /-- Size of a V5 vote account. -/
 def stateV5Size : Nat := 951
 
-/-- In V4 the pending rewards follow the discriminant, four pubkeys and two u16 commissions. -/
+/-- In V4 the pending rewards follow the discriminant, four pubkeys and two u16
+commissions.  `Svm.Proof.Lib.VoteState` proves that they are the codec's
+`pendingDelegatorRewards`. -/
 def v4PendingRewardsOffset (data : ByteArray) : Option Nat :=
   if data.size == stateV4Size && loadLE data 0 4 == 3 then some (4 + 4 * 32 + 2 * 2) else none
 

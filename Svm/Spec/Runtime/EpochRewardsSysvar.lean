@@ -29,7 +29,8 @@ def codec : Codec EpochRewardsSysvar := record do
            distributedRewards, active }
 
 /-- Where the two fields that change in place are: after four `u64`s, the hash
-and the `u128`. -/
+and the `u128`.  `Svm.Proof.EpochRewardsSysvar` proves that they are the
+codec's `distributedRewards` and `active`. -/
 private def distributedOffset := 8 + 8 + 32 + 16 + 8
 private def activeOffset := distributedOffset + 8
 def byteSize := activeOffset + 1

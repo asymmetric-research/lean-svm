@@ -87,4 +87,47 @@ theorem writeDistributed_fields (d : ByteArray) (n : Nat) (h : 81 ≤ d.size) :
   intro i hi away
   rw [getByte_storeLE_outside _ _ _ _ _ away, getByte_extract _ _ _ _ (by omega), Nat.zero_add]
 
+/-- A partition payout changes the distributed amount and nothing else that
+the codec reads. -/
+theorem decode_writeDistributed {d : ByteArray} {s : EpochRewardsSysvar} (h : decode d = some s) (n : Nat) :
+    decode (writeDistributed d n) = some { s with distributedRewards := n % 2 ^ 64 } := by
+  rw [decode_layout] at h
+  split at h
+  · rename_i hv
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hv
+    cases h
+    rw [writeDistributed_layout, decode_layout]
+    have hs : (d.extract 0 81).size = 81 := by simp [ByteArray.size_extract]; omega
+    have e : ∀ off w, off + w ≤ 72 → loadLE (storeLE (d.extract 0 81) 72 n 8) off w = loadLE d off w := by
+      intro off w hw
+      rw [loadLE_storeLE_disjoint _ _ _ _ _ _ (by omega), loadLE_extract _ _ _ _ _ (by omega), Nat.zero_add]
+    have g80 : (storeLE (d.extract 0 81) 72 n 8).get! 80 = d.get! 80 := by
+      rw [getByte_storeLE_outside _ _ _ _ _ (by omega), getByte_extract _ _ _ _ (by omega)]
+    simp only [storeLE_size, hs, g80, hv.2, Nat.le_refl, decide_true,
+      e 0 8 (by omega), e 8 8 (by omega), e 48 16 (by omega), e 64 8 (by omega),
+      loadLE_storeLE _ _ _ _ (show 72 + 8 ≤ (d.extract 0 81).size by omega),
+      extract_storeLE_disjoint _ _ _ _ _ _ (Or.inl (show 48 ≤ 72 by omega)), ByteArray.extract_extract]
+    simp
+  · cases h
+
+/-- Ending the distribution clears the active flag and nothing else that the
+codec reads. -/
+theorem decode_deactivate {d : ByteArray} {s : EpochRewardsSysvar} (h : decode d = some s) :
+    decode (deactivate d) = some { s with active := false } := by
+  rw [decode_layout] at h
+  split at h
+  · rename_i hv
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hv
+    cases h
+    rw [deactivate_layout, decode_layout]
+    have hs : (d.extract 0 81).size = 81 := by simp [ByteArray.size_extract]; omega
+    have e : ∀ off w, off + w ≤ 80 → loadLE ((d.extract 0 81).set! 80 0) off w = loadLE d off w := by
+      intro off w hw
+      rw [loadLE_set!_disjoint _ _ _ _ _ (by omega), loadLE_extract _ _ _ _ _ (by omega), Nat.zero_add]
+    simp only [ByteArray.size_set!, hs, getByte_set!_self _ _ _ (show 80 < (d.extract 0 81).size by omega),
+      e 0 8 (by omega), e 8 8 (by omega), e 48 16 (by omega), e 64 8 (by omega), e 72 8 (by omega),
+      extract_set!_disjoint _ _ _ _ _ (Or.inl (show 48 ≤ 80 by omega)), ByteArray.extract_extract]
+    simp
+  · cases h
+
 end Svm.EpochRewardsSysvar

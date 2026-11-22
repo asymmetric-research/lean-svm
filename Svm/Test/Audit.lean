@@ -40,7 +40,10 @@ run_cmd do
     ``Svm.System.execute_inv, ``Svm.SlotBank.commit_foreign, ``Svm.runInstructions_steps,
     ``Svm.SlotBank.commit_changed, ``Svm.SlotBank.Guarded.footer, ``Svm.SlotBank.nonce_txn_spent,
     ``Svm.SlotBank.nonce_not_reused_after_success, ``Svm.runInstructions_nonce,
-    ``Svm.nonceKept_inv, ``Svm.SlotBank.nonce_spent, ``Svm.SlotBank.nonce_txn_rejected_after]
+    ``Svm.nonceKept_inv, ``Svm.SlotBank.nonce_spent, ``Svm.SlotBank.nonce_txn_rejected_after,
+    ``Svm.EpochRewardsSysvar.decode_writeDistributed, ``Svm.EpochRewardsSysvar.decode_deactivate,
+    ``Svm.StakeDelegation.decode_writeReward, ``Svm.StakeDelegation.writeReward_frame,
+    ``Svm.Vote.v4PendingRewards, ``Svm.Vote.pendingDelegatorRewards]
   for name in theorems do
     for ax in ← collectAxioms name do
       unless core.contains ax || (native.contains name && ax.components.contains `_native) do

@@ -34,7 +34,9 @@ def codec : Codec StakeDelegation := record do
 
 def decode (b : ByteArray) : Option StakeDelegation := codec.decode b
 
-/-- Where the fields that a payout writes are. -/
+/-- Where the fields that a payout writes are.  `Svm.Proof.Lib.Accounts` proves
+that they are the codec's `amount`, `deactivation` and `observed`, and that a
+payout writes nothing else. -/
 private def amountOffset := 4 + metaSize + 32
 private def deactivationOffset := amountOffset + 8 + 8
 private def observedOffset := deactivationOffset + 8 + 8
