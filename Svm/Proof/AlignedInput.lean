@@ -229,11 +229,12 @@ private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : Resol
         all_goals cases ht <;> rfl,
       bytes := by
         simp only [thirdBytes, ref, Option.elim, same, ite_true, ite_false,
-          trailer, record, header, flags, flag, duplicate, Serialize.St.pushRegion, Serialize.St.push,
+          trailer, record, header, flags, flag, duplicate, AlignedRecord.header, Serialize.flag,
+          AlignedRecord.duplicateSize, Serialize.St.pushRegion, Serialize.St.push,
           ByteArray.empty_append, ByteArray.append_assoc] }⟩
   all_goals simp [same, secondStart, nextRecord, Serialize.St.pushRegion,
     Serialize.St.push, Serialize.St.vaddr, Serialize.St.regionsEnd, FlatInput.descriptor,
-    zeros_size, word_size, padding, mk_size, Pubkey.size_eq, Nat.add_assoc]
+    zeros_size, word_size, padding, mk_size, Pubkey.size_eq, Nat.add_assoc, AlignedRecord.header_size]
 
 private theorem bytes_in_record {t : TxnCtx} (a : ResolvedAccount t) (pre post : ByteArray)
     {buf : ByteArray} (eq : buf = pre ++ record a ++ post) :

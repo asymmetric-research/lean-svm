@@ -30,9 +30,17 @@ def storeLE (b : ByteArray) (off : Nat) (v : Nat) : Nat → ByteArray
   | 0 => b
   | n + 1 => storeLE (b.set! off (UInt8.ofNat (v % 256))) (off + 1) (v / 256) n
 
+@[simp] theorem storeLE_size (b : ByteArray) (off value n : Nat) :
+    (storeLE b off value n).size = b.size := by
+  induction n generalizing b off value with
+  | zero => rfl
+  | succ n ih => simp only [storeLE, ih, ByteArray.size_set!]
+
 namespace Bytes
 
 def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
+
+theorem size_mk (xs : Array UInt8) : (ByteArray.mk xs).size = xs.size := rfl
 
 /-- Round a byte count up to a multiple of the (positive) alignment. -/
 def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a

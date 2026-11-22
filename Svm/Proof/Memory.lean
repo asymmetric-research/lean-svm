@@ -67,12 +67,6 @@ theorem storeLE64_eq_storeLE (b : ByteArray) (off : Nat) (v : U64) (n : Nat) :
     storeLE64 b off v n = storeLE b off v.toNat n := by
   rfl
 
-@[simp] theorem storeLE_size (b : ByteArray) (off value n : Nat) :
-    (storeLE b off value n).size = b.size := by
-  induction n generalizing b off value with
-  | zero => rfl
-  | succ n ih => simp only [storeLE, ih, ByteArray.size_set!]
-
 private theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
   obtain ⟨xs⟩ := b
   change xs[i]! = (ByteArray.mk xs)[i]!
