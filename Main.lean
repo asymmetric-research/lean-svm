@@ -220,8 +220,7 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"{n} post-states"
     return 0
   | ["chain", blocks, chains] => do
-    -- `executeBlocks` over a block fixture and the block `gen_chain.py`
-    -- built on it (`<name>.chain.fix`).
+    -- Replay a runtime fixture and the child fixture from `gen_chain.py`.
     let mut total := 0
     let mut failed := 0
     let mut skipped := 0

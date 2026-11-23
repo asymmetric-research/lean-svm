@@ -86,7 +86,10 @@ def parseSide (bytes : ByteArray) : Except String Side := do
   let (lthash, r) ← r.take 2048
   let (capitalization, r) ← r.nat 8
   let (hasFooter, r) ← r.nat 1
-  if hasFooter = 0 then return { slot, bankHash, lthash, capitalization, footer := none, post := #[] }
+  if hasFooter = 0 then
+    if r.pos != bytes.size then throw "unexpected data after absent footer"
+    return { slot, bankHash, lthash, capitalization, footer := none, post := #[] }
+  if hasFooter != 1 then throw "invalid footer presence flag"
   let (time, r) ← r.nat 8
   let (_, r) ← r.take 32
   let (planOk, r) ← r.nat 1
@@ -145,17 +148,16 @@ def parseSide (bytes : ByteArray) : Except String Side := do
   return { slot, bankHash, lthash, capitalization, footer := some footer, plan := some plan, post
            validators := table.map fun (vote, node, stake, bls, ok, _) => (vote, node, stake, bls, ok) }
 
-/-- Dump replay currently requires the footer sidecar inputs. -/
-def replaySide (bytes : ByteArray) : Except String Side := do
-  let s ← parseSide bytes
-  if s.footer.isNone then throw "unmodelled: block without footer"
-  return s
-
-/-- Give the stakes of the block context the BLS keys of the sidecar (the
-context does not carry them), after checking that both describe the same
-validators. -/
-def withBls (s : Side) (setup : BlockSetup) (parentSource : Option EpochAccountSource := none) :
-    Except String BlockSetup := do
+/-- Check the sidecar against the replayed slot. A present footer can supply
+BLS keys absent from the block context after its validator set is checked. -/
+def withBls (s : Side) (setup : BlockSetup) (parentSource : Option EpochAccountSource := none)
+    (carried : Option SlotBank := none) : Except String BlockSetup := do
+  if s.slot != setup.bank.slot then throw "footer sidecar slot differs from block context"
+  if s.footer.isNone then
+    -- A recorded absence is judged on the fork being replayed. Older blocks
+    -- without Alpenglow footer data remain outside the dump harness's scope.
+    let _ ← ((carried.getD setup.bank).applyFooter none).mapError BlockTest.blockError
+    throw "unmodelled: block without footer"
   -- A full epoch capture already contains the parent fork's ranked sets.
   -- A certificate may describe a different epoch from this block.
   if setup.epochSource == .epochSnapshot || parentSource == some .epochSnapshot then return setup
@@ -204,12 +206,17 @@ def planDiffs (b : SlotBank) (s : Side) : Array String := Id.run do
 
 /-- Validate the replay seed before admitting packets. Both admission and
 the signature list use the transaction messages of the same capture. -/
-private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) (parentSource : Option EpochAccountSource := none) :
+private def signedSetup (input : Pb.Msg) (wire : ByteArray) :
     Except String (BlockSetup × SignedDump.Admitted) := do
   let capture ← BlockCapture.decode input
   let seed ← capture.replayBank
   let a ← SignedDump.checkPackets wire capture.messages
-  return (← withBls s (capture.withTxns seed a.verified.txns.toArray) parentSource, a)
+  return (capture.withTxns seed a.verified.txns.toArray, a)
+
+private def checkedSetup (s : Side) (input : Pb.Msg) (wire : ByteArray) :
+    Except String (BlockSetup × SignedDump.Admitted) := do
+  let (setup, admitted) ← signedSetup input wire
+  return (← withBls s setup, admitted)
 
 /-- Two-phase wire replay: only the authenticated projection is executed.
 `Exec.wireBlock_eq_verified` relates this split (needed for the protobuf
@@ -222,7 +229,7 @@ private def runChecked (setup : BlockSetup) (a : SignedDump.Admitted) (bank : Sl
 /-- Run the model on a dumped block and compare with what Firedancer computed. -/
 private def checkUsing (run : Side → Pb.Msg → Except String BlockTest.Run)
     (ctx side : ByteArray) (post : Option ByteArray) : Except String (Array String) := do
-  let s ← replaySide side
+  let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let r ← run s input
   let mut errs : Array String := #[]
@@ -357,16 +364,16 @@ private structure Pending where
   diverged : Nat
 
 private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except String Pending := do
-  let s ← replaySide side
+  let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let parentSource := prev.map Chain.epochSource
-  let (setup, admitted) ← checkedSetup s input wire parentSource
+  let (setup, admitted) ← signedSetup input wire
   let mut errs : Array String := #[]
   let mut overlap := 0
   let mut diverged := 0
   let known := (prev.map Chain.known).getD {}
-  let bank ← match prev with
-    | none => pure setup.bank
+  let carried ← match prev with
+    | none => pure none
     | some c =>
       if setup.bank.parentSlot ≠ c.bank.slot then
         throw s!"chain broken: block {setup.bank.slot} builds on slot {setup.bank.parentSlot}, the chain is at {c.bank.slot}"
@@ -391,8 +398,9 @@ private def beginStep (prev : Option Chain) (ctx side wire : ByteArray) : Except
         errs := errs.push "before the block, blockhash queue differs from the dump's"
       if child.lamportsPerSignature ≠ setup.bank.lamportsPerSignature then
         errs := errs.push s!"before the block, lamports per signature {child.lamportsPerSignature}, dump {setup.bank.lamportsPerSignature}"
-      pure child
-  return ⟨s, input, setup, admitted, bank, parentSource.getD setup.epochSource, known, errs, overlap, diverged⟩
+      pure (some child)
+  let setup ← withBls s setup parentSource carried
+  return ⟨s, input, setup, admitted, carried.getD setup.bank, parentSource.getD setup.epochSource, known, errs, overlap, diverged⟩
 
 private def Pending.finish (p : Pending) (o : BlockOutcome) : Except String ChainStep := do
   let ⟨s, input, setup, _, _, epochSource, known, errs, overlap, diverged⟩ := p
@@ -484,7 +492,7 @@ as already processed, or, for a transaction with a durable nonce, because
 its nonce has been used.  Returns the copies by outcome and the copies that
 were not rejected. -/
 def dupCheck (ctx side wire : ByteArray) : Except String (List (String × Nat) × Array String) := do
-  let s ← replaySide side
+  let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let (setup, _) ← checkedSetup s input wire
   let prepared ← setup.bank.prepareBlock.mapError BlockTest.blockError
@@ -521,7 +529,7 @@ def fixturePre (bytes : ByteArray) : Except String (ByteArray × Array AcctState
 accounts with the pre-state Firedancer recorded for that transaction. -/
 def traceBlock (ctx side wire : ByteArray) (pre : Std.HashMap ByteArray (Array AcctState)) :
     Except String (Array String) := do
-  let s ← replaySide side
+  let s ← parseSide side
   let some input := Pb.decode ctx | throw "undecodable block context"
   let probe (i : Nat) (sig : ByteArray) (b : SlotBank) : Array String :=
     match pre[sig]? with

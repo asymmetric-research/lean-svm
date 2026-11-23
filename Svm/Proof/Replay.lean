@@ -221,8 +221,10 @@ theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h 
     (hf : b.applyFooter f = .ok b') : Guarded b' tx := by
   cases f with
   | none =>
-    simp only [SlotBank.applyFooter, Except.ok.injEq] at hf
-    exact hf ▸ h
+    simp only [SlotBank.applyFooter] at hf
+    split at hf
+    · cases hf
+    · cases hf; exact h
   | some f => exact h.footer hf
 
 /-- Successful execution required both footer application and finalization. -/

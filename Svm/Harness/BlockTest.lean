@@ -53,10 +53,22 @@ def LookupTableView.txnBank (view : LookupTableView) (b : SlotBank) (sysvars : S
   | .currentTransaction => { Exec.bankWith b sysvars with parentAccount := b.account }
   | .parentSlot => Exec.bankWith b sysvars
 
-/-- Execute step by step so fixture checks or a mainnet probe can inspect
-each transaction. The address-lookup view does not select a bank constructor. -/
-def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : LookupTableView)
-    (footer : Option Footer := none)
+private def finalizeRuntime (bank : SlotBank) (poh : ByteArray) (results : List TxnOutcome) :
+    BlockResult BlockOutcome := do
+  let some (bank, bankHash) := bank.finalize poh | throw (.failed .finalize)
+  return { bank, bankHash, results }
+
+/-- Firedancer's block fixture calls the runtime's prepare, execute and finalize
+functions directly. The fixture format has no ledger footer. -/
+def executeRuntimeFixture (programs : Exec.ProgramCache) (bank : SlotBank)
+    (txns : List Txn) (poh : ByteArray) : BlockResult BlockOutcome := do
+  let bank ← bank.prepareBlock
+  let (bank, results) ← Exec.blockTxns programs bank txns
+  finalizeRuntime bank poh results
+
+/-- Run the instrumented transaction fold shared by fixtures and mainnet replay. -/
+private def runTraced (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : LookupTableView)
+    (afterTxns : SlotBank → BlockResult SlotBank)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
     Except (String ⊕ Halt BlockError) Run := do
   let prepared ← bank.prepareBlock.mapError Sum.inr
@@ -86,17 +98,22 @@ def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : Lookup
         else tr
       | none => tr
     return (b, rs.push r, tr, sysvars)
-  let b ← (b.applyFooter footer).mapError Sum.inr
-  let some (b, bankHash) := b.finalize setup.poh
-    | throw (.inr (.failed .finalize))
-  return { out, o := { bank := b, bankHash, results := results.toList }
-           keys := setup.captured.keys, leaderStakes := setup.bank.leaderStakes, trace }
+  let b ← (afterTxns b).mapError Sum.inr
+  let o ← (finalizeRuntime b setup.poh results.toList).mapError Sum.inr
+  return { out, o, keys := setup.captured.keys, leaderStakes := setup.bank.leaderStakes, trace }
+
+/-- Trace a ledger block, including the same footer checks as direct execution. -/
+def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : LookupTableView)
+    (footer : Option Footer := none)
+    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :=
+  runTraced setup bank out view (·.applyFooter footer) probe
 
 def blockError : Halt BlockError → String
   | .gap g => s!"unmodelled: {g}"
   | .failed .rejected => "invalid block: rejected transaction"
   | .failed .costLimit => "invalid block: transaction exceeds slot cost limits"
   | .failed .prepare => "unmodelled: block not executable (malformed sysvars)"
+  | .failed .missingFooter => "invalid block: missing Alpenglow footer"
   | .failed .invalidRewardCertificate => "invalid block: invalid footer reward certificate"
   | .failed .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
 
@@ -113,7 +130,7 @@ def runSpec (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (footer : Opti
 private def runFixtureCtx (input out : Pb.Msg) : Except (String ⊕ Halt BlockError) Run := do
   let capture ← (BlockCapture.decode input).mapError Sum.inl
   let setup ← capture.fixtureSetup.mapError Sum.inl
-  runBank setup setup.bank out .currentTransaction
+  runTraced setup setup.bank out .currentTransaction pure
 
 private def fixture (bytes : ByteArray) : Except String (Pb.Msg × Pb.Msg) := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
@@ -184,7 +201,7 @@ def dump (bytes : ByteArray) : Except String ByteArray := do
     ++ u64 g.minLamportsPerSignature ++ u64 g.maxLamportsPerSignature ++ u64 g.burnPercent
     ++ b.blockhashQueue.foldl (fun acc (h, lps) => acc ++ h ++ u64 lps) (u64 b.blockhashQueue.size)
 
-/-- Two blocks in a row through `executeBlocks`: `first` is a block fixture
+/-- Two runtime fixtures in a row: `first` is a block fixture
 and `second` the fixture `gen_chain.py` built on the model's state after
 it.  The second block is executed on the bank the first one left, without
 going through the second fixture's accounts, and compared with what
@@ -197,15 +214,12 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   let some bankm := input.sub 6 | throw "bad bank"
   let some txms := input.subs 1 | throw "bad txns"
   let txns ← txms.mapM TxnTest.parseTxn
-  let blk : Block := { txns := txns.toList, blockhash := bankm.bytes 10 }
   -- `gen_chain.py` dumps the accounts and the bank's fields but not the
   -- status cache, so Firedancer runs the second block with an empty one (and
   -- the generator reuses the first block's transactions in it).
   let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
-  let result := Exec.executeBlocks cache { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
-  match result with
-  | .error e => checkResult (.error e) out false
-  | .ok (o :: _) => checkResult (.ok o) out false
-  | .ok [] => throw "no outcome"
+  let parent := { r.o.bank with processed := [] }
+  let child := parent.child r.o.bankHash (bankm.nat 4)
+  checkResult (executeRuntimeFixture cache child txns.toList (bankm.bytes 10)) out false
 
 end Svm.Harness.BlockTest

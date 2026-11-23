@@ -50,7 +50,7 @@ def run (ctx side wire : ByteArray) : IO String := do
   let txns ← IO.ofExcept admitted
   let (parsed, parseNs) ← timed fun _ =>
     (do
-      let s ← MainnetBlock.replaySide side
+      let s ← MainnetBlock.parseSide side
       let capture ← BlockCapture.decode input
       let setup ← MainnetBlock.withBls s (capture.withTxns (← capture.replayBank) txns)
       pure (setup, s) : Except String (BlockSetup × MainnetBlock.Side))

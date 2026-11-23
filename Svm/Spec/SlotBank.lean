@@ -19,6 +19,7 @@ inductive BlockError where
   | rejected
   | costLimit
   | prepare
+  | missingFooter
   | invalidRewardCertificate
   | finalize
   deriving Repr, DecidableEq

@@ -70,11 +70,11 @@ fixtures do not exercise this (their harness makes the bank its own
 parent).  Program data is read from the current state and refused if it
 was deployed in the current slot.
 `executeBlocks` chains blocks across slots, including epoch transitions when
-the required inputs are available. It is checked in two ways
-with `gen_chain.py`: the model's state after a block is given to Firedancer
-as the pre-state of a following block, and `svm-test chain` runs both
-blocks through `executeBlocks` and compares the second bank hash with
-Firedancer's (535 pairs match). The second block runs with an
+the required inputs are available. The Firedancer runtime fixtures omit
+ledger footers. For these fixtures, `gen_chain.py` gives the model's post-state
+to Firedancer as the next block's pre-state. `svm-test chain` prepares the
+child bank, executes its transactions, and compares its finalized bank hash
+with Firedancer's (535 pairs match). The second block runs with an
 empty status cache, as Firedancer ran it (the dump does not carry the
 cache, and the generator reuses the first block's transactions).
 
@@ -225,10 +225,9 @@ Epoch preparation preserves the status cache and recent hash queue
 rejection and cost-limit failure end the block immediately. The replay
 theorem assumes no block from the transaction's own on has
 the transaction's blockhash as its hash (a hash collision otherwise).
-Blocks include their Alpenglow footers (`Block.footer`, applied by
-`executeBlock` between the transactions and the end of the slot); a footer
-stores accounts only and keeps the guard (`Guarded.footer` in
-`Svm/Proof/Replay.lean`).
+After the recorded Alpenglow genesis slot, `executeBlock` requires a footer
+before finalizing the bank. A timestamp-only footer is valid. Footer account
+writes preserve the guard (`Guarded.footer` in `Svm/Proof/Replay.lean`).
 
 Conservation (`Svm/Proof/Conservation.lean`, `SlotBank.commit_conserves`):
 for every transaction that is included, whatever programs it runs, the

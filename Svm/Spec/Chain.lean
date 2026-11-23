@@ -12,8 +12,8 @@ blocks, each on a child of the bank the previous one left.
 
 namespace Svm
 
-/-- A block: its transactions, its hash (the last PoH hash), and its
-footer if it has one. -/
+/-- A completed block: its transactions, its hash (the last PoH hash), and
+its footer. Alpenglow requires a footer after the certified genesis slot. -/
 structure Block where
   /-- Transactions in supplied ledger order. Under SIMD-0083, same-entry
   account conflicts are legal; `executeBlockTxns` applies the earlier
@@ -28,9 +28,13 @@ structure BlockOutcome where
   bankHash : ByteArray
   results : List TxnOutcome
 
-/-- Apply the block's footer, if present, preserving its rejection or modelling gap. -/
+/-- Agave `BlockComponentProcessor::on_final` requires a footer on every
+Alpenglow block, including blocks with no certificates. The recorded
+genesis slot distinguishes migration from feature activation. -/
 def SlotBank.applyFooter (b : SlotBank) : Option Footer → BlockResult SlotBank
-  | none => .ok b
+  | none =>
+    if (Vote.migrationSlot b.account).any (· < b.slot) then .error (.failed .missingFooter)
+    else .ok b
   | some f => Alpenglow.apply b f
 
 /-- Process one block. An invalid transaction list has no bank or hash.

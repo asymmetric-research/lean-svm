@@ -240,11 +240,12 @@ inductive BlockObservable where
   | committed (effects : BlockEffects)
   deriving DecidableEq
 
-/-- Only inclusion, cost and invalid-certificate failures compare as block
+/-- Inclusion, cost and footer failures compare as block
 rejections. A gap or an unusable prepare/finalize input yields no observation. -/
 def observeBlock (fields : BlockFields) (r : BlockResult BlockOutcome) : Except (Halt BlockError) BlockObservable :=
   match r with
-  | .error (.failed .rejected) | .error (.failed .costLimit) | .error (.failed .invalidRewardCertificate) => .ok .rejected
+  | .error (.failed .rejected) | .error (.failed .costLimit)
+  | .error (.failed .missingFooter) | .error (.failed .invalidRewardCertificate) => .ok .rejected
   | .error e => .error e
   | .ok o => .ok (.committed {
       capitalization := o.bank.capitalization, bankHash := o.bankHash

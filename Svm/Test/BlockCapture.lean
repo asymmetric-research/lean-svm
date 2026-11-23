@@ -7,9 +7,38 @@ open Svm Svm.Harness
 
 namespace Svm.Test.BlockCapture
 
+private def checkRecordedAbsence (ctx : ByteArray) (setup : BlockSetup) : IO Unit := do
+  let bank := setup.bank
+  let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes? | throw (IO.userError "missing migration PDA")
+  let side := "FDFOOT01".toUTF8 ++ SlotBank.le 8 bank.slot ++ SlotBank.zeros (32 + LtHash.size + 8)
+  let wire := "SVMWIRE1".toUTF8
+  let expect {α : Type} (msg : String) (result : Except String α) : IO Unit :=
+    match result with
+    | .error e => unless e == msg do throw (IO.userError s!"expected {msg}, got {e}")
+    | .ok _ => throw (IO.userError s!"expected {msg}")
+  expect "truncated sidecar" (MainnetBlock.check ctx side wire)
+  let absent := side.push 0
+  expect "unexpected data after absent footer" (MainnetBlock.check ctx (absent.push 1) wire)
+  let rejected := BlockTest.blockError (.failed .missingFooter)
+  expect rejected (MainnetBlock.check ctx absent wire)
+  expect rejected (MainnetBlock.checkExecutionOnly ctx absent)
+  -- Prepend a zero-lamport AccountState for the certificate. The first
+  -- observation wins within a capture; a carried parent overrides it.
+  let row := ByteArray.mk #[10, 32] ++ genesis.bytes ++ ⟨#[50, 32]⟩ ++ Vote.alpenglowFeatureId
+  let withoutCert := ByteArray.mk #[18, UInt8.ofNat row.size] ++ row ++ ctx
+  expect "unmodelled: block without footer" (MainnetBlock.check withoutCert absent wire)
+  let parent := { bank with slot := bank.parentSlot }
+  let parent := parent.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 (parent.slot - 1)}
+  let chain : MainnetBlock.Chain :=
+    { bank := parent, bankHash := bank.parentBankHash, epochSource := setup.epochSource
+      known := ({} : Std.HashSet ByteArray).insert genesis.bytes }
+  expect rejected (MainnetBlock.chainStep (some chain) withoutCert absent wire)
+
 def run : IO Unit := do
-  let some input := Pb.decode (← IO.FS.readBinFile (← dataFile "epoch/epoch.ctx")) | throw (IO.userError "invalid context")
+  let ctx ← IO.FS.readBinFile (← dataFile "epoch/epoch.ctx")
+  let some input := Pb.decode ctx | throw (IO.userError "invalid context")
   let capture ← IO.ofExcept (BlockCapture.decode input)
+  checkRecordedAbsence ctx (← IO.ofExcept capture.replaySetup)
   let .epoch _ ns year := capture.header | throw (IO.userError "expected full epoch header")
   match BlockCapture.decode (input.filter (·.1 != 104)) with
   | .error "incomplete epoch capture header" => pure ()
@@ -52,8 +81,12 @@ def run : IO Unit := do
   -- A sidecar with no validator keys cannot initialize this sparse bank.
   -- The full snapshot (or a parent already carrying it) supplies its own keys.
   let noKeys : MainnetBlock.Side :=
-    { slot := capture.slot, bankHash := .empty, lthash := .empty, capitalization := 0, footer := none, post := #[] }
+    { slot := capture.slot, bankHash := .empty, lthash := .empty, capitalization := 0
+      footer := some {producerTimeNanos := 0}, post := #[] }
   let sparseSetup := ordinary.withTxns replay #[]
+  match MainnetBlock.withBls {noKeys with footer := none} sparseSetup with
+  | .error "unmodelled: block without footer" => pure ()
+  | _ => throw (IO.userError "footerless sparse replay inferred migration")
   match MainnetBlock.withBls noKeys sparseSetup with
   | .error e => unless e.startsWith "validator sets differ" do throw (IO.userError e)
   | .ok _ => throw (IO.userError "sparse bootstrap accepted a missing validator table")

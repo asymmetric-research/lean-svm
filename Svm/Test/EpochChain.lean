@@ -152,7 +152,7 @@ def run (name : String) : IO Unit := do
     let s := slot.toNat!
     if i != 0 then b := b.child hash s
     let poh := if i == 0 then setup.poh else ByteArray.mk (Array.replicate 32 (UInt8.ofNat i))
-    let o ← IO.ofExcept ((Exec.executeBlock setup.programs b ⟨[],poh,none⟩).mapError reprStr)
+    let o ← IO.ofExcept ((BlockTest.executeRuntimeFixture setup.programs b [] poh).mapError reprStr)
     b := o.bank
     hash := o.bankHash
     let er := (b.get Pubkey.sysvarEpochRewards).data

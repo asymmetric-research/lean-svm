@@ -115,6 +115,36 @@ private def checkRewardCertificate (b : SlotBank) : IO Unit := do
   expectError (noClock.applyFooter (some (footer 2))) (.gap .footerClock)
   IO.println "Footer: valid reward accepted, wrong slot rejected, missing clock reported as a gap"
 
+/-- The certified genesis bank still follows Tower's block format. Its child
+requires a footer even when there are no transactions or certificates. -/
+private def checkMissingFooter (b : SlotBank) : IO Unit := do
+  let b := {b with features := .ofList (.alpenglow :: assumedActive.map Prod.fst)
+                   leaderStakes := #[{vote := key 4, node := key 5, stake := 1, blockRevenueCollector := key 5}]}
+  let hash := zeros 32
+  let block : Block := ⟨[], hash, none⟩
+  let _ ← IO.ofExcept ((executeBlock b block).mapError reprStr)
+  let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes?
+    | throw (IO.userError "missing genesis certificate address")
+  let atGenesis := b.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 b.slot}
+  let parent ← IO.ofExcept ((executeBlock atGenesis block).mapError reprStr)
+  let nextSlot := b.slot + 1
+  let child := parent.bank.child parent.bankHash nextSlot
+  let cache := Exec.ProgramCache.build child.features #[]
+  let absent := executeBlock child block
+  expectError absent (.failed .missingFooter)
+  let .ok .rejected := Conformance.observeBlock {} absent
+    | throw (IO.userError "missing footer did not produce a block rejection")
+  expectError (Exec.executeBlock cache child block) (.failed .missingFooter)
+  expectError (Exec.executeBlockCarrying none cache child block) (.failed .missingFooter)
+  expectError (executeBlocks parent.bank parent.bankHash [(nextSlot, block)]) (.failed .missingFooter)
+  let .error (.execution .missingFooter) := executeWireBlock child ⟨[], hash, none⟩
+    | throw (IO.userError "wire block with no post-migration footer was not rejected")
+  let time := 200_000_000
+  let valid ← IO.ofExcept ((executeBlock child {block with footer := some {producerTimeNanos := time}}).mapError reprStr)
+  let some clock := Alpenglow.clockAddress | throw (IO.userError "missing Alpenglow clock address")
+  unless valid.bankHash.size == 32 && (valid.bank.get clock).data == SlotBank.le 8 time do
+    throw (IO.userError "timestamp-only footer failed to publish producer time")
+
 /-- The programs come from `scripts/gen_gap_programs.py`. -/
 def run : IO Unit := do
   let b := makeBank (← IO.FS.readBinFile (← dataFile "gap/caller.so"))
@@ -122,6 +152,7 @@ def run : IO Unit := do
   checkCacheChange b
   checkHistory b
   checkRewardCertificate b
+  checkMissingFooter b
   let invalid := {transfer false with recentBlockhash := zeros 31}
   let block (txs : List Txn) : Block := ⟨txs, zeros 32, none⟩
   let cache := Exec.ProgramCache.build b.features #[(b.get (key 3))]
