@@ -137,7 +137,7 @@ structure CheckedTransferBatch (b : SlotBank) (tx : Txn) (quantities : Pubkey �
   calls : TransferBatchCall b tx admitted feeBalance quantities orders
 
 theorem CheckedTransferBatch.on_success {b : SlotBank} {tx : Txn} {quantities : Pubkey → Option U64} {orders : List TransferOrder}
-    (cert : CheckedTransferBatch b tx quantities orders) {o : TxnOutcome} (run : executeTxn b.toBank tx = o)
+    (cert : CheckedTransferBatch b tx quantities orders) {o : TxnOutcome} (run : executeTxn b.toBank tx = .ok o)
     (ok : o.error = none) : TransferBatchCall b tx cert.admitted o.feePayerLamports quantities orders := by
   obtain ⟨a, had, success⟩ := executeTxn_success run ok
   have same : a = cert.admitted := Except.ok.inj (had.symm.trans cert.admission)
@@ -179,8 +179,7 @@ constructing any instruction or loader witnesses by hand. -/
 theorem checkTransferBatch_sound {b : SlotBank} {tx : Txn} {quantities : Pubkey → Option U64} {orders : List TransferOrder}
     (checked : (checkTransferBatch b tx quantities orders).isSome = true)
     (live : b.Live) (initial : BalancesAccounted b quantities)
-    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next) :
-    let o := executeTxn b.toBank tx
+    {o} (ran : executeTxn b.toBank tx = .ok o) {next : SlotBank} (hc : b.commit tx o = .ok next) :
     let before := b.programAccounts Pubkey.tokenProgram
     let after := next.programAccounts Pubkey.tokenProgram
     match o.error with
@@ -189,8 +188,8 @@ theorem checkTransferBatch_sound {b : SlotBank} {tx : Txn} {quantities : Pubkey 
   obtain ⟨cert, _⟩ := Option.isSome_iff_exists.mp checked
   dsimp only
   rw [SlotBank.commit_ok_programAccounts hc]
-  cases err : (executeTxn b.toBank tx).error with
-  | none => exact ((cert.on_success rfl err).committed cert.admission rfl err live initial).2.2
-  | some _ => exact failed_txn_accounts b tx (by simp [err])
+  cases err : o.error with
+  | none => exact ((cert.on_success ran err).committed cert.admission ran err live initial).2
+  | some _ => exact failed_txn_accounts b tx ran (by simp [err])
 
 end Svm.Examples.PToken

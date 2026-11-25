@@ -33,7 +33,55 @@ theorem setLamports_keep (hP : CtxInv W P) {t t' : TxnCtx} {instr : InstrInfo} (
     · intro cur hcur
       rw [instrAcct_acc ha] at hcur
       cases hcur
-      exact Or.inl ⟨rfl, rfl, Nat.le_of_not_lt hlt⟩
+      exact ⟨Or.inl rfl, Or.inl ⟨rfl, rfl, Nat.le_of_not_lt hlt⟩⟩
+
+/-- A successful fixed-size write resolves and checks the very account
+whose buffer is updated. No allocation or unrelated field is changed. -/
+theorem writeDataAt_ok {t t' : TxnCtx} {instr : InstrInfo} {i off : Nat} {bytes : ByteArray}
+    (he : t.writeDataAt instr i off bytes = .ok t') :
+    ∃ idx a, t.instrAcct? instr i = some (idx, a) ∧ t.canDataBeChanged instr i = .ok () ∧
+      off + bytes.size ≤ a.data.size ∧ t' = t.setAccount idx {a with data := bytes.copySlice 0 a.data off bytes.size} := by
+  unfold writeDataAt at he
+  cases hp : t.canDataBeChanged instr i with
+  | error => simp [hp, bind, Except.bind] at he
+  | ok u =>
+    cases u
+    cases ha : t.instrAcct? instr i with
+    | none => simp [hp, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at he
+    | some p =>
+      obtain ⟨idx, a⟩ := p
+      simp only [hp, ha, bind, Except.bind] at he
+      split at he
+      · cases he
+      · cases he; exact ⟨idx, a, rfl, rfl, by omega, rfl⟩
+
+theorem writeDataAt_keep (hP : CtxInv W P) {t t' : TxnCtx} {instr : InstrInfo} (htop : Running P instr)
+    {i off : Nat} {bytes : ByteArray} (h : P t) (he : t.writeDataAt instr i off bytes = .ok t') : P t' := by
+  obtain ⟨_, _, ha, hp, _, rfl⟩ := writeDataAt_ok he
+  exact hP.store_notSystem htop.notSystem (AllowedStore.of_checked _ (htop.onTop _ h) hp ha rfl) h
+
+theorem setExecutable_keep (hP : CtxInv W P) {t t' : TxnCtx} {instr : InstrInfo} (top : InstrOnTop P instr)
+    {i : Nat} {minimum : Nat → Nat} (h : P t) (he : t.setExecutable instr i minimum true = .ok t') : P t' := by
+  unfold setExecutable at he
+  cases ha : t.instrAcct? instr i with
+  | none => simp [ha, throw, throwThe, MonadExceptOf.throw] at he
+  | some p =>
+    obtain ⟨idx, a⟩ := p
+    simp only [ha] at he
+    split at he
+    · cases he
+    split at he
+    · cases he
+    rename_i perm
+    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at perm
+    split at he
+    · cases he; exact h
+    · cases he
+      have ht := top t h
+      obtain ⟨f, hf, eq⟩ := Option.map_eq_some_iff.mp ht
+      refine hP.store_sameData (AllowedStore.of_owned {a with executable := true} ht perm.1 ha (Or.inl rfl) ?_) ?_ h
+      · exact Or.inr ⟨rfl, owned_running ht perm.1 ha, f, i, hf, eq ▸ ha, eq ▸ perm.2⟩
+      · intro cur hc; rw [instrAcct_acc ha] at hc; cases hc; rfl
 
 theorem canDataBeResized_owned {t : TxnCtx} {instr : InstrInfo} {i n : Nat}
     (hr : t.canDataBeResized instr i n = .ok ()) : t.isOwnedByCurrentProgram instr i = true := by
@@ -112,7 +160,7 @@ theorem markCurrentInstr_keep (hP : CtxInv W P) {t : TxnCtx} (idx : Nat) (h : P 
     repeat' split
     all_goals first
       | exact h
-      | exact hP.store_sysvar hkey h
+      | exact hP.store_sysvar hkey (fun cur hc => by grind) h
 
 /-- Marking the current instruction writes the instructions sysvar only. -/
 theorem markCurrentInstr_get_ne (t : TxnCtx) (idx j : Nat)
@@ -163,26 +211,33 @@ end TxnCtx
 
 variable {W : StoreRule} {P : TxnCtx → Prop}
 
-/-- Bringing the account table up to date with memory keeps `P`: without
-account regions (the layout when `virtual_address_space_adjustments` is
-off) it stores nothing; otherwise `P` must survive any store, because what
-it stores comes from the VM's memory. -/
+/-- Even arbitrary VM bytes and stale permission bits cannot authorize an
+account write: each mapped write checks the current borrow in the fold. -/
 theorem pullAccounts_keep (hP : CtxInv W P) (regions : Array RegionDesc) (instr : InstrInfo)
-    {t : TxnCtx} (mem : Memory) (hreg : (∀ d ∈ regions, d.account = none) ∨ AnyStore P) (h : P t) :
+    {t : TxnCtx} (mem : Memory) (top : Running P instr) (h : P t) :
     P (pullAccounts regions instr t mem) := by
   unfold pullAccounts
   apply Array.foldl_induction (motive := fun _ t => P t)
   · exact hP.frame t _ rfl rfl rfl h
   · intro i t ht
-    rcases hreg with hreg | hfree
-    · have hd : ((regions.zip mem.input)[i]).1.account = none := by
-        apply hreg
-        have := Array.getElem_mem i.isLt
-        exact (Array.of_mem_zip this).1
-      simp only [hd, Option.bind_none]
-      exact ht
-    · repeat' split
-      all_goals first | exact ht | exact hfree _ _ _ ht
+    obtain ⟨d, r⟩ := (regions.zip mem.input)[i]
+    cases hd : d.account with
+    | none => simpa only [hd] using ht
+    | some pos =>
+      simp only [hd]
+      unfold TxnCtx.syncMappedData
+      by_cases perm : r.writable && (t.canDataBeChanged instr pos).isOk
+      · simp only [perm, ite_true]
+        have hc : t.canDataBeChanged instr pos = .ok () := by
+          cases eq : t.canDataBeChanged instr pos <;> simp_all [Except.isOk, Except.toBool]
+        split
+        · rename_i idx a ha
+          repeat' split
+          all_goals first
+            | exact ht
+            | exact hP.store_notSystem top.notSystem (AllowedStore.of_checked _ (top.onTop _ ht) hc ha rfl) ht
+        · exact ht
+      · simp [perm, ht]
 
 namespace Deserialize
 

@@ -14,21 +14,21 @@ decide whether a logging syscall succeeds are.
 namespace Svm.Sys
 
 /-- `abort`. -/
-def abort : Syscall := fun _ _ _ _ _ => throw .syscall
+def abort : Syscall := fun _ _ _ _ _ => fail .syscall
 
 /-- Firedancer `FD_TRANSLATE_STRING`: the bytes must be mapped and valid
 UTF-8. -/
 def translateString (vaddr sz : Nat) : SysM ByteArray := do
   let l ← sliceLd vaddr 1 sz
   let b ← readSlice l sz
-  if !b.validateUTF8 then throw .syscall
+  if !b.validateUTF8 then fail .syscall
   return b
 
 /-- `sol_panic_`. -/
 def panic : Syscall := fun fileVaddr fileSz _ _ _ => do
   charge fileSz
   let _ ← translateString fileVaddr fileSz
-  throw .syscall
+  fail .syscall
 
 /-- `sol_log_`. -/
 def log : Syscall := fun vaddr sz _ _ _ => do
@@ -83,7 +83,7 @@ def allocFree : Syscall := fun sz freeVaddr _ _ _ => do
 before the source is read. -/
 def memmoveCore (dst src sz : Nat) : SysM Unit := do
   if sz = 0 then return
-  let [d] ← translateMut [{ vaddr := dst, align := 1, sz, isSlice := true }] | throw .syscall
+  let [d] ← translateMut [{ vaddr := dst, align := 1, sz, isSlice := true }] | fail .syscall
   let s ← ld src 1 sz
   writeSlice d (← readBytes s sz)
 
@@ -97,7 +97,7 @@ def memmove : Syscall := fun dst src sz _ _ => do
 def memcpy : Syscall := fun dst src sz _ _ => do
   chargeMemOp sz
   setR0 0
-  if overlaps src sz dst sz then throw .syscall
+  if overlaps src sz dst sz then fail .syscall
   memmoveCore dst src sz
 
 /-- `sol_memcmp_`: writes the difference of the first differing bytes (as
@@ -108,7 +108,7 @@ def memcmp : Syscall := fun m0 m1 sz out _ => do
   let l0 ← sliceLd m0 1 sz
   let l1 ← sliceLd m1 1 sz
   let [some o] ← translateMut [{ vaddr := out, align := 4, sz := 4, isSlice := false }]
-    | throw .syscall
+    | fail .syscall
   let b0 ← readSlice l0 sz
   let b1 ← readSlice l1 sz
   let diff : Int :=
@@ -124,7 +124,7 @@ def memset : Syscall := fun dst c sz _ _ => do
   setR0 0
   chargeMemOp sz
   if sz = 0 then return
-  let [d] ← translateMut [{ vaddr := dst, align := 1, sz, isSlice := true }] | throw .syscall
+  let [d] ← translateMut [{ vaddr := dst, align := 1, sz, isSlice := true }] | fail .syscall
   writeSlice d (ByteArray.mk (Array.replicate sz (UInt8.ofNat (c % 256))))
 
 end Svm.Sys

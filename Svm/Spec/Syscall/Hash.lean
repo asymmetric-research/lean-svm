@@ -24,10 +24,10 @@ def hashByteCost : Nat := 1
 
 def hashSyscall (hash : ByteArray → ByteArray) (outLen : Nat) : Syscall :=
   fun valsAddr valsLen resultAddr _ _ => do
-    if valsLen > hashMaxSlices then throw .syscall
+    if valsLen > hashMaxSlices then fail .syscall
     charge hashBaseCost
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := outLen, isSlice := true }]
-      | throw .syscall
+      | fail .syscall
     let mut msg := ByteArray.empty
     if valsLen > 0 then
       let vl ← ld valsAddr 8 (valsLen * 16)
@@ -46,7 +46,7 @@ def sha256 : Syscall := hashSyscall Crypto.Sha256.hash 32
 /-- `sol_keccak256`. -/
 def keccak256 : Syscall := hashSyscall Crypto.Keccak256.hash 32
 
-/-- `sol_sha512`. -/
+/-- SIMD-0512 `sol_sha512`: hash the concatenated input slices into a 64-byte digest. -/
 def sha512 : Syscall := hashSyscall Crypto.Sha512.hash 64
 
 end Svm.Sys

@@ -8,9 +8,10 @@ Models: Firedancer `fd_vm_syscall_sol_poseidon`
 (`src/flamenco/vm/syscall/fd_vm_syscall_crypto.c`).
 Agave: `syscalls/src/lib.rs` (`SyscallPoseidon`).
 
-Hashes up to 12 values of 32 bytes, each a canonical element of the BN254
+SIMD-0359 requires exactly 32 bytes per input; shorter encodings of the
+same integer are not padded. Hashes up to 12 values, each a canonical element of the BN254
 scalar field, in big or little endian.  Bad values are reported in `r0`
-(1); bad parameters are errors.
+(1) under SIMD-0129; bad parameters are errors.
 -/
 
 namespace Svm.Sys
@@ -19,12 +20,12 @@ namespace Svm.Sys
 def poseidonMaxVals : Nat := 12
 
 def poseidon : Syscall := fun params endianness valsAddr valsLen resultAddr => do
-  if params ≠ 0 then throw .syscall
-  if endianness > 1 then throw .syscall
-  if valsLen > poseidonMaxVals then throw .syscall
+  if params ≠ 0 then fail .syscall
+  if endianness > 1 then fail .syscall
+  if valsLen > poseidonMaxVals then fail .syscall
   charge (satAdd (satMul (satMul valsLen valsLen) 61) 542)
   let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := 32, isSlice := true }]
-    | throw .syscall
+    | fail .syscall
   if valsLen = 0 then setR0 1
   else
     let vecs ← readBytes (← ld valsAddr 8 (valsLen * 16)) (valsLen * 16)

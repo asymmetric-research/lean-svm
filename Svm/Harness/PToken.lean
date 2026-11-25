@@ -1,3 +1,4 @@
+import Svm.Harness.Gap
 import Svm.Exec
 import Svm.Spec.Mainnet
 
@@ -7,7 +8,7 @@ Failed instruction scratch state is deliberately not treated as committed state.
 -/
 namespace Svm.Harness.PToken
 
-def zeros (n : Nat) : ByteArray := ⟨Array.replicate n 0⟩
+export Bytes (zeros)
 def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 abbrev tokenId := Pubkey.tokenProgram
 
@@ -67,13 +68,12 @@ def features (mode : Nat) : FeatureSet :=
     (if mode ≥ 2 then [.account_data_direct_mapping,
       .direct_account_pointers_in_program_input] else []))
 
-def rentData : ByteArray :=
-  (storeLE (storeLE (zeros 17) 0 3480 8) 8 0x4000000000000000 8).set! 16 50
+def rent : RentSysvar := ⟨3480, 0x4000000000000000, 50⟩
 
 def accountEq (a b : Account) : Bool :=
   a.lamports == b.lamports && a.data == b.data && a.owner == b.owner && a.executable == b.executable
 
-def resultEq : Except InstrError Unit → Except InstrError Unit → Bool
+def resultEq : Completion InstrError → Except InstrError Unit → Bool
   | .ok (), .ok () => true
   | .error a, .error b => decide (a = b)
   | _, _ => false
@@ -89,13 +89,13 @@ def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run d
         { indexInTxn := i, indexInCaller := i
           isWritable := if i == 1 then c.sourceWritable else i == 2 || i == 3
           isSigner := i == c.signerIndex && c.signer } }
-  let env : ExecEnv := { features := features mode, sysvars := { rent := some rentData }, slot := 469268065 }
+  let env : ExecEnv := { features := features mode, sysvars := { rentEntry := some ⟨rent, rent.encode⟩ }, epochStakes := .unavailable, slot := 469268065 }
   let o := executeTopLevel env t instr c.cu 0
   let mut errs := #[]
-  if let some gap := o.unmodelled then errs := errs.push s!"UNMODELLED: {gap}"
+  if let .gap g := o.result then return #[s!"UNMODELLED: {g}"]
   if !resultEq o.result c.expected then
     errs := errs.push s!"result {repr o.result}, expected {repr c.expected}"
-  if c.expected.isOk && o.result.isOk then
+  if c.expected.isOk && (o.result == .ok ()) then
     for (i, expected) in c.after do
       if !accountEq o.txn.accounts[i]! expected then
         let a := o.txn.accounts[i]!
@@ -251,10 +251,10 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz, stack := zeros stackMax,
       heap := zeros 32768, input := sr.inputRegions t instr }
-  let env : ExecEnv := { features := f, sysvars := { rent := some rentData }, slot := 469268065 }
+  let env : ExecEnv := { features := f, sysvars := { rentEntry := some ⟨rent, rent.encode⟩ }, epochStakes := .unavailable, slot := 469268065 }
   let mut ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated := false, sysvars := env.sysvars,
-      accMetas := sr.metas, regions := sr.regions }
+      epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   let mut s := p.initState c.cu mem (UInt64.ofNat sr.instrDataAddr)
   for _ in [0:c.cu+1] do
     IO.println s!"pc={s.pc} r0={(s.getReg 0).toNat} r1={(s.getReg 1).toNat} r2={(s.getReg 2).toNat} r3={(s.getReg 3).toNat} r4={(s.getReg 4).toNat} r5={(s.getReg 5).toNat}: {repr (p.text[s.pc]?.bind fun w => decode p.version (RawInstr.ofWord w))}"
@@ -265,6 +265,7 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
     | .syscall key s' =>
       match syscallHandler f p.memCfg (executeInstr env) key s' ctx with
       | .ok s'' ctx' => s := { s'' with cu := min s''.cu s'.cu }; ctx := ctx'
+      | .gap g _ _ => throw (IO.userError s!"unmodelled: {g}")
       | .error f _ _ => throw (IO.userError s!"syscall fault {repr f}")
   throw (IO.userError "trace exhausted")
 

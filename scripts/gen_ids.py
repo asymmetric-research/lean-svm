@@ -22,6 +22,9 @@ NAMES = {
     "KECCAK_SECP_PROG_ID": "secp256k1Precompile", "SECP256R1_PROG_ID": "secp256r1Precompile",
     "COMPUTE_BUDGET_PROG_ID": "computeBudgetProgram", "ADDR_LUT_PROG_ID": "addressLookupTableProgram",
     "TOKEN_PROG_ID": "tokenProgram",
+    "ASSOCIATED_TOKEN_PROG_ID": "associatedTokenProgram",
+    "SLASHING_PROG_ID": "slashingProgram", "FEATURE_PROG_BUFFER_ID": "featureBuffer",
+    "SLASHING_PROG_BUFFER_ID": "slashingBuffer", "PATA_PROG_BUFFER_ID": "pataBuffer",
     "ZK_TOKEN_PROG_ID": "zkTokenProofProgram", "ZK_EL_GAMAL_PROG_ID": "zkElGamalProofProgram",
 }
 

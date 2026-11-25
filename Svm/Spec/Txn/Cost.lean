@@ -81,8 +81,8 @@ def allocatedDataSize (tx : Txn) (allowPrefund : Bool) : Nat :=
 
 end Txn
 
-/-- Firedancer `fd_cost_tracker_calculate_cost` for a transaction that is
-included in a block. -/
+/-- SIMD-0458: `fd_cost_tracker_calculate_cost` uses the ordinary cost
+components for simple votes too. There is no separate vote CU ceiling. -/
 def txnCost (features : FeatureSet) (tx : Txn) (o : TxnOutcome) : TxnCost :=
   let dataBytes := sat32 (tx.instrs.foldl (· + ·.data.size) 0) / instrDataBytesPerUnit
   -- A transaction without effect is charged everything it asked for.
@@ -106,13 +106,14 @@ structure CostTracker where
 
 namespace CostTracker
 
-/-- `fd_cost_tracker_init`: the 100M feature scales the effective slot's
+/-- SIMD-0286 (`fd_cost_tracker_init`): the 100M feature scales the effective slot's
 compute limits, but does not scale its account-data allocation limit. -/
 def blockCostLimit (features : FeatureSet) (params : SlotParams) : Nat :=
   if features.active .raise_block_limits_to_100m then min (params.maxBlockUnits * 100) (2 ^ 64 - 1) / 60
   else params.maxBlockUnits
 
 def accountCostLimit (features : FeatureSet) (params : SlotParams) : Nat :=
+  -- SIMD-0306 follows the block limit even when SIMD-0525 shortens the slot.
   if features.active .raise_block_limits_to_100m then min (params.maxWritableAccountUnits * 100) (2 ^ 64 - 1) / 60
   else params.maxWritableAccountUnits
 

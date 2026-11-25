@@ -4,8 +4,8 @@ import ProofVM.Proof.Syscalls
 
 set_option autoImplicit false
 
-/-! The contracts used inside Carlo's handler proofs follow from the actual
-runtime on main, even when a syscall grows an account region. -/
+/-! The contracts used inside the ptoken branch's handler proofs follow from the
+actual runtime on main, even when a syscall grows an account region. -/
 namespace Svm.VMRefinement
 
 def sysvars (s : SysvarCache) : ProofVM.SysvarCache :=

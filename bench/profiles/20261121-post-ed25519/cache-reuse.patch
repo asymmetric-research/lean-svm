@@ -1,0 +1,104 @@
+--- a/Svm/Exec/ProgramCache.lean
++++ b/Svm/Exec/ProgramCache.lean
+@@ -84,4 +84,32 @@
+   rw [e.correct]
+   simp only [readyProgram, loadProgram, hm.1, hm.2]
+ 
++/-- Profiling probe: transfer a previously used image to the current account only
++when features, source bytes and owner match. No new image is forced by transfer. -/
++def borrowImages (old fresh : ProgramCache) : ProgramCache × Nat := Id.run do
++  let ⟨f, bs⟩ := fresh
++  let ⟨g, os⟩ := old
++  if hf : sameFeatures g f then
++    let os : Std.HashMap UInt64 (List (Entry f)) := (sameFeatures_eq hf) ▸ os
++    let mut out := bs
++    let mut shared := 0
++    for (fingerprint, es) in bs do
++      let prior := os.getD fingerprint []
++      if prior.isEmpty then continue
++      let mut es' := []
++      for e in es do
++        match hp : prior.find? (fun o => sameSource o.source e.source) with
++        | none => es' := e :: es'
++        | some o =>
++          have eqs : o.source.owner = e.source.owner ∧ o.source.data = e.source.data := by
++            have eqs := List.find?_some hp
++            change (o.source.owner == e.source.owner && decide (o.source.data = e.source.data)) = true at eqs
++            simpa only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] using eqs
++          let e' : Entry f := ⟨e.source, o.image, by rw [o.correct]; simp only [readyProgram, loadProgram, eqs.1, eqs.2]⟩
++          es' := e' :: es'
++          shared := shared + 1
++      out := out.insert fingerprint es'.reverse
++    return (⟨f,out⟩,shared)
++  return (⟨f,bs⟩,0)
++
+ end Svm.Exec
+--- a/Svm/Harness/Bench.lean
++++ b/Svm/Harness/Bench.lean
+@@ -41,7 +41,7 @@
+ def jsonList (xs : List String) : String := "[" ++ ", ".intercalate xs ++ "]"
+ def jsonStr (s : String) : String := "\"" ++ s ++ "\""
+ 
+-def run (ctx side wire : ByteArray) : IO String := do
++def runProbe (ctx side wire : ByteArray) (prior : Option Exec.ProgramCache) : IO (String × Exec.ProgramCache) := do
+   let (input?, decodeNs) ← timed fun _ => Pb.decode ctx
+   let some input := input? | throw (IO.userError "undecodable block context")
+   let (admitted, verifyNs) ← timed fun _ => do
+@@ -56,6 +56,9 @@
+   let (setup, s) ← match parsed with
+     | .ok x => pure x
+     | .error e => throw (IO.userError e)
++  let ((images,shared),mergeNs) ← timed fun _ => match prior with
++    | none => (setup.programs,0)
++    | some old => Exec.borrowImages old setup.programs
+   let (prepared, prepareNs) ← timed fun _ => setup.bank.prepareBlock
+   let prepared ← IO.ofExcept (prepared.mapError BlockTest.blockError)
+   let mut b := prepared
+@@ -66,7 +69,7 @@
+   let mut commitNs := 0
+   for tx in setup.txns, sig in setup.sigs do
+     let bank := b.toBank
+-    let (r, e) ← timed fun _ => Exec.executeTxn setup.programs bank tx
++    let (r, e) ← timed fun _ => Exec.executeTxn images bank tx
+     let r ← IO.ofExcept (r.mapError fun g => BlockTest.blockError (.gap g))
+     let b0 := b
+     let over0 := over
+@@ -91,9 +94,9 @@
+   let afterFooter ← IO.ofExcept (afterFooter.mapError BlockTest.blockError)
+   let (fin, finalizeNs) ← timed fun _ => afterFooter.finalize setup.poh
+   let some (_, bankHash) := fin | throw (IO.userError (BlockTest.blockError (.failed .finalize)))
+-  let parseNs := parseNs + decodeNs
++  let parseNs := parseNs + decodeNs + mergeNs
+   let total := parseNs + verifyNs + prepareNs + execNs + commitNs + footerNs + finalizeNs
+-  return "{" ++ ", ".intercalate
++  let json := "{" ++ s!"\"borrow_ns\": {mergeNs}, \"shared_candidates\": {shared}, " ++ ", ".intercalate
+     [s!"\"slot\": {s.slot}", s!"\"bank_hash_ok\": {bankHash == s.bankHash}",
+      s!"\"txns\": {setup.txns.size}", s!"\"total_ns\": {total}",
+      "\"phases_ns\": {" ++ ", ".intercalate
+@@ -101,4 +104,8 @@
+         s!"\"commit\": {commitNs}", s!"\"footer\": {footerNs}", s!"\"finalize\": {finalizeNs}"] ++ "}",
+      "\"txn\": [\n  " ++ ",\n  ".intercalate rows.toList ++ "\n]"] ++ "}"
+ 
++  return (json,images)
++
++def run (ctx side wire : ByteArray) : IO String := do return (← runProbe ctx side wire none).1
++
+ end Svm.Harness.Bench
+--- a/Main.lean
++++ b/Main.lean
+@@ -201,6 +201,15 @@
+       if (← IO.getEnv "SVM_TRACE_ALL").isSome then for l in lines do IO.println l
+       IO.println s!"{lines.size} lines"
+       return 0
++  | ["cache-ab", primer, target, order] => do
++    let once (p : System.FilePath) (prev : Option Exec.ProgramCache) := do
++      Bench.runProbe (← IO.FS.readBinFile p) (← IO.FS.readBinFile (p.withExtension "footer")) (← readWire p) prev
++    let (refResult,cache) ← once primer none
++    IO.println ("primer " ++ refResult)
++    for warm in (if order == "cw" then [false,true] else [true,false]) do
++      let (row,_) ← once target (if warm then some cache else none)
++      IO.println ((if warm then "warm " else "cold ") ++ row)
++    return 0
+   | ["bench", ctxPath, sidePath] => do
+     -- Time one dumped mainnet block; JSON on standard output
+     -- (`tools/bench/bench.py`).

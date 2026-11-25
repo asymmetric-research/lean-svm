@@ -4,7 +4,7 @@
 usage: gen_txn.py <firedancer checkout> <template txn .fix> <out dir> <count> <seed> [[~]feature ...]
 
 The public transaction fixtures leave several rules of transaction
-processing untouched (see docs/STATUS.md).  This generator builds small
+processing untouched.  This generator builds small
 system-program transactions around them: fee payers at the boundaries of
 the fee and rent checks, blockhashes at the age limit, durable nonces that
 are fresh, already advanced or unauthorized (followed by an instruction

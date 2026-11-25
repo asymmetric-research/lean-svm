@@ -5,7 +5,10 @@ import Svm.Spec.Crypto.Sha512
 # Ed25519 signature verification
 
 Models: Firedancer `fd_ed25519_verify` (`src/ballet/ed25519/fd_ed25519_user.c`).
-Agave: `ed25519-dalek` `verify_strict`, as used by the Ed25519 precompile.
+SIMD-0152 specifies Dalek strict verification for the precompile. One
+implementation detail differs: Firedancer compares the resulting points,
+whereas Dalek compares the compressed R bytes. This definition follows
+Firedancer; `Wire.verifySignature` separately checks the packet's R encoding.
 
 A signature (R, S) on message M under public key A is accepted iff
 

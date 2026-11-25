@@ -1,4 +1,5 @@
 import Svm.Spec.Program.System
+import Svm.Spec.Program.Native
 import Svm.Spec.Program.VoteState
 import Svm.Spec.Syscall.Pda
 import Svm.Spec.Features
@@ -39,6 +40,13 @@ inductive Authorize where
   | withdrawer
   | voterWithBls (pubkey proof : ByteArray)
 
+/-- The revenue stream a commission instruction configures (Firedancer
+`fd_commission_kind`). -/
+inductive CommissionKind where
+  | inflationRewards
+  | blockRevenue
+  deriving DecidableEq
+
 /-- A proposed tower: `VoteStateUpdate` and `TowerSync`, in either
 encoding. -/
 structure TowerUpdate where
@@ -64,163 +72,101 @@ inductive Instruction where
   /-- `TowerSync` and `TowerSyncSwitch`. -/
   | towerSync (u : TowerUpdate)
   | initializeAccountV2
-  /-- 0 = inflation rewards, 1 = block revenue. -/
-  | updateCommissionCollector (kind : Nat)
-  | updateCommissionBps (bps kind : Nat)
+  | updateCommissionCollector (kind : CommissionKind)
+  | updateCommissionBps (bps : Nat) (kind : CommissionKind)
   | depositDelegatorRewards
   | updateLocation
 
-namespace Dec
+/-! ## Instruction layout -/
+
+section
+open Codec
+
+/-- `VoteAuthorize`: the BLS variant carries the key and its proof of possession. -/
+def authorizeCodec : Codec Authorize := variants u32 [
+  variant 0 unit .voter,
+  variant 1 unit .withdrawer,
+  variant 2 ((bytes blsPubkeySize).prod (bytes blsProofSize)) .voterWithBls pubkey proof]
+
+/-- `CommissionKind`: a `u32` discriminant. -/
+def commissionKindCodec : Codec CommissionKind := variants u32 [
+  variant 0 unit .inflationRewards,
+  variant 1 unit .blockRevenue]
 
 /-- `Option<i64>`, kept as the raw `u64`. -/
-def timestamp (r : Rd) : Option (Option Nat × Rd) := r.optU64
-
-def authorize (r : Rd) : Option (Authorize × Rd) := do
-  let (kind, r) ← r.u32
-  match kind with
-  | 0 => return (.voter, r)
-  | 1 => return (.withdrawer, r)
-  | 2 =>
-    let (pk, r) ← r.take blsPubkeySize
-    let (proof, r) ← r.take blsProofSize
-    return (.voterWithBls pk proof, r)
-  | _ => none
-
-/-- The compact `u16` of the transaction wire format; non-minimal
-encodings are rejected (Firedancer `fd_cu16_dec`). -/
-abbrev compactU16 := Rd.compactU16
-
-/-- A LEB128 `u64` of at most ten bytes, without truncated bits or a
-trailing zero byte. -/
-def varint (r : Rd) : Option (Nat × Rd) := go 10 r 0 0
-where
-  go : Nat → Rd → Nat → Nat → Option (Nat × Rd)
-    | 0, _, _, _ => none
-    | fuel + 1, r, val, shift => do
-      let (byte, r) ← r.u8
-      let val := (val ||| ((byte &&& 0x7f) <<< shift)) % 2 ^ 64
-      if byte &&& 0x80 == 0 then
-        if val >>> shift != byte then none
-        if byte == 0 && shift != 0 then none
-        return (val, r)
-      else if shift + 7 ≥ 64 then none
-      else go fuel r val (shift + 7)
+def timestampCodec : Codec (Option Nat) := option u64
 
 /-- `Vote`: slots, bank hash, optional timestamp. -/
-def vote (r : Rd) : Option ((Array Nat × ByteArray × Option Nat) × Rd) := do
-  let (slots, r) ← Rd.vec 154 (·.u64) r
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ((slots, hash, ts), r)
-
-def lockout (r : Rd) : Option (LandedVote × Rd) := do
-  let (slot, r) ← r.u64
-  let (confirmations, r) ← r.u32
-  return ({ latency := 0, slot, confirmations }, r)
+def voteCodec : Codec (Array Nat × ByteArray × Option Nat) := (vec 154 u64).prod ((bytes 32).prod timestampCodec)
 
 /-- `VoteStateUpdate`. -/
-def towerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
-  let (lockouts, r) ← Rd.vec 102 lockout r
-  let (root, r) ← r.optU64
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ({ lockouts, root, hash, timestamp := ts }, r)
+def towerUpdateCodec : Codec TowerUpdate := record do
+  let lockouts ← field (·.lockouts) (vec 102 Layout.lockout)
+  let root ← field (·.root) (option u64)
+  let hash ← field (·.hash) (bytes 32)
+  let timestamp ← field (·.timestamp) timestampCodec
+  return { lockouts, root, hash, timestamp }
 
-/-- Lockouts stored as slot offsets from the previous lockout (or the
-root); the sums must fit in a `u64`. -/
-def offsets : Nat → Nat → Array LandedVote → Rd → Option (Array LandedVote × Rd)
-  | 0, _, acc, r => some (acc, r)
-  | n + 1, slot, acc, r => do
-    let (off, r) ← varint r
-    let (confirmations, r) ← r.u8
-    let slot := slot + off
-    if slot ≥ 2 ^ 64 then none
-    offsets n slot (acc.push { latency := 0, slot, confirmations }) r
+/-- Lockouts from slot offsets: each slot is the one before it (the first,
+`base`) plus its offset. -/
+def lockoutsOf (base : Nat) (offs : Array (Nat × Nat)) : Array LandedVote :=
+  (offs.foldl (init := (#[], base)) fun (ls, prev) (off, confirmations) =>
+    (ls.push { latency := 0, slot := prev + off, confirmations }, prev + off)).1
+
+/-- The slot offsets of lockouts, from `base`. -/
+def offsetsOf (base : Nat) (ls : Array LandedVote) : Array (Nat × Nat) :=
+  (ls.foldl (init := (#[], base)) fun (os, prev) l => (os.push (l.slot - prev, l.confirmations), l.slot)).1
+
+/-- `n` lockouts, each a LEB128 slot offset from the one before (the first
+from `base`) and a one-byte confirmation count.  Every slot must fit in a `u64`. -/
+def offsetsCodec (base n : Nat) : Codec (Array LandedVote) :=
+  ((many n (varint.prod u8)).filter fun offs => (lockoutsOf base offs).all (·.slot < 2 ^ 64)).map
+    (lockoutsOf base) (offsetsOf base)
 
 /-- The compact encoding shared by `CompactUpdateVoteState` and `TowerSync`:
-a root of `u64::MAX` means no root. -/
-def compactTowerUpdate (r : Rd) : Option (TowerUpdate × Rd) := do
-  let (rawRoot, r) ← r.u64
-  let root := if rawRoot = 2 ^ 64 - 1 then none else some rawRoot
-  let (n, r) ← compactU16 r
-  if n > 616 then none
-  let (lockouts, r) ← offsets n (root.getD 0) #[] r
-  let (hash, r) ← r.take 32
-  let (ts, r) ← timestamp r
-  return ({ lockouts, root, hash, timestamp := ts }, r)
+a root of `u64::MAX` means no root, and the lockouts are counted with a
+compact `u16` of at most 616 and stored as offsets. -/
+def compactTowerUpdateCodec : Codec TowerUpdate := record do
+  let root ← field (·.root) (u64.map (fun r => if r = 2 ^ 64 - 1 then none else some r) (·.getD (2 ^ 64 - 1)))
+  let n ← field (·.lockouts.size) (compactU16.filter (· ≤ 616))
+  let lockouts ← field (·.lockouts) (offsetsCodec (root.getD 0) n)
+  let hash ← field (·.hash) (bytes 32)
+  let timestamp ← field (·.timestamp) timestampCodec
+  return { lockouts, root, hash, timestamp }
 
-end Dec
+/-- bincode `VoteInstruction`.  The switch variants and the compact
+`VoteStateUpdate` decode to the same instructions as their plain forms; an
+instruction is written with the first variant that holds it. -/
+def instrCodec : Codec Instruction := variants u32 [
+  variant 0 (key.prod (key.prod (key.prod u8))) .initializeAccount node voter withdrawer commission,
+  variant 1 (key.prod authorizeCodec) .authorize key kind,
+  variant 2 voteCodec .vote slots hash timestamp,
+  variant 3 u64 .withdraw lamports,
+  variant 4 unit .updateValidatorIdentity,
+  variant 5 u8 .updateCommission commission,
+  variant 6 (voteCodec.followedBy (skip 32)) .vote slots hash timestamp,
+  variant 7 authorizeCodec .authorizeChecked kind,
+  variant 8 towerUpdateCodec .updateVoteState u,
+  variant 9 (towerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
+  variant 10 (authorizeCodec.prod (key.prod (str.prod key))) .authorizeWithSeed kind owner seed newAuthority,
+  variant 11 (authorizeCodec.prod (key.prod str)) .authorizeCheckedWithSeed kind owner seed,
+  variant 12 compactTowerUpdateCodec .updateVoteState u,
+  variant 13 (compactTowerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
+  -- `TowerSync`: the block id, and the switch proof's hash, are not kept.
+  variant 14 (compactTowerUpdateCodec.followedBy (skip 32)) .towerSync u,
+  variant 15 (compactTowerUpdateCodec.followedBy (skip 64)) .towerSync u,
+  variant 16 (skip (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32)) .initializeAccountV2,
+  variant 17 commissionKindCodec .updateCommissionCollector kind,
+  variant 18 (u16.prod commissionKindCodec) .updateCommissionBps bps kind,
+  variant 19 (skip 8) .depositDelegatorRewards,
+  variant 20 (skip 12) .updateLocation]
 
-/-- Firedancer `fd_vote_instruction_deserialize`: only the first 1232 bytes
-are read, trailing bytes are ignored. -/
-def decodeInstr (data : ByteArray) : Option Instruction := do
-  let r : Rd := { b := data.extract 0 System.packetDataSize }
-  let (tag, r) ← r.u32
-  match tag with
-  | 0 =>
-    let (node, r) ← r.key
-    let (voter, r) ← r.key
-    let (withdrawer, r) ← r.key
-    let (commission, _) ← r.u8
-    return .initializeAccount node voter withdrawer commission
-  | 1 =>
-    let (key, r) ← r.key
-    let (kind, _) ← Dec.authorize r
-    return .authorize key kind
-  | 2 => let ((slots, hash, ts), _) ← Dec.vote r; return .vote slots hash ts
-  | 3 => let (l, _) ← r.u64; return .withdraw l
-  | 4 => return .updateValidatorIdentity
-  | 5 => let (c, _) ← r.u8; return .updateCommission c
-  | 6 =>
-    let ((slots, hash, ts), r) ← Dec.vote r
-    let _ ← r.take 32
-    return .vote slots hash ts
-  | 7 => let (kind, _) ← Dec.authorize r; return .authorizeChecked kind
-  | 8 => let (u, _) ← Dec.towerUpdate r; return .updateVoteState u
-  | 9 =>
-    let (u, r) ← Dec.towerUpdate r
-    let _ ← r.take 32
-    return .updateVoteState u
-  | 10 =>
-    let (kind, r) ← Dec.authorize r
-    let (owner, r) ← r.key
-    let (seed, r) ← r.str
-    let (newAuthority, _) ← r.key
-    return .authorizeWithSeed kind owner seed newAuthority
-  | 11 =>
-    let (kind, r) ← Dec.authorize r
-    let (owner, r) ← r.key
-    let (seed, _) ← r.str
-    return .authorizeCheckedWithSeed kind owner seed
-  | 12 => let (u, _) ← Dec.compactTowerUpdate r; return .updateVoteState u
-  | 13 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let _ ← r.take 32
-    return .updateVoteState u
-  | 14 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let _ ← r.take 32  -- block id
-    return .towerSync u
-  | 15 =>
-    let (u, r) ← Dec.compactTowerUpdate r
-    let (_, r) ← r.take 32
-    let _ ← r.take 32
-    return .towerSync u
-  | 16 =>
-    let _ ← r.take (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32)
-    return .initializeAccountV2
-  | 17 =>
-    let (kind, _) ← r.u32
-    if kind ≥ 2 then none
-    return .updateCommissionCollector kind
-  | 18 =>
-    let (bps, r) ← r.u16
-    let (kind, _) ← r.u32
-    if kind ≥ 2 then none
-    return .updateCommissionBps bps kind
-  | 19 => let _ ← r.u64; return .depositDelegatorRewards
-  | 20 => let _ ← r.take 12; return .updateLocation
-  | _ => none
+end
+
+/-- Firedancer `fd_vote_instruction_deserialize`: only the first `txnMtuV0`
+bytes are read, trailing bytes are ignored. -/
+def decodeInstr (data : ByteArray) : Option Instruction :=
+  instrCodec.decode (data.extract 0 txnMtuV0)
 
 /-! ## Errors -/
 
@@ -247,7 +193,9 @@ def errActiveVoteAccountClose : U32 := 18
 
 /-! ## Tower rules -/
 
-/-- `VOTE_CREDITS_MAXIMUM_PER_SLOT`. -/
+/-- SIMD-0033's selected schedule says 8 credits within two slots. The
+deployed `VOTE_CREDITS_MAXIMUM_PER_SLOT` is 16 in both Firedancer
+(`fd_vote_program.h`) and Agave's `solana-vote-interface`; use 16 here. -/
 def maxCreditsPerSlot : Nat := 16
 /-- `VOTE_CREDITS_GRACE_SLOTS`. -/
 def creditsGraceSlots : Nat := 2
@@ -332,20 +280,16 @@ def processNextVoteSlot (s : VoteState) (next epoch currentSlot : Nat) : VoteSta
 first. -/
 abbrev SlotHashes := Array (Nat × ByteArray)
 
-def SlotHashes.ofSysvar (d : ByteArray) : SlotHashes :=
-  (Array.range (loadLE d 0 8)).map fun i =>
-    (loadLE d (8 + 40 * i) 8, d.extract (16 + 40 * i) (48 + 40 * i))
-
 /-- The walk of Firedancer `check_slots_are_valid`: `i` runs through the
 vote slots (oldest first), `j` backwards through the slot hashes. -/
 def slotsWalk (lastVoted : Option Nat) (slots : Array Nat) (sh : SlotHashes) :
     Nat → Nat → Nat → Nat × Nat
   | 0, i, j => (i, j)
   | fuel + 1, i, j =>
-    if i < slots.size && j > 0 then
-      if (lastVoted.map fun l => decide (slots[i]! ≤ l)).getD false then
+    if h : i < slots.size ∧ j > 0 then
+      if (lastVoted.map fun l => decide (slots[i] ≤ l)).getD false then
         slotsWalk lastVoted slots sh fuel (i + 1) j
-      else if slots[i]! ≠ (sh[j - 1]!).1 then slotsWalk lastVoted slots sh fuel i (j - 1)
+      else if slots[i] ≠ (sh.getD (j - 1) default).1 then slotsWalk lastVoted slots sh fuel i (j - 1)
       else slotsWalk lastVoted slots sh fuel (i + 1) (j - 1)
     else (i, j)
 
@@ -382,31 +326,31 @@ where
 proposed slot (the root first, if any) must be in the slot hashes, or older
 than all of them.  Returns the indexes reached and the proposed lockouts to
 drop (too old to check and not already in the tower). -/
-def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) (earliest : Nat) :
+def filterWalk (votes lockouts : Array LandedVote) (sh : SlotHashes) :
     Nat → Option Nat → Nat → Nat → Array Nat → Except InstrError (Nat × Nat × Array Nat)
   | 0, _, idx, shIdx, drop => .ok (idx, shIdx, drop)
   | fuel + 1, rootToCheck, idx, shIdx, drop =>
-    if idx < lockouts.size && shIdx > 0 then
-      let slot := rootToCheck.getD (lockouts[idx]!).slot
-      if rootToCheck.isNone && idx > 0 && slot ≤ (lockouts[idx - 1]!).slot then
+    if h : idx < lockouts.size ∧ shIdx > 0 then
+      let slot := rootToCheck.getD lockouts[idx].slot
+      if rootToCheck.isNone && idx > 0 && slot ≤ lockouts[idx - 1].slot then
         .error (.custom errSlotsNotOrdered)
       else
-        let ancestor := (sh[shIdx - 1]!).1
+        let ancestor := (sh.getD (shIdx - 1) default).1
         if slot < ancestor then
           if shIdx = sh.size then
-            -- Older than the whole history: cannot be checked.
-            if slot ≥ earliest then .error (.custom 0)
-            else
-              let drop := if !containsSlot votes slot && rootToCheck.isNone then drop.push idx
-                else drop
-              if rootToCheck.isSome then filterWalk votes lockouts sh earliest fuel none idx shIdx drop
-              else filterWalk votes lockouts sh earliest fuel none (idx + 1) shIdx drop
+            -- Older than the whole history, whose oldest slot is `ancestor`:
+            -- cannot be checked. (Firedancer's `proposed_vote_slot >=
+            -- earliest_slot_hash_in_history` test here is an assertion.)
+            let drop := if !containsSlot votes slot && rootToCheck.isNone then drop.push idx
+              else drop
+            if rootToCheck.isSome then filterWalk votes lockouts sh fuel none idx shIdx drop
+            else filterWalk votes lockouts sh fuel none (idx + 1) shIdx drop
           else if rootToCheck.isSome then .error (.custom errRootOnDifferentFork)
           else .error (.custom errSlotsMismatch)
         else if slot > ancestor then
-          filterWalk votes lockouts sh earliest fuel rootToCheck idx (shIdx - 1) drop
-        else if rootToCheck.isSome then filterWalk votes lockouts sh earliest fuel none idx shIdx drop
-        else filterWalk votes lockouts sh earliest fuel none (idx + 1) (shIdx - 1) drop
+          filterWalk votes lockouts sh fuel rootToCheck idx (shIdx - 1) drop
+        else if rootToCheck.isSome then filterWalk votes lockouts sh fuel none idx shIdx drop
+        else filterWalk votes lockouts sh fuel none (idx + 1) (shIdx - 1) drop
     else .ok (idx, shIdx, drop)
 
 /-- Firedancer `check_and_filter_proposed_vote_state`: the proposed tower
@@ -429,7 +373,7 @@ def checkAndFilter (s : VoteState) (u : TowerUpdate) (sh : SlotHashes) :
       else some r
     | none => none
   let (idx, shIdx, drop) ←
-    filterWalk s.votes u.lockouts sh earliest (u.lockouts.size + sh.size + 2) root 0 sh.size #[]
+    filterWalk s.votes u.lockouts sh (u.lockouts.size + sh.size + 2) root 0 sh.size #[]
   if idx ≠ u.lockouts.size then throw (.custom errSlotsMismatch)
   if (sh[shIdx]?.map (·.2)) != some u.hash then throw (.custom errSlotHashMismatch)
   let kept := (u.lockouts.zipIdx.filter fun (_, i) => !drop.contains i).map (·.1)
@@ -442,9 +386,9 @@ def mergeWalk (votes : Array LandedVote) :
     Nat → Nat → Nat → Array LandedVote → Except InstrError (Array LandedVote)
   | 0, _, _, ns => .ok ns
   | fuel + 1, ci, ni, ns =>
-    if ci < votes.size && ni < ns.size then
-      let c := votes[ci]!
-      let n := ns[ni]!
+    if h : ci < votes.size ∧ ni < ns.size then
+      let c := votes[ci]
+      let n := ns[ni]
       if c.slot < n.slot then
         if lastLockedOutSlot c ≥ n.slot then .error (.custom errLockoutConflict)
         else mergeWalk votes fuel (ci + 1) ni ns
@@ -518,6 +462,15 @@ def setNewAuthorizedVoter (s : VoteState) (authorized : Pubkey) (currentEpoch ta
   if s.authorizedVoters.any (·.1 == targetEpoch) then throw (.custom errTooSoonToReauthorize)
   return { s with authorizedVoters := insertVoter s.authorizedVoters targetEpoch authorized }
 
+/-- The voter arms of Firedancer `authorize`: `authorized` becomes the
+voter from the epoch after the current leader schedule's.  `keys` are the
+keys accepted as signatures. -/
+def scheduleVoter (s : VoteState) (authorized : Pubkey) (keys : List Pubkey) (clock : ClockSysvar) :
+    Except InstrError VoteState := do
+  let target := clock.leaderScheduleEpoch + 1
+  if target ≥ 2 ^ 64 then throw .invalidAccountData
+  setNewAuthorizedVoter s authorized clock.epoch target (keys.contains s.authorizedWithdrawer) keys
+
 /-! ## The Alpenglow migration -/
 
 /-- The `alpenglow` feature id, which owns the migration's accounts. -/
@@ -526,17 +479,21 @@ def alpenglowFeatureId : ByteArray :=
     0x16, 0x80, 0x53, 0x9b, 0x0a, 0x2e, 0xf6, 0xba, 0xa0, 0xe8, 0x3a, 0x98, 0x02, 0x13, 0x0b, 0xdf,
     0x14, 0x73]
 
+def alpenglowPda (seed : String) : Option ByteArray :=
+  (List.range 256).reverse.findSome? fun bump =>
+    derivePda alpenglowFeatureId #[seed.toUTF8] (some (UInt8.ofNat bump))
+
 /-- Address of the account holding the Alpenglow genesis certificate
 (Firedancer `fd_alpenglow_pda( "carlgration" )`).  Once it exists the chain
 has left tower consensus (`fd_alpenglow_migration_slot`) and tower votes
 are rejected. -/
-def genesisCertificateAddress : Option ByteArray :=
-  (List.range 256).reverse.findSome? fun bump =>
-    derivePda alpenglowFeatureId #["carlgration".toUTF8] (some (UInt8.ofNat bump))
+def genesisCertificateAddress := alpenglowPda "carlgration"
 
 /-- Firedancer `fd_alpenglow_migration_slot`: the slot stored in the genesis
 certificate account, if that account exists. -/
 def migrationSlot (account : Pubkey → Option Account) : Option Nat := do
+  -- SIMD-0384: the genesis certificate account supplies the migration slot;
+  -- activating the feature alone does not supply that evidence.
   let k ← Pubkey.ofBytes? (← genesisCertificateAddress)
   let a ← account k
   if a.lamports ≠ 0 && a.data.size ≥ 8 then some (loadLE a.data 0 8) else none
@@ -553,64 +510,23 @@ structure Env where
   features : FeatureSet
   sysvars : SysvarCache
   /-- The bank's rent parameters (bincode `Rent`). -/
-  bankRent : ByteArray
+  bankRent : RentSysvar
   /-- The Alpenglow genesis certificate exists. -/
   alpenglowMigrated : Bool
 
-/-- Accounts, compute units and the modelling-gap marker; they persist
-across a failure. -/
-structure St where
-  txn : TxnCtx
-  cu : Nat
-  unmodelled : Option String := none
-
-abbrev M := ExceptT InstrError (StateM St)
-
-/-- A point the model does not cover. -/
-def gap (what : String) : M α := do
-  modify fun s => { s with unmodelled := some what }
-  throw .genericError
-
-def liftE (x : Except InstrError α) : M α :=
-  match x with
-  | .ok a => pure a
-  | .error e => throw e
-
-def charge (n : Nat) : M Unit := do
-  let s ← get
-  if n > s.cu then
-    set { s with cu := 0 }
-    throw .computationalBudgetExceeded
-  set { s with cu := s.cu - n }
+export Native (St M fail gap liftE charge upd keyAt acctAt requireAccts)
 
 section
 variable (instr : InstrInfo) (env : Env)
 
-def upd (f : TxnCtx → Except InstrError TxnCtx) : M Unit := do
-  match f (← get).txn with
-  | .ok t => modify fun s => { s with txn := t }
-  | .error e => throw e
-
-def keyAt (i : Nat) : M Pubkey := do
-  let some ia := instr.accounts[i]? | throw .missingAccount
-  let some k := (← get).txn.keys[ia.indexInTxn]? | throw .missingAccount
-  return k
-
-def acctAt (i : Nat) : M Account := do
-  let some (_, a) := (← get).txn.instrAcct? instr i | throw .missingAccount
-  return a
-
-def requireAccts (n : Nat) : M Unit := do
-  if instr.accounts.size < n then throw .missingAccount
-
 /-- Firedancer `fd_sysvar_instr_acct_check`: account `i` is the sysvar. -/
 def requireSysvarAcct (i : Nat) (k : Pubkey) : M Unit := do
-  if (← keyAt instr i) ≠ k then throw .invalidArgument
+  if (← keyAt instr i) ≠ k then fail .invalidArgument
 
-def sysvar (v : Option ByteArray) : M ByteArray :=
+def sysvar {α : Type} (v : Option α) : M α :=
   match v with
   | some d => pure d
-  | none => throw .unsupportedSysvar
+  | none => fail .unsupportedSysvar
 
 /-- Keys of the instruction's signer accounts (Firedancer
 `fd_exec_instr_ctx_get_signers`). -/
@@ -620,21 +536,17 @@ def signers : M (List Pubkey) := do
     if ia.isSigner then t.keys[ia.indexInTxn]? else none
 
 def requireSigned (keys : List Pubkey) (k : Pubkey) : M Unit := do
-  if !keys.contains k then throw .missingRequiredSignature
-
-def clockSlot (clock : ByteArray) : Nat := loadLE clock 0 8
-def clockEpoch (clock : ByteArray) : Nat := loadLE clock 16 8
-def clockLeaderScheduleEpoch (clock : ByteArray) : Nat := loadLE clock 24 8
+  if !keys.contains k then fail .missingRequiredSignature
 
 /-- Firedancer `get_vote_state_handler_checked`: the vote account's state,
 converted to V4. -/
 def loadState : M VoteState := do
   let key ← keyAt instr 0
   match decode key (← acctAt instr 0).data with
-  | none | some .uninitialized => throw .invalidAccountData
-  | some .v5 => gap "vote state v5"
+  | none | some .uninitialized => fail .invalidAccountData
+  | some .v5 => gap .voteV5
   | some (.legacy s) =>
-    if s.authorizedVoters.isEmpty then throw .uninitializedAccount else pure s
+    if s.authorizedVoters.isEmpty then fail .uninitializedAccount else pure s
   | some (.current s) => pure s
 
 /-- Firedancer `fd_vote_state_v4_set_vote_account_state`: write the state
@@ -647,43 +559,31 @@ def storeState (s : VoteState) : M Unit := do
     if rentExemptMinimum env.bankRent stateV4Size ≤ a.lamports then
       match (← get).txn.setDataLength instr 0 stateV4Size with
       | .ok t => modify fun st => { st with txn := t }
-      | .error _ => throw .accountNotRentExempt
-    else throw .accountNotRentExempt
-  liftE ((← get).txn.canDataBeChanged instr 0)
-  let some (idx, a) := (← get).txn.instrAcct? instr 0 | throw .missingAccount
-  let enc := s.encode
-  if enc.size > a.data.size then throw .accountDataTooSmall
-  let written : Account := { a with data := enc.copySlice 0 a.data 0 enc.size }
-  modify fun st => { st with txn := st.txn.setAccount idx written }
+      | .error _ => fail .accountNotRentExempt
+    else fail .accountNotRentExempt
+  upd (·.writeDataAt instr 0 0 s.encode)
 
 /-- Firedancer `authorize`.  `keys` are the keys accepted as signatures:
 the instruction's signers, or the derived key of the seeded variants. -/
-def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clock : ByteArray) :
+def authorize (authorized : Pubkey) (kind : Authorize) (keys : List Pubkey) (clock : ClockSysvar) :
     M Unit := do
   let s ← loadState instr
   match kind with
   | .voter =>
     -- With a BLS key registered, the voter can only change together with it.
-    if s.blsPubkey.isSome then throw .invalidInstructionData
-    let target := clockLeaderScheduleEpoch clock + 1
-    if target ≥ 2 ^ 64 then throw .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
-      (keys.contains s.authorizedWithdrawer) keys)
-    storeState instr env s
+    if s.blsPubkey.isSome then fail .invalidInstructionData
+    storeState instr env (← liftE (scheduleVoter s authorized keys clock))
   | .withdrawer =>
     requireSigned keys s.authorizedWithdrawer
     storeState instr env { s with authorizedWithdrawer := authorized }
   | .voterWithBls blsKey proof =>
-    -- The new voter's BLS key comes with a proof of possession bound to
+    -- SIMD-0387: the new voter's BLS key comes with a proof of possession bound to
     -- this vote account.
     charge proofOfPossessionUnits
     let key ← keyAt instr 0
     if !Crypto.Bls12381.proofOfPossessionVerify ("ALPENGLOW".toUTF8 ++ key.bytes ++ blsKey) proof blsKey then
-      throw .invalidArgument
-    let target := clockLeaderScheduleEpoch clock + 1
-    if target ≥ 2 ^ 64 then throw .invalidAccountData
-    let s ← liftE (setNewAuthorizedVoter s authorized (clockEpoch clock) target
-      (keys.contains s.authorizedWithdrawer) keys)
+      fail .invalidArgument
+    let s ← liftE (scheduleVoter s authorized keys clock)
     storeState instr env { s with blsPubkey := some blsKey }
 
 /-- Firedancer `process_authorize_with_seed_instruction`: the current
@@ -699,23 +599,23 @@ def authorizeWithSeed (authorized : Pubkey) (kind : Authorize) (owner : Pubkey)
   authorize instr env authorized kind keys clock
 
 def requireSignerAcct (i : Nat) : M Unit := do
-  if !TxnCtx.isSignerIdx instr i then throw .missingRequiredSignature
+  if !TxnCtx.isSignerIdx instr i then fail .missingRequiredSignature
 
 /-- The slot hashes and clock every vote needs, and the state with the
 epoch's voter checked against the signers. -/
-def beginVote : M (SlotHashes × ByteArray × VoteState) := do
+def beginVote : M (SlotHashes × ClockSysvar × VoteState) := do
   let sh ← sysvar env.sysvars.slotHashes
   let clock ← sysvar env.sysvars.clock
   let s ← loadState instr
-  let (voter, s) ← liftE (authorizedVoter s (clockEpoch clock))
+  let (voter, s) ← liftE (authorizedVoter s clock.epoch)
   requireSigned (← signers instr) voter
-  return (SlotHashes.ofSysvar sh, clock, s)
+  return (sh.entries, clock, s)
 
 /-- Firedancer `process_vote_state_update` / `process_tower_sync`. -/
 def updateTower (u : TowerUpdate) : M Unit := do
   let (sh, clock, s) ← beginVote instr env
   let (lockouts, root) ← liftE (checkAndFilter s u sh)
-  let s ← liftE (processNewVoteState s lockouts root u.timestamp (clockEpoch clock) (clockSlot clock))
+  let s ← liftE (processNewVoteState s lockouts root u.timestamp clock.epoch clock.slot)
   storeState instr env s
 
 /-- Firedancer `withdraw`: take lamports out of the vote account.  Emptying
@@ -728,27 +628,24 @@ def withdraw (lamports : Nat) : M Unit := do
   let s ← loadState instr
   requireSigned (← signers instr) s.authorizedWithdrawer
   let a ← acctAt instr 0
-  if lamports > a.lamports then throw .insufficientFunds
+  if lamports > a.lamports then fail .insufficientFunds
   let remaining := a.lamports - lamports
   if remaining = 0 then
-    if s.pendingDelegatorRewards > 0 then throw .insufficientFunds
-    let active := (s.epochCredits.back?.map fun c => decide (clockEpoch clock - c.epoch < 2)).getD false
-    if active then throw (.custom errActiveVoteAccountClose)
+    if s.pendingDelegatorRewards > 0 then fail .insufficientFunds
+    let active := (s.epochCredits.back?.map fun c => decide (clock.epoch - c.epoch < 2)).getD false
+    if active then fail (.custom errActiveVoteAccountClose)
     -- Deinitialize: zero the whole account.
-    liftE ((← get).txn.canDataBeChanged instr 0)
-    let some (idx, a) := (← get).txn.instrAcct? instr 0 | throw .missingAccount
-    let zeroed : Account := { a with data := ByteArray.mk (Array.replicate a.data.size 0) }
-    modify fun st => { st with txn := st.txn.setAccount idx zeroed }
+    upd (·.writeDataAt instr 0 0 (ByteArray.mk (Array.replicate a.data.size 0)))
   else
     let minBalance := rentExemptMinimum rent a.data.size + s.pendingDelegatorRewards
-    if minBalance ≥ 2 ^ 64 then throw .arithmeticOverflow
-    if remaining < minBalance then throw .insufficientFunds
+    if minBalance ≥ 2 ^ 64 then fail .arithmeticOverflow
+    if remaining < minBalance then fail .insufficientFunds
   upd fun t => t.setLamports instr 0 (a.lamports - lamports)
   let dst ← acctAt instr 1
-  if dst.lamports + lamports ≥ 2 ^ 64 then throw .arithmeticOverflow
+  if dst.lamports + lamports ≥ 2 ^ 64 then fail .arithmeticOverflow
   upd fun t => t.setLamports instr 1 (dst.lamports + lamports)
 
-/-- Tower votes other than `TowerSync` are refused once
+/-- SIMD-0138: tower votes other than `TowerSync` are refused once
 `deprecate_legacy_vote_ixs` is active or the chain migrated to Alpenglow. -/
 def rejectLegacyVotes : Bool :=
   env.features.active .deprecate_legacy_vote_ixs || env.alpenglowMigrated
@@ -757,30 +654,30 @@ def rejectLegacyVotes : Bool :=
 def process : M Unit := do
   charge computeUnits
   let me ← acctAt instr 0
-  if me.owner ≠ Pubkey.voteProgram then throw .invalidAccountOwner
-  let some ix := decodeInstr instr.data | throw .invalidInstructionData
+  if me.owner ≠ Pubkey.voteProgram then fail .invalidAccountOwner
+  let some ix := decodeInstr instr.data | fail .invalidInstructionData
   match ix with
   | .initializeAccount node voter withdrawer commission =>
     requireSysvarAcct instr 1 Pubkey.sysvarRent
     let rent ← sysvar env.sysvars.rent
-    if me.lamports < rentExemptMinimum rent me.data.size then throw .insufficientFunds
+    if me.lamports < rentExemptMinimum rent me.data.size then fail .insufficientFunds
     requireSysvarAcct instr 2 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
-    if me.data.size ≠ stateV4Size then throw .invalidAccountData
+    if me.data.size ≠ stateV4Size then fail .invalidAccountData
     let key ← keyAt instr 0
     match decode key me.data with
-    | none => throw .invalidAccountData
+    | none => fail .invalidAccountData
     | some .uninitialized => pure ()
     | some (.legacy s) =>
-      if !s.authorizedVoters.isEmpty then throw .accountAlreadyInitialized
-    | some (.current _) | some .v5 => throw .accountAlreadyInitialized
+      if !s.authorizedVoters.isEmpty then fail .accountAlreadyInitialized
+    | some (.current _) | some .v5 => fail .accountAlreadyInitialized
     requireSigned (← signers instr) node
     storeState instr env
       { nodePubkey := node, authorizedWithdrawer := withdrawer
         inflationRewardsCollector := key, blockRevenueCollector := node
         inflationRewardsCommissionBps := commission * 100
         blockRevenueCommissionBps := defaultBlockRevenueCommissionBps
-        authorizedVoters := [(clockEpoch clock, voter)] }
+        authorizedVoters := [(clock.epoch, voter)] }
   | .authorize key kind =>
     requireSysvarAcct instr 1 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
@@ -806,27 +703,30 @@ def process : M Unit := do
       else { s with blockRevenueCollector := node }
     storeState instr env s
   | .updateCommission commission =>
+    -- SIMD-0079 exempted decreases from the half-epoch restriction.
+    -- SIMD-0249 supersedes the timing restriction: store the change now;
+    -- reward calculation selects the earlier epoch's commission.
     let _ ← sysvar env.sysvars.epochSchedule
     let _ ← sysvar env.sysvars.clock
     let s ← loadState instr
     requireSigned (← signers instr) s.authorizedWithdrawer
     storeState instr env { s with inflationRewardsCommissionBps := commission * 100 }
   | .vote slots hash timestamp =>
-    if rejectLegacyVotes env then throw .invalidInstructionData
+    if rejectLegacyVotes env then fail .invalidInstructionData
     requireSysvarAcct instr 1 Pubkey.sysvarSlotHashes
     let _ ← sysvar env.sysvars.slotHashes
     requireSysvarAcct instr 2 Pubkey.sysvarClock
     let (sh, clock, s) ← beginVote instr env
-    let s ← liftE (processVote s slots hash sh (clockEpoch clock) (clockSlot clock))
+    let s ← liftE (processVote s slots hash sh clock.epoch clock.slot)
     let s ← match timestamp with
       | some ts => liftE (processTimestamp s (slots.foldl max 0) ts)
       | none => pure s
     storeState instr env s
   | .updateVoteState u =>
-    if rejectLegacyVotes env then throw .invalidInstructionData
+    if rejectLegacyVotes env then fail .invalidInstructionData
     updateTower instr env u
   | .towerSync u =>
-    if env.alpenglowMigrated then throw .invalidInstructionData
+    if env.alpenglowMigrated then fail .invalidInstructionData
     updateTower instr env u
   | .withdraw lamports => withdraw instr env lamports
   | .authorizeChecked kind =>
@@ -836,16 +736,19 @@ def process : M Unit := do
     requireSysvarAcct instr 1 Pubkey.sysvarClock
     let clock ← sysvar env.sysvars.clock
     authorize instr env voter kind (← signers instr) clock
-  | .initializeAccountV2 => throw .invalidInstructionData
+  | .initializeAccountV2 => fail .invalidInstructionData
   | .updateCommissionBps bps kind =>
-    if kind = 1 && !env.features.active .block_revenue_sharing then throw .invalidInstructionData
+    -- SIMD-0291 takes basis points directly; the legacy instruction above takes percent.
+    if kind = .blockRevenue && !env.features.active .block_revenue_sharing then
+      fail .invalidInstructionData
     let s ← loadState instr
     requireSigned (← signers instr) s.authorizedWithdrawer
-    storeState instr env
-      (if kind = 1 then { s with blockRevenueCommissionBps := bps }
-       else { s with inflationRewardsCommissionBps := bps })
+    storeState instr env <| match kind with
+      | .inflationRewards => { s with inflationRewardsCommissionBps := bps }
+      | .blockRevenue => { s with blockRevenueCommissionBps := bps }
   | .updateCommissionCollector kind =>
-    if !env.features.active .custom_commission_collector then throw .invalidInstructionData
+    -- SIMD-0232: choose the collector for this revenue stream independently.
+    if !env.features.active .custom_commission_collector then fail .invalidInstructionData
     requireAccts instr 3
     let collectorKey ← keyAt instr 1
     let key ← keyAt instr 0
@@ -856,16 +759,16 @@ def process : M Unit := do
     -- writable system account.
     if collectorKey ≠ key then
       let c ← acctAt instr 1
-      if c.owner ≠ Pubkey.systemProgram then throw .invalidAccountOwner
-      if c.lamports < rentExemptMinimum rent c.data.size then throw .insufficientFunds
-      if !TxnCtx.isWritableIdx instr 1 then throw .invalidArgument
-    storeState instr env
-      (if kind = 1 then { s with blockRevenueCollector := collectorKey }
-       else { s with inflationRewardsCollector := collectorKey })
-  | .depositDelegatorRewards => throw .invalidInstructionData
+      if c.owner ≠ Pubkey.systemProgram then fail .invalidAccountOwner
+      if c.lamports < rentExemptMinimum rent c.data.size then fail .insufficientFunds
+      if !TxnCtx.isWritableIdx instr 1 then fail .invalidArgument
+    storeState instr env <| match kind with
+      | .inflationRewards => { s with inflationRewardsCollector := collectorKey }
+      | .blockRevenue => { s with blockRevenueCollector := collectorKey }
+  | .depositDelegatorRewards => fail .invalidInstructionData
   | .updateLocation =>
-    if !env.features.active .validator_location_registration then throw .invalidInstructionData
-    gap "vote UpdateLocation"
+    if !env.features.active .validator_location_registration then fail .invalidInstructionData
+    gap .voteUpdateLocation
 
 end
 

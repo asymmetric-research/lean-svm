@@ -1,4 +1,5 @@
 import Svm.Proof.Exec.System
+import Svm.Proof.Lib.Instructions
 
 /-!
 # What a successful `AdvanceNonceAccount` leaves
@@ -24,30 +25,13 @@ start of its data. -/
       Q (s.1.setAccount idx { a with data := ns.encode.copySlice 0 a.data 0 ns.encode.size }, s.2)) :
     OkAt Q s (setNonceState i ns) := by
   unfold setNonceState lift
-  simp only [bind_assoc]
   apply txn_bind_ok
   apply instr_bind_ok
-  cases hc : s.1.canDataBeChanged s.2 i with
-  | error e => simp only [Except.map]; exact OkAt.throw_bind
-  | ok u =>
-    simp only [Except.map]
-    apply setTxn_same_ok
-    apply acctAt_bind_ok
-    intro idx0 a ha0
-    split
-    · exact OkAt.throw_bind
-    · rename_i hsz
-      apply txn_bind_ok
-      apply instr_bind_ok
-      split
-      · rename_i idx cur ha
-        apply txn_bind_ok
-        unfold setTxn
-        apply OkAt.modify
-        rw [ha0] at ha
-        cases ha
-        exact hq idx0 a ha0 (Nat.le_of_not_lt hsz)
-      · exact OkAt.throw _
+  split
+  · rename_i out he
+    obtain ⟨idx, a, ha, _, fits, rfl⟩ := TxnCtx.writeDataAt_ok he
+    exact OkAt.modify (hq idx a ha (by simpa using fits))
+  · exact OkAt.throw _
 
 end
 
@@ -70,17 +54,17 @@ theorem advanceNonce_ok (env : Env) {s : TxnCtx × InstrInfo} {Q : TxnCtx × Ins
 /-- The instruction data of a nonce advance. -/
 theorem decode_advance {data : ByteArray} (hsz : 4 ≤ data.size) (htag : loadLE data 0 4 = 4) :
     decode data = some .advanceNonceAccount := by
-  unfold decode
-  have hp : 4 ≤ packetDataSize := by decide
-  have hsz' : 4 ≤ (data.extract 0 packetDataSize).size := by
+  rw [decode_eq]
+  unfold Hand.systemDecode
+  have hp : 4 ≤ txnMtuV0 := by decide
+  have hsz' : 4 ≤ (data.extract 0 txnMtuV0).size := by
     rw [ByteArray.size_extract]; omega
-  have h1 : ({ b := data.extract 0 packetDataSize } : Rd).u32
-      = some (4, { b := data.extract 0 packetDataSize, pos := 4 }) := by
-    unfold Rd.u32 Rd.take
-    have : ¬ (0 + 4 > (data.extract 0 packetDataSize).size) := by omega
-    simp only [this, ite_false, Option.map_some, Nat.zero_add]
-    rw [loadLE_extract _ _ _ _ _ (by simp only [ByteArray.size_extract] at hsz' ⊢; omega),
-      loadLE_extract _ _ _ _ _ (by omega)]
+  have h1 : ({ b := data.extract 0 txnMtuV0 } : Rd).u32
+      = some (4, { b := data.extract 0 txnMtuV0, pos := 4 }) := by
+    unfold Rd.u32 Rd.uint
+    have : ¬ (0 + 4 > (data.extract 0 txnMtuV0).size) := by omega
+    simp only [this, ite_false, Nat.zero_add]
+    rw [loadLE_extract _ _ _ _ _ (by omega)]
     simp [htag]
   simp only [bind, h1, Option.bind_some, pure]
 

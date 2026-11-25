@@ -28,7 +28,6 @@ structure TopLevelResult (call : OwnerTransfer (t.bpfTopLevel instr index) instr
     (remaining : Nat) : Prop where
   ok : result.result = .ok ()
   cost : result.cu = remaining
-  modeled : result.unmodelled = none
   context : result.txn = {t.beginTopLevel instr index with accounts := result.txn.accounts, returnData := {}, stack := []}
   accounts : call.Receipt result.txn.accounts
   totals : ∀ mint, Ledger.total call.program mint result.txn.accounts = Ledger.total call.program mint t.accounts
@@ -52,7 +51,7 @@ theorem topLevel_of_pair (call : OwnerTransfer (t.bpfTopLevel instr index) instr
   let held := call.sourceBalance.toNat + call.destBalance.toNat
   have inv : SupplyInvariant call.sourceBalance call.destBalance (UInt64.ofNat held) 0 := by
     simp only [SupplyInvariant, Nat.add_zero, UInt64.toNat_ofNat', Nat.mod_eq_of_lt pair, held]
-  obtain ⟨ok, cost, modeled, sr, bytes, serialized, e⟩ :=
+  obtain ⟨ok, cost, sr, bytes, serialized, e⟩ :=
     call.execute invoke env rp cu flat code heap fuel (by rw [TxnCtx.bpfTopLevel_resizeDelta]; exact budget)
       signed positive enough inv
   have stack : out.txn.stack = vm.stack := by
@@ -61,7 +60,7 @@ theorem topLevel_of_pair (call : OwnerTransfer (t.bpfTopLevel instr index) instr
   have ran := executeTopLevel_bpf_ok empty call.before_program room target out rfl ok stack
     (e.accounts.observe Account.lamports (fun _ _ => rfl))
   rw [ran]
-  refine ⟨ok, cost, modeled, ?_, e.receipt serialized, fun mint => (e.totals serialized mint).trans
+  refine ⟨ok, cost, ?_, e.receipt serialized, fun mint => (e.totals serialized mint).trans
     (Ledger.total_bpfTopLevel ..)⟩
   have ctx := congrArg (fun x : TxnCtx => {x with stack := []}) e.accounts.context
   have setup := t.bpfTopLevel_context instr index
@@ -125,7 +124,7 @@ theorem run (v : OwnerInvocation env t instr index) (cu : Nat) (empty : t.stack 
   by_cases zero : v.call.amount = 0
   · simp only [units, OwnerTransfer.units, zero, ite_true] at fuel ⊢
     rw [v.call.topLevel_zero env v.image cu empty room v.selected v.flat v.code v.heap fuel v.signed zero v.token]
-    refine ⟨rfl, rfl, rfl, ?_, v.call.receipt_zero zero, Ledger.total_bpfTopLevel t instr index v.call.program⟩
+    refine ⟨rfl, rfl, ?_, v.call.receipt_zero zero, Ledger.total_bpfTopLevel t instr index v.call.program⟩
     exact congrArg (fun x : TxnCtx => {x with stack := []}) (t.bpfTopLevel_context instr index)
   · simp only [units, OwnerTransfer.units, ite_eq_right zero] at fuel ⊢
     exact v.call.topLevel_of_pair env v.image cu empty room v.selected v.flat v.code v.heap fuel budget

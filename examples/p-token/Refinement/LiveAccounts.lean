@@ -60,7 +60,7 @@ transaction. Ordinary transfers, minting and burning preserve both accounts'
 full lamport balances. -/
 theorem committed_live {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {program mint left right : Pubkey} {inventory : Array Pubkey}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
     (live : b.Live) (words : ∀ k acc, b.account k = some acc → acc.lamports < 2^64)
     (nonSystem : program ≠ Pubkey.systemProgram) (inv : SupplyAccounted b.account program mint inventory)
@@ -89,7 +89,7 @@ theorem committed_live {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : Tx
     rw [(admitTxn_facts admitted).account atK] at paid
     exact nonSystem (own.symm.trans paid)
   obtain ⟨⟨foundL, ownerL⟩, foundR, ownerR⟩ := opening_records inv roles
-  obtain ⟨sr, last, _, _, layout, effects, _, bounded, args⟩ := committed ran ok modeled admitted single prog selected call
+  obtain ⟨sr, last, _, _, layout, effects, _, bounded, args⟩ := committed ran ok admitted single prog selected call
   rw [← effects.output] at args
   have hi : op.lastEndpoint < instr.accounts.size := layout.count ▸ effects.endpoints
   have h0 : 0 < instr.accounts.size := by omega

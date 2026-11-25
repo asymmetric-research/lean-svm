@@ -68,3 +68,18 @@ end FeatureSet
 end Svm""")
 (pathlib.Path(__file__).resolve().parent.parent / "Svm/Spec/Features.lean").write_text("\n".join(out) + "\n")
 print(f"{len(names)} features")
+
+# Epoch activation reads the account itself; a 64-bit fixture id is not
+# sufficient to authenticate its address.
+rows = ["import Svm.Spec.Features", "import Svm.Spec.Runtime.Pubkey", "",
+        "/-! Generated from the pinned Firedancer feature map by `scripts/gen_features.py`. -/",
+        "namespace Svm.Feature", "", "def address : Feature → Pubkey"]
+for f in feats:
+    bs = ", ".join(map(str, b58decode32(f["pubkey"])))
+    rows.append(f"  | .{f['name']} => ⟨⟨#[{bs}]⟩, rfl⟩")
+for field, name in [("cleaned_up", "cleanedUp"), ("reverted", "reverted")]:
+    rows += ["", f"def {name} : Feature → Bool"]
+    rows += [f"  | .{f['name']} => true" for f in feats if f.get(field)]
+    rows += ["  | _ => false"]
+rows += ["", "end Svm.Feature", ""]
+(pathlib.Path(__file__).resolve().parent.parent / "Svm/Spec/FeatureAccounts.lean").write_text("\n".join(rows))

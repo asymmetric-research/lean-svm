@@ -1,7 +1,7 @@
 import Svm.Spec.Block
 
 /-!
-# The Alpenglow block footer
+# The Alpenglow block footer (SIMD-0326)
 
 A block ends with a footer: the producer's timestamp and up to two kinds of
 certificate, aggregate signatures by validators over earlier slots.
@@ -15,7 +15,10 @@ boundary inputs (`Footer`): which validators signed and their stake, the
 total stake and the epoch's reward budget, the leader's vote account, and
 the times attributed to the certified slots.  Not modelled: verification of
 the certificates and of the producer time bounds (a block that fails them
-is not part of the chain), and vote states other than V4.
+is not part of the chain), and vote states other than V4. SIMD-0384's
+consensus handoff is not replayed: the vote program reads the recorded
+migration slot. The pinned Firedancer `alpenglow` feature-map entry likewise
+explicitly excludes the Tower-to-Alpenglow migration itself.
 -/
 
 namespace Svm
@@ -68,16 +71,13 @@ namespace Alpenglow
 open Vote (VoteState EpochCredits LandedVote)
 
 /-- Address of the account that holds the last producer timestamp. -/
-def clockAddress : Option Pubkey := do
-  Pubkey.ofBytes? (← (List.range 256).reverse.findSome? fun bump =>
-    derivePda Vote.alpenglowFeatureId #["alpenclock".toUTF8] (some (UInt8.ofNat bump)))
+def clockAddress := Epoch.pda "alpenclock"
 
 /-- Balance of the timestamp account: rent exemption of 8 bytes at the
 default rent parameters. -/
 def clockLamports : Nat := (128 + 8) * 3480 * 2
 
-def u64Max : Nat := 2 ^ 64 - 1
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
+export Bytes (u64Max satAdd)
 
 /-- The entry that separates tower credits from Alpenglow credits. -/
 def marker : EpochCredits := { epoch := u64Max, credits := u64Max, prevCredits := u64Max }
@@ -96,7 +96,7 @@ def creditsIncrement (ec : Array EpochCredits) (migrationEpoch epoch credits : N
   | none => ec.push { epoch, credits, prevCredits := 0 }
   | some last =>
     if isMarker last then
-      let tower := if ec.size ≥ 2 then (ec[ec.size - 2]!).credits else 0
+      let tower := if h : ec.size ≥ 2 then ec[ec.size - 2].credits else 0
       trim (ec.push { epoch, credits := satAdd credits tower, prevCredits := tower })
     else if last.epoch = epoch then
       ec.set! (ec.size - 1) { last with credits := satAdd last.credits credits }
@@ -124,7 +124,7 @@ inductive Opened where
   | state (a : Account) (s : VoteState)
   /-- The account is no initialized vote account; the signer is skipped. -/
   | skip
-  | gap (what : String)
+  | gap (what : Gap)
 
 /-- Firedancer `vote_account_open`. -/
 def openVote (b : SlotBank) (key : Pubkey) : Opened :=
@@ -132,14 +132,14 @@ def openVote (b : SlotBank) (key : Pubkey) : Opened :=
   | none => .skip
   | some a =>
     if a.owner ≠ Pubkey.voteProgram then .skip
-    else if a.data.size = Vote.stateV5Size then .gap "V5 vote state in a footer"
-    else if a.data.size ≠ Vote.stateV4Size then
-      if a.data.size = 3731 || a.data.size = 3762 then .gap "legacy vote state in a footer" else .skip
+    else if a.data.size = Vote.stateV5Size then .gap .footerVoteV5
+    else if a.data.size = Vote.stateV2Size then .gap .footerLegacyVote
+    else if a.data.size ≠ Vote.stateV4Size then .skip
     else match Vote.decode key a.data with
       | some (.current s) => .state a s
       | some .uninitialized | none => .skip
-      | some (.legacy _) => .gap "legacy vote state in a footer"
-      | some .v5 => .gap "V5 vote state in a footer"
+      | some (.legacy _) => .gap .footerLegacyVote
+      | some .v5 => .gap .footerVoteV5
 
 /-- Firedancer `vote_account_store`. -/
 def storeVote (b : SlotBank) (key : Pubkey) (a : Account) (s : VoteState) : SlotBank :=
@@ -165,12 +165,11 @@ def finalUpdate (c : FinalCert) (s : VoteState) : VoteState :=
 /-- Firedancer `apply_footer_clock`. -/
 def applyClock (b : SlotBank) (f : Footer) : Option SlotBank := do
   let old ← b.account Pubkey.sysvarClock
-  if old.data.size < 40 then none
-  let unix := f.producerTimeNanos / 1000000000
-  let epochStart := if b.slot ≠ 0 && b.parentEpoch ≠ b.epoch then unix else loadLE old.data 8 8
-  let b := b.setSysvar Pubkey.sysvarClock
-    (SlotBank.le 8 b.slot ++ SlotBank.le 8 epochStart ++ SlotBank.le 8 b.epoch
-      ++ SlotBank.le 8 (EpochSchedule.leaderScheduleEpochOf b.epochSchedule b.slot) ++ SlotBank.le 8 unix)
+  let clock ← ClockSysvar.decode old.data
+  let unix := (UInt64.ofNat (f.producerTimeNanos / 1000000000)).toInt64
+  let epochStart := if b.slot ≠ 0 && b.parentEpoch ≠ b.epoch then unix else clock.epochStartTimestamp
+  let b := b.setSysvar Pubkey.sysvarClock (ClockSysvar.encode
+    ⟨b.slot, epochStart, b.epoch, b.epochSchedule.leaderScheduleEpochOf b.slot, unix⟩)
   let key ← clockAddress
   return b.putTracked key
     { lamports := clockLamports, data := SlotBank.le 8 f.producerTimeNanos
@@ -179,7 +178,7 @@ def applyClock (b : SlotBank) (f : Footer) : Option SlotBank := do
 /-- Firedancer `fd_alpenglow_rewards_apply`: every signer's vote account
 but the leader's, then the leader's, which also collects its share of each
 reward. -/
-def applyRewards (b : SlotBank) (f : FooterPlan) : Except String SlotBank := do
+def applyRewards (b : SlotBank) (f : FooterPlan) : Except Gap SlotBank := do
   let epoch := b.epoch
   let rewardSigners := (f.reward.map (·.signers)).getD []
   let finalSigners := (f.final.map (·.signers)).getD []
@@ -227,21 +226,15 @@ def applyRewards (b : SlotBank) (f : FooterPlan) : Except String SlotBank := do
 
 /-- Address of the account that holds the reward budget of the epoch
 (Firedancer `fd_epoch_inflation_account_address`). -/
-def inflationAddress : Option Pubkey := do
-  Pubkey.ofBytes? (← (List.range 256).reverse.findSome? fun bump =>
-    derivePda Vote.alpenglowFeatureId #["vote_reward_account".toUTF8] (some (UInt8.ofNat bump)))
+abbrev inflationAddress := Epoch.inflationAddress
 
 /-- Firedancer `fd_epoch_inflation_account_read` and the choice of the
 entry for `epoch`: `max_possible_validator_reward` and `slots_per_epoch`. -/
 def rewardBudget (b : SlotBank) (epoch : Nat) : Option (Nat × Nat) := do
   let a ← b.account (← inflationAddress)
-  let d := a.data
-  if a.owner ≠ Pubkey.systemProgram || (d.size ≠ 25 && d.size ≠ 49) then none
-  let hasPrev := d.get! 24
-  if hasPrev > 1 || (hasPrev == 1) ≠ (d.size == 49) then none
-  if loadLE d 16 8 = epoch then some (loadLE d 0 8, loadLE d 8 8)
-  else if hasPrev == 1 && loadLE d 41 8 = epoch then some (loadLE d 25 8, loadLE d 33 8)
-  else none
+  guard (a.owner == Pubkey.systemProgram)
+  let entry ← (← EpochInflationAccount.decode a.data).forEpoch epoch
+  return (entry.maxReward, entry.slotsPerEpoch)
 
 /-- A reward certificate is for the slot this many slots back
 (`FD_NUM_SLOTS_FOR_REWARD`). -/
@@ -261,16 +254,20 @@ def bytesLt (a b : ByteArray) : Bool :=
     let y := b.get! i
     if x < y then some true else if x > y then some false else none).getD false
 
+/-- Reject every participant in a duplicate BLS key or node identity.
+Both uniqueness tests are over the same candidate set. -/
+def uniqueRankCandidates (cands : List VoteStake) : List VoteStake :=
+  cands.filter fun v =>
+    (cands.filter fun w => w.blsPubkey = v.blsPubkey).length = 1
+      && (cands.filter fun w => w.node = v.node).length = 1
+
 /-- Firedancer `fd_vote_stakes_finalize`: the validators of an epoch in rank
 order.  A validator takes part if it has stake and a valid BLS key, and
 shares neither that key nor its identity with another such validator.  They
 are ranked by stake, the larger first, then by BLS key. -/
 def ranked (stakes : Array VoteStake) : Array VoteStake :=
   let cands := stakes.toList.filter fun v => v.stake ≠ 0 && v.blsPubkey.isSome
-  let unique := cands.filter fun v =>
-    (cands.filter fun w => w.blsPubkey = v.blsPubkey).length = 1
-      && (cands.filter fun w => w.node = v.node).length = 1
-  (unique.mergeSort fun a b =>
+  ((uniqueRankCandidates cands).mergeSort fun a b =>
     a.stake > b.stake || (a.stake = b.stake &&
       !bytesLt (b.blsPubkey.getD .empty) (a.blsPubkey.getD .empty))).toArray
 
@@ -280,14 +277,17 @@ def signersOf (validators : Array VoteStake) (ranks : List Nat) : List (Pubkey �
 
 /-- Firedancer `fd_alpenglow_rewards_plan`.  `none`: the footer is invalid.
 An error names a modelling gap. -/
-def plan (b : SlotBank) (f : Footer) : Except String (Option FooterPlan) := do
-  let some leader := b.leader | throw "no leader for the footer"
+def plan (b : SlotBank) (f : Footer) : Except Gap (Option FooterPlan) := do
+  let some leader := b.leader | throw .footerLeader
   -- The validator set of the epoch is the one its leader schedule is drawn
   -- from.
-  let validators := ranked b.leaderStakes
-  let sameEpoch (c : Cert) : Bool := EpochSchedule.epochOf b.epochSchedule c.slot = b.epoch
-  if (f.final.map sameEpoch) == some false then
-    throw "finalization certificate for a slot of an earlier epoch"
+  let stakesFor (c : Cert) : Option (Array VoteStake) :=
+    let e := EpochSchedule.epochOf b.epochSchedule c.slot
+    if e == b.epoch then some b.leaderStakes else b.epochInputs.previousLeaders.lookup e
+  let final ← f.final.mapM fun c => do
+    let some stakes := stakesFor c | throw Gap.footerFinalEpoch
+    pure ({ slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos
+            signers := (signersOf (ranked stakes) c.ranks).map (·.1) } : FinalCert)
   let reward ← match f.reward with
     | none => pure (some none)
     | some c =>
@@ -298,31 +298,23 @@ def plan (b : SlotBank) (f : Footer) : Except String (Option FooterPlan) := do
         else match rewardBudget b b.epoch with
           | none => pure none
           | some (maxReward, slotsPerEpoch) =>
-            if !sameEpoch c then
-              throw "reward certificate for a slot of an earlier epoch"
-            let totalStake := b.leaderStakes.foldl (· + ·.stake) 0
+            let some stakes := stakesFor c | throw .footerRewardEpoch
+            let totalStake := stakes.foldl (· + ·.stake) 0
             if totalStake = 0 then pure none
             else pure (some (some
               { slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos, totalStake
                 maxReward, slotsPerEpoch
                 migrationEpoch := EpochSchedule.epochOf b.epochSchedule migrationSlot
-                signers := signersOf validators c.ranks }))
+                signers := signersOf (ranked stakes) c.ranks }))
   let some reward := reward | return none
-  let final := f.final.map fun c =>
-    ({ slot := c.slot, timeNanos := slotTime b c.slot f.producerTimeNanos
-       signers := (signersOf validators c.ranks).map (·.1) } : FinalCert)
   return some { leaderVote := leader.vote, reward, final }
 
-/-- Firedancer `apply_footer` without certificate verification.  An error
-names a modelling gap; `none` is a footer the bank cannot apply (no usable
-clock, or an invalid reward certificate). -/
-def apply (b : SlotBank) (f : Footer) : Except String (Option SlotBank) := do
-  match applyClock b f with
-  | none => return none
-  | some b =>
-    match ← plan b f with
-    | none => return none
-    | some p => return some (← applyRewards b p)
+/-- Firedancer `apply_footer` without certificate signature verification.
+An unusable clock prevents evaluation; a rejected reward plan invalidates the block. -/
+def apply (b : SlotBank) (f : Footer) : BlockResult SlotBank := do
+  let some b := applyClock b f | throw (.gap .footerClock)
+  let some p ← (plan b f).mapError .gap | throw (.failed .invalidRewardCertificate)
+  (applyRewards b p).mapError .gap
 
 end Alpenglow
 end Svm

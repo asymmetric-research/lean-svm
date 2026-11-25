@@ -25,25 +25,24 @@ are identical at their bank keys. A successful transaction also has the
 precise VM charge and no modeling gap. -/
 theorem SingleSelfCall.outcome {b : SlotBank} {tx : Txn} {a : Admitted} {o : TxnOutcome} {ix : CompiledInstr}
     (v : SingleSelfCall b tx a ix o.feePayerLamports) (admitted : admitTxn b.toBank tx = .ok a)
-    (actual : executeTxn b.toBank tx = o) (single : tx.instrs = #[ix]) (live : b.Live)
+    (actual : executeTxn b.toBank tx = .ok o) (single : tx.instrs = #[ix]) (live : b.Live)
     (fuel : heapCost a.budget.heapSize + SelfPath.units v.call.amount ≤ a.budget.unitLimit)
     (enough : v.call.amount ≤ v.call.balance) :
     (∀ program, program ≠ Pubkey.systemProgram → (b.commitAccounts tx.numSignatures o).programAccounts program = b.programAccounts program) ∧
-    (o.error = none → o.unmodelled = none ∧ o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-SelfPath.units v.call.amount) := by
+    (o.error = none → o.computeUnitsLeft = a.budget.unitLimit-heapCost a.budget.heapSize-SelfPath.units v.call.amount) := by
   cases err : o.error with
   | some e =>
-    subst o
-    exact ⟨fun program ns => b.failed_txn_preserves_program tx program ns (by simp [err]), by simp⟩
+    exact ⟨fun program ns => b.failed_txn_preserves_program tx program actual ns (by simp [err]), by simp⟩
   | none =>
     obtain ⟨a', had, success⟩ := executeTxn_success actual err
     obtain rfl := Except.ok.inj (had.symm.trans admitted)
     have ran := v.call.topLevel _ v.image a'.budget.unitLimit rfl (by decide : 0 < maxInstructionTraceLength)
       v.selected v.flat v.code v.heap fuel v.signed enough
-    obtain ⟨accounts, cost, modeled⟩ := a'.execution_single b.toBank tx o.feePayerLamports ix single
-    rw [ran] at accounts cost modeled
+    obtain ⟨accounts, cost⟩ := a'.execution_single b.toBank tx o.feePayerLamports ix single
+    rw [ran] at accounts cost
     have returned := congrArg TxnCtx.accounts accounts
     exact ⟨success.commit_unchanged_program admitted err live (tx.instrInfo a'.writable ix) 0
              (success.after.trans returned),
-           fun _ => ⟨success.modeled.trans modeled, success.units.trans cost⟩⟩
+           fun _ => success.units.trans cost⟩
 
 end Svm.Examples.PToken

@@ -29,7 +29,7 @@ to survive executing any instruction (`Svm/Proof/Exec/Executor.lean`).
   as long as `P` holds, of the instruction it executes: it is on top of the
   stack, and the running program is not the system program.
 
-The executable flag is not covered by these rules.
+Changing the executable flag requires a writable borrow by the owner.
 -/
 
 namespace Svm
@@ -44,12 +44,19 @@ on data that is all zero and stays. -/
 def OwnerRule (cur a : Account) : Prop :=
   a.owner = cur.owner ∨ (a.data = cur.data ∧ cur.data.data.any (· ≠ 0) = false)
 
+/-- The only flag-changing store is the loader enabling an account, through
+a writable reference in the actual top frame, without changing other fields. -/
+def ExecutableRule (t : TxnCtx) (idx : Nat) (cur a : Account) : Prop :=
+  a.executable = cur.executable ∨
+    (a = {cur with executable := true} ∧ t.running = some cur.owner ∧
+      ∃ f i, t.stack.head? = some f ∧ t.instrAcct? f.instr i = some (idx, cur) ∧ TxnCtx.isWritableIdx f.instr i = true)
+
 /-- Storing `a` at `idx` is allowed by the account rules. -/
 def AllowedStore (t : TxnCtx) (idx : Nat) (a : Account) : Prop :=
   ∀ cur, t.accounts[idx]? = some cur →
-    (a.data = cur.data ∧ a.owner = cur.owner ∧ cur.lamports ≤ a.lamports) ∨
+    ExecutableRule t idx cur a ∧ ((a.data = cur.data ∧ a.owner = cur.owner ∧ cur.lamports ≤ a.lamports) ∨
       (t.running = some cur.owner ∧ OwnerRule cur a) ∨
-      t.keys[idx]? = some Pubkey.sysvarInstructions
+      t.keys[idx]? = some Pubkey.sysvarInstructions)
 
 /-- The account of the system program, where the transaction names it, is
 owned by the native loader: its key is then run as the builtin, never as
@@ -106,10 +113,9 @@ theorem AccountInv.framed {W : StoreRule} {G : TxnCtx → Prop} (hG : AccountInv
     ⟨hG.store t idx a hj (fun ⟨K, hK⟩ => hc ⟨K, fun t' ht' => hK t' ht'.1⟩) h.1, h.2⟩
   frame := fun t t' ha hk hs h => ⟨hG.frame t t' ha hk h.1, hs.trans h.2⟩
 
-/-- While `P` holds, the instruction on top of the stack is one of the
-program `instr` names. -/
+/-- While `P` holds, `instr` itself is the top instruction. -/
 def InstrOnTop (P : TxnCtx → Prop) (instr : InstrInfo) : Prop :=
-  ∀ t, P t → t.stack.head?.map (·.instr.programIdx) = some instr.programIdx
+  ∀ t, P t → t.stack.head?.map (·.instr) = some instr
 
 /-- The running program is not the system program (where that can be
 known: under a `SystemPinned` property). -/
@@ -181,7 +187,7 @@ theorem setAccount_get_ne (t : TxnCtx) {idx j : Nat} (a : Account) (h : j ≠ id
 /-- With `instr`'s program on top of the stack, the running program is the
 program `instr` names. -/
 theorem running_of_top {t : TxnCtx} {instr : InstrInfo}
-    (ht : t.stack.head?.map (·.instr.programIdx) = some instr.programIdx) :
+    (ht : t.stack.head?.map (·.instr) = some instr) :
     t.running = t.programKey? instr := by
   unfold running programKey?
   cases hs : t.stack.head? with
@@ -193,7 +199,7 @@ theorem running_of_top {t : TxnCtx} {instr : InstrInfo}
 /-- The owner of an account that `instr`'s program owns is the running
 program, when `instr`'s program is the one on top of the stack. -/
 theorem owned_running {t : TxnCtx} {instr : InstrInfo} {i idx : Nat} {a : Account}
-    (ht : t.stack.head?.map (·.instr.programIdx) = some instr.programIdx)
+    (ht : t.stack.head?.map (·.instr) = some instr)
     (ho : t.isOwnedByCurrentProgram instr i = true) (h : t.instrAcct? instr i = some (idx, a)) :
     t.running = some a.owner := by
   unfold isOwnedByCurrentProgram at ho
@@ -221,32 +227,34 @@ namespace AllowedStore
 
 /-- Storing into an account the running program owns. -/
 theorem of_owned {t : TxnCtx} {instr : InstrInfo} {i idx : Nat} {a : Account} (b : Account)
-    (ht : t.stack.head?.map (·.instr.programIdx) = some instr.programIdx)
+    (ht : t.stack.head?.map (·.instr) = some instr)
     (ho : t.isOwnedByCurrentProgram instr i = true) (h : t.instrAcct? instr i = some (idx, a))
-    (hb : OwnerRule a b) : AllowedStore t idx b := by
+    (hb : OwnerRule a b) (flag : ExecutableRule t idx a b := by exact Or.inl rfl) : AllowedStore t idx b := by
   intro cur hcur
   rw [TxnCtx.instrAcct_acc h] at hcur
   cases hcur
-  exact Or.inr (Or.inl ⟨TxnCtx.owned_running ht ho h, hb⟩)
+  exact ⟨flag, Or.inr (Or.inl ⟨TxnCtx.owned_running ht ho h, hb⟩)⟩
 
 /-- Storing, with the owner unchanged, into an account that
 `canDataBeChanged` allowed. -/
 theorem of_checked {t : TxnCtx} {instr : InstrInfo} {i idx : Nat} {a : Account} (b : Account)
-    (ht : t.stack.head?.map (·.instr.programIdx) = some instr.programIdx)
+    (ht : t.stack.head?.map (·.instr) = some instr)
     (hc : t.canDataBeChanged instr i = .ok ()) (h : t.instrAcct? instr i = some (idx, a))
-    (hb : b.owner = a.owner) : AllowedStore t idx b :=
-  of_owned b ht (TxnCtx.canDataBeChanged_ok hc).2 h (Or.inl hb)
+    (hb : b.owner = a.owner) (flag : b.executable = a.executable := by rfl) : AllowedStore t idx b :=
+  of_owned b ht (TxnCtx.canDataBeChanged_ok hc).2 h (Or.inl hb) (Or.inl flag)
 
 /-- Storing an account with the same data and owner and no fewer lamports. -/
 theorem of_same {t : TxnCtx} {idx : Nat} {a : Account}
     (h : ∀ cur, t.accounts[idx]? = some cur →
-      a.data = cur.data ∧ a.owner = cur.owner ∧ cur.lamports ≤ a.lamports) : AllowedStore t idx a :=
-  fun cur hc => Or.inl (h cur hc)
+      a.data = cur.data ∧ a.owner = cur.owner ∧ cur.lamports ≤ a.lamports)
+    (flag : ∀ cur, t.accounts[idx]? = some cur → a.executable = cur.executable) : AllowedStore t idx a :=
+  fun cur hc => ⟨Or.inl (flag cur hc), Or.inl (h cur hc)⟩
 
 /-- The runtime's update of the instructions sysvar. -/
 theorem of_sysvar {t : TxnCtx} {idx : Nat} {a : Account}
-    (h : t.keys[idx]? = some Pubkey.sysvarInstructions) : AllowedStore t idx a :=
-  fun _ _ => Or.inr (Or.inr h)
+    (h : t.keys[idx]? = some Pubkey.sysvarInstructions)
+    (flag : ∀ cur, t.accounts[idx]? = some cur → a.executable = cur.executable) : AllowedStore t idx a :=
+  fun cur hc => ⟨Or.inl (flag cur hc), Or.inr (Or.inr h)⟩
 
 end AllowedStore
 
@@ -268,8 +276,9 @@ theorem store_sameData (hP : CtxInv W P) {t : TxnCtx} {idx : Nat} {a : Account}
 
 /-- The runtime's update of the instructions sysvar. -/
 theorem store_sysvar (hP : CtxInv W P) {t : TxnCtx} {idx : Nat} {a : Account}
-    (hk : t.keys[idx]? = some Pubkey.sysvarInstructions) (h : P t) : P (t.setAccount idx a) :=
-  hP.store t idx a (AllowedStore.of_sysvar hk) (fun _ _ hne _ => absurd hk hne) h
+    (hk : t.keys[idx]? = some Pubkey.sysvarInstructions)
+    (flag : ∀ cur, t.accounts[idx]? = some cur → a.executable = cur.executable) (h : P t) : P (t.setAccount idx a) :=
+  hP.store t idx a (AllowedStore.of_sysvar hk flag) (fun _ _ hne _ => absurd hk hne) h
 
 end CtxInv
 
@@ -294,7 +303,7 @@ theorem PinnedSystem.inv {W : StoreRule} {K : Array Pubkey} (hnat : Pubkey.nativ
       obtain ⟨he, cur, hcur⟩ := TxnCtx.setAccount_get_self hacc
       subst he
       have hnatcur := h.native i cur hki hcur
-      rcases hj cur hcur with ⟨_, ho, _⟩ | ⟨hrun, _⟩ | hk
+      rcases (hj cur hcur).2 with ⟨_, ho, _⟩ | ⟨hrun, _⟩ | hk
       · rw [ho]; exact hnatcur
       · rw [hnatcur] at hrun
         exact absurd (h.keys ▸ TxnCtx.running_mem hrun) hnat

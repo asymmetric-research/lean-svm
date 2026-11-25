@@ -43,25 +43,22 @@ def acctOf (instr : InstrInfo) (i : Nat) : M Account := do
   | some (_, a) => pure a
   | none => throw .missingAccount
 
-/-- Process one aligned instruction position. A duplicate advances past its
+/-- Process one aligned instruction position, whose record starts at
+`cursor.1` (see `AlignedRecord`). A duplicate advances past its
 marker and retains the state established by the first reference to the slot.
 The step is reducible so account invariants can follow the loop body. -/
 @[inline, reducible] def abiV1Step (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat)
     (buf : ByteArray) (i : Nat) (cursor : Nat × Array Nat) : M (ForInStep (Nat × Array Nat)) := do
-  let idx := instr.accounts[i]!.indexInTxn
-  let mut start := cursor.1 + 1
-  if cursor.2.contains idx then return .yield (start + 7, cursor.2)
+  let idx := (instr.accounts.getD i default).indexInTxn
+  let base := cursor.1
+  if cursor.2.contains idx then return .yield (base + AlignedRecord.duplicateSize, cursor.2)
   let seen := cursor.2.push idx
-  -- is_signer, is_writable, executable, padding, key
-  start := start + 1 + 1 + 1 + 4 + 32
-  let owner := buf.extract start (start + 32)
-  start := start + 32
-  let lamports := u64At buf start
+  let owner := buf.extract (base + AlignedRecord.ownerOff) (base + AlignedRecord.ownerOff + 32)
+  let lamports := u64At buf (base + AlignedRecord.lamportsOff)
   if lamports ≠ (← acctOf instr i).lamports then upd (·.setLamports instr i lamports)
-  start := start + 8
-  let postLen := u64At buf start
-  start := start + 8
-  let preLen := preLens[i]!
+  let postLen := u64At buf (base + AlignedRecord.dataLenOff)
+  let start := base + AlignedRecord.dataOff
+  let preLen := preLens.getD i 0
   let alignPad := Serialize.alignUp preLen bpfAlignOfU128 - preLen
   if postLen - preLen > maxPermittedDataIncrease ∨ postLen > maxPermittedDataLength then
     throw .invalidRealloc
@@ -78,12 +75,12 @@ The step is reducible so account invariants can follow the loop body. -/
     upd (·.setDataFromSlice instr i postData)
   else if acc.data.size ≠ postLen then
     upd (·.setDataLength instr i postLen)
-  start := start + (if !(cfg.vasAdjust && cfg.directMapping)
-    then maxPermittedDataIncrease + preLen + alignPad else bpfAlignOfU128)
-  start := start + 8
+  -- Growth space and alignment, or only the alignment slot when the data is mapped directly.
+  let reserved := if !(cfg.vasAdjust && cfg.directMapping)
+    then maxPermittedDataIncrease + preLen + alignPad else bpfAlignOfU128
   let some ownerKey := Pubkey.ofBytes? owner | throw .invalidArgument
   if (← acctOf instr i).owner ≠ ownerKey then upd (·.setOwner instr i ownerKey)
-  return .yield (start, seen)
+  return .yield (start + reserved + AlignedRecord.rentEpochSize, seen)
 
 /-- ABI v1 (aligned; loaders v2 and v3). -/
 def abiV1 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : ByteArray) :
@@ -98,16 +95,16 @@ def abiV0 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : 
   let mut cursor := 8
   let mut seen : Array Nat := #[]
   for i in [0:instr.accounts.size] do
-    let idx := instr.accounts[i]!.indexInTxn
-    cursor := cursor + 1
-    if seen.contains idx then continue
+    let idx := (instr.accounts.getD i default).indexInTxn
+    if seen.contains idx then
+      cursor := cursor + UnalignedRecord.duplicateSize
+      continue
     seen := seen.push idx
-    cursor := cursor + 1 + 1 + 32
-    let lamports := u64At buf cursor
+    let lamports := u64At buf (cursor + UnalignedRecord.lamportsOff)
     if (← acctOf instr i).lamports ≠ lamports then upd (·.setLamports instr i lamports)
-    cursor := cursor + 8 + 8
-    let preLen := preLens[i]!
-    let postData := buf.extract cursor (cursor + preLen)
+    let start := cursor + UnalignedRecord.dataOff
+    let preLen := preLens.getD i 0
+    let postData := buf.extract start (start + preLen)
     let acc ← acctOf instr i
     if !cfg.vasAdjust then
       match (← get).canDataBeResized instr i preLen with
@@ -118,8 +115,9 @@ def abiV0 (cfg : SerializeCfg) (instr : InstrInfo) (preLens : Array Nat) (buf : 
       upd (·.setDataFromSlice instr i postData)
     else if acc.data.size ≠ preLen then
       upd (·.setDataLength instr i preLen)
-    if !(cfg.vasAdjust && cfg.directMapping) then cursor := cursor + preLen
-    cursor := cursor + 32 + 1 + 8
+    -- Directly mapped data is not in the buffer.
+    let copied := if !(cfg.vasAdjust && cfg.directMapping) then preLen else 0
+    cursor := start + copied + UnalignedRecord.trailerSize
   if cursor > buf.size then throw .invalidArgument
 
 end Deserialize

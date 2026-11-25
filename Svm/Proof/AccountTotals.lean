@@ -7,6 +7,26 @@ namespace Svm.AccountTable
 /-- Natural-number value held in a physical account table. -/
 def total (value : α → Nat) (table : Array α) : Nat := (table.map value).sum
 
+/-- Complete inventories can differ by their order and by any number of
+zero-balance keys without changing the total. -/
+theorem total_eq_of_support (value : α → Nat) (xs ys : Array α)
+    (hx : xs.toList.Nodup) (hy : ys.toList.Nodup)
+    (cx : ∀ k, k ∉ xs → value k = 0) (cy : ∀ k, k ∉ ys → value k = 0) :
+    total value xs = total value ys := by
+  let pos := fun k => value k != 0
+  have trim (ks : List α) : ((ks.filter pos).map value).sum = (ks.map value).sum := by
+    induction ks with
+    | nil => rfl
+    | cons k ks ih => by_cases h : value k = 0 <;> simp [pos, h, ih] at *
+  have same : (xs.toList.filter pos).Perm (ys.toList.filter pos) := by
+    apply (List.perm_ext_iff_of_nodup (hx.filter _) (hy.filter _)).mpr
+    intro k
+    simp only [List.mem_filter, Array.mem_toList_iff]
+    constructor <;> rintro ⟨_, h⟩
+    · exact ⟨Classical.byContradiction fun n => (bne_iff_ne.mp h) (cy k n), h⟩
+    · exact ⟨Classical.byContradiction fun n => (bne_iff_ne.mp h) (cx k n), h⟩
+  simpa only [trim, total, ← Array.sum_toList, Array.toList_map] using (same.map value).sum_nat
+
 private theorem list_set (value : α → Nat) (old new : α) (xs : List α) (i : Nat)
     (slot : xs[i]? = some old) :
     ((xs.set i new).map value).sum + value old = (xs.map value).sum + value new := by

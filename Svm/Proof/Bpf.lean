@@ -22,7 +22,7 @@ theorem bpfExecute_of_exits_with_memory (invoke : Invoker) (env : ExecEnv) (t : 
                         input := sr.inputRegions t instr, resizeDelta := t.resizeDelta }
   let r2 := UInt64.ofNat (if env.features.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0)
   let ctx : InvokeCtx := { features := env.features, txn := t, instr, isDeprecated := deprecated,
-                           sysvars := env.sysvars, accMetas := sr.metas, regions := sr.regions }
+                           sysvars := env.sysvars, epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   obtain ⟨last, exits, result⟩ := path mem r2 rfl rfl (by exact Array.size_replicate) rfl
   have ran := exits.run (syscallHandler env.features rp.program.memCfg invoke) ctx
     (cu-heapCost env.heapSize) (by omega)
@@ -49,6 +49,6 @@ theorem bpfReturn_ok {cfg : SerializeCfg} {sr : Serialized} {t final : TxnCtx} {
     (wrote : deserializeParameters cfg (pullAccounts sr.regions instr t m.mem) instr deprecated
       sr.preLens (sr.bufferAfter m.mem.input) = (.ok (), final)) :
     bpfReturn cfg sr t instr deprecated {m with cu} = {txn := final, cu, result := .ok ()} := by
-  simp [bpfReturn, zero, wrote]
+  simp [bpfReturn, zero, wrote, Completion.ofExcept]
 
 end Svm

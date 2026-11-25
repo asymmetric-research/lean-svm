@@ -4,63 +4,12 @@ import Svm.Spec.Crypto.Ed25519Sig
 
 /-! Checked admission from the original packet. The two transaction layouts
 follow `fd_txn_parse_core` and `fd_txn_msg_sz` (legacy/v0 prefix signatures;
-v1 suffix signatures). Bank-dependent checks still run in `admitTxn`. -/
+SIMD-0385 v1 suffix signatures). The v1 signature covers the version byte,
+configuration, addresses and instructions; there are no lookup tables.
+Bank-dependent checks still run in `admitTxn`. -/
 
 namespace Svm.Wire
 open Bincode
-
-private abbrev Read := StateT Rd Option
-private def take (n : Nat) : Read ByteArray := fun r => r.take n
-private def seqN (n : Nat) (f : Read α) : Read (Array α) := Rd.many f n
-private def vec (limit : Nat) (f : Read α) : Read (Array α) := do
-  let n ← Rd.compactU16
-  guard (n ≤ limit)
-  seqN n f
-private def field : Read ByteArray := do take (← Rd.compactU16)
-
-private def readOld (n : Nat) : Read Txn := do
-  let tag ← Rd.u8
-  let version := if tag = 128 then TxnVersion.v0 else .legacy
-  let required ← if tag = 128 then Rd.u8 else pure tag
-  guard (required = n)
-  let rs ← Rd.u8
-  let ru ← Rd.u8
-  let keys ← vec 64 Rd.key
-  let h ← take 32
-  let instrs ← vec 64 do
-    let p ← Rd.u8
-    let accts ← field
-    guard (accts.size ≤ 255)
-    return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← field : CompiledInstr }
-  let lookups ← if version = .v0 then vec 127 do
-    let k ← Rd.key
-    let w ← field
-    let r ← field
-    guard (w.size + r.size > 0)
-    return { key := k, writable := w.data.map UInt8.toNat, readonly := r.data.map UInt8.toNat }
-    else pure #[]
-  return ⟨version, n, rs, ru, keys, h, instrs, lookups, {}⟩
-
-private def readV1 (n : Nat) : Read Txn := do
-  let rs ← Rd.u8
-  let ru ← Rd.u8
-  let mask ← Rd.u32
-  guard (mask < 32 ∧ (mask % 4 = 0 ∨ mask % 4 = 3))
-  let h ← take 32
-  let ni ← Rd.u8
-  let nk ← Rd.u8
-  guard (ni ≤ 64 ∧ nk ≤ 64)
-  let keys ← seqN nk Rd.key
-  let opt (bit : Nat) (f : Read Nat) : Read (Option Nat) :=
-    if mask &&& bit = 0 then pure none else some <$> f
-  let cfg : V1Config := ⟨← opt 1 Rd.u64, ← opt 4 Rd.u32, ← opt 8 Rd.u32, ← opt 16 Rd.u32⟩
-  if let some heap := cfg.heapSize then
-    guard (32768 ≤ heap ∧ heap ≤ 262144 ∧ heap % 1024 = 0)
-  let headers ← seqN ni do return (← Rd.u8, ← Rd.u8, ← Rd.u16)
-  let instrs ← headers.mapM fun (p, a, d) => do
-    let accts ← take a
-    return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← take d }
-  return ⟨.v1, n, rs, ru, keys, h, instrs, #[], cfg⟩
 
 structure Signed where
   txn : Txn
@@ -68,20 +17,21 @@ structure Signed where
   signatures : Array ByteArray
 
 def parse (raw : ByteArray) : Option Signed := do
-  let (first, r) ← (⟨raw, 0⟩ : Rd).u8
+  let (first, r) ← Codec.u8.dec ⟨raw, 0⟩
   let v1 := first == 129
-  guard (raw.size ≤ (if v1 then 4096 else 1232))
-  let (n, r) ← if v1 then r.u8 else pure (first, r)
+  guard (raw.size ≤ (if v1 then txnMtu else txnMtuV0))
+  let (n, r) ← if v1 then Codec.u8.dec r else pure (first, r)
   guard (1 ≤ n ∧ n ≤ 12)
-  let sigs := seqN n (take 64)
+  let sigs := (Codec.many n (Codec.bytes 64)).dec
   let (signed, endPos) ← if v1 then do
-      let (tx, r) ← readV1 n r
-      let msg := raw.extract 0 r.pos
-      let (ss, r) ← sigs r
-      pure (Signed.mk tx msg ss, r.pos)
+      -- A v1 message starts at the version byte; its signatures follow it.
+      let (tx, r) ← v1Message.dec ⟨raw, 0⟩
+      let (ss, r') ← sigs r
+      pure (Signed.mk tx (raw.extract 0 r.pos) ss, r'.pos)
     else do
       let (ss, r) ← sigs r
-      let (tx, stop) ← readOld n r
+      let (tx, stop) ← oldMessage.dec r
+      guard (tx.numSignatures = n)
       pure (Signed.mk tx (raw.extract r.pos stop.pos) ss, stop.pos)
   let tx := signed.txn
   let total := tx.lookups.foldl (fun k l => k + l.writable.size + l.readonly.size) tx.staticKeys.size
@@ -110,14 +60,34 @@ structure VerifiedTxn (raw : ByteArray) extends Signed where
   signedBytes : txn.messageBytes = message
   authenticated : toSigned.authenticated = true
 
-def verify (raw : ByteArray) : Except String (VerifiedTxn raw) :=
+inductive Error where
+  | malformedPacket | noncanonicalMessage | invalidSignature
+  deriving DecidableEq, Repr
+
+instance : ToString Error where
+  toString
+    | .malformedPacket => "malformed wire transaction"
+    | .noncanonicalMessage => "noncanonical wire message"
+    | .invalidSignature => "invalid transaction signature"
+
+def verify (raw : ByteArray) : Except Error (VerifiedTxn raw) :=
   match h : parse raw with
-  | none => .error "malformed wire transaction"
+  | none => .error .malformedPacket
   | some s =>
     if hb : s.txn.messageBytes = s.message then
       if hv : s.authenticated = true then .ok ⟨s, h, hb, hv⟩
-      else .error "invalid transaction signature"
-    else .error "noncanonical wire message"
+      else .error .invalidSignature
+    else .error .noncanonicalMessage
+
+theorem VerifiedTxn.verify_eq {raw} (v : VerifiedTxn raw) : verify raw = .ok v := by
+  obtain ⟨s, hp, hb, hv⟩ := v
+  unfold verify
+  split
+  · simp_all
+  · rename_i s' h
+    have he := Option.some.inj (h.symm.trans hp)
+    subst s'
+    simp [hb, hv]
 
 theorem VerifiedTxn.hash_eq {raw} (v : VerifiedTxn raw) :
     v.txn.messageHash = Svm.messageHash v.message := by

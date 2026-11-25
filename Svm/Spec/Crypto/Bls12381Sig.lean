@@ -79,7 +79,7 @@ def hEff : Nat :=
 /-- RFC 9380 `hash_to_curve` to `G2`. -/
 def hashToG2 (msg dst : ByteArray) : G2 :=
   let (u0, u1) := hashToField msg dst
-  g2Mul hEff (g2Add (isoMap (sswu u0)) (isoMap (sswu u1))) 640
+  g2Mul hEff (g2Add (isoMap (sswu u0)) (isoMap (sswu u1)))
 
 /-- The generator of `G1`. -/
 def g1Generator : Nat × Nat :=

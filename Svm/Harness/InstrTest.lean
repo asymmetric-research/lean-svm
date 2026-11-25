@@ -19,6 +19,7 @@ token for token, including its quirks:
 namespace Svm.Harness.InstrTest
 
 inductive Status where
+  | gap (reason : Gap)
   | ok | fault | verifyFail
   deriving DecidableEq, Repr
 
@@ -228,6 +229,7 @@ def runInput (v : SbpfVersion) (inp : Input) : Effects :=
   | .error _ => { status := .verifyFail }
   | .ok () =>
     match run p noSyscalls s () with
+    | .gap g _ _ => { status := .gap g }
     | .fault _ _ _ => { status := .fault }
     | .exit s' _ =>
       { status := .ok, reg := (Array.range regCnt).map fun i => (s'.reg.toArray.getD i 0).toNat }

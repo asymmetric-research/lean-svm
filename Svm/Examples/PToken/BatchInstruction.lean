@@ -92,7 +92,6 @@ end OwnerTransfer
 structure TransferStep (b : SlotBank) (a : Admitted) (t : TxnCtx) (instr : InstrInfo) (index : Nat)
     (order : TransferOrder) (out : InstrOutcome) (remaining : Nat) : Prop where
   ok : out.result = .ok ()
-  modeled : out.unmodelled = none
   cost : out.cu = remaining
   context : out.txn = {t.beginTopLevel instr index with accounts := out.txn.accounts, returnData := {}, stack := []}
   effect : order.Effect (a.programView b Pubkey.tokenProgram t.accounts) (a.programView b Pubkey.tokenProgram out.txn.accounts)
@@ -119,7 +118,7 @@ theorem CoveredTransfer.execute {b : SlotBank} {tx : Txn} {a : Admitted} {env : 
     have out := v.run cu empty room fuel budget funds pair
     have effect := out.accounts.view (b := b) vmKeys (admitted_keys_nodup admitted)
     rw [v.token] at effect
-    refine ⟨out.ok, out.modeled, ?_, out.context, ?_⟩
+    refine ⟨out.ok, ?_, out.context, ?_⟩
     · simpa only [TransferOrder.charge, Nat.sub_add_eq] using out.cost
     · change TransferEffect _ _ _ _ _ _ _
       rw [← marked]
@@ -127,7 +126,7 @@ theorem CoveredTransfer.execute {b : SlotBank} {tx : Txn} {a : Admitted} {env : 
   | selfTransfer v funds =>
     have out := v.call.topLevel env v.image cu empty room v.selected v.flat v.code v.heap fuel v.signed funds
     rw [out]
-    refine ⟨rfl, rfl, ?_, ?_, marked⟩
+    refine ⟨rfl, ?_, ?_, marked⟩
     · simp only [TransferOrder.charge, Nat.sub_add_eq]
     · exact congrArg (fun x : TxnCtx => {x with stack := []}) (t.bpfTopLevel_context instr index)
 

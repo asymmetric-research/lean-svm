@@ -57,7 +57,7 @@ theorem sum_map_update (l : List Nat) (hnd : l.Nodup) (j : Nat) (hj : j ∈ l) (
 /-! ## The fee payer and the balance check -/
 
 /-- A validated fee payer has paid exactly the fee. -/
-theorem validateFeePayer_ok {bank : Bank} {rent : ByteArray} {acct : Account} {fee l : Nat}
+theorem validateFeePayer_ok {bank : Bank} {rent : RentSysvar} {acct : Account} {fee l : Nat}
     (h : validateFeePayer bank rent acct fee = .ok l) : l + fee = acct.lamports := by
   unfold validateFeePayer at h
   simp only [] at h
@@ -79,7 +79,7 @@ theorem validateFeePayer_ok {bank : Bank} {rent : ByteArray} {acct : Account} {f
 
 /-- The balance check passed: the writable accounts hold in total what they
 held when execution started (the fee payer after paying the fee). -/
-theorem checkAfter_ok {bank : Bank} {rent : ByteArray} {keys : Array Pubkey} {writable : Array Bool}
+theorem checkAfter_ok {bank : Bank} {rent : RentSysvar} {keys : Array Pubkey} {writable : Array Bool}
     {before after : Array Account} {fpl : Nat}
     (h : checkAfter bank rent keys writable before after fpl = .ok ()) :
     ((((List.range keys.size).filter fun i => writable.getD i false).map fun i =>
@@ -93,6 +93,7 @@ theorem checkAfter_ok {bank : Bank} {rent : ByteArray} {keys : Array Pubkey} {wr
   split at h
   · simp at h
   rename_i hsum
+  simp only [← Array.getElem!_eq_getD] at hsum
   simpa using hsum
 
 /-! ## What a transaction's outcome can be -/
@@ -109,7 +110,7 @@ end SlotBank
 
 /-! ## Conservation -/
 
-theorem validateFeePayer_pos {bank : Bank} {rent : ByteArray} {acct : Account} {fee l : Nat}
+theorem validateFeePayer_pos {bank : Bank} {rent : RentSysvar} {acct : Account} {fee l : Nat}
     (h : validateFeePayer bank rent acct fee = .ok l) : acct.lamports ≠ 0 := by
   unfold validateFeePayer at h
   simp only [] at h
@@ -142,7 +143,7 @@ Hypotheses, each about a corner the runtime leaves open:
 That execution returns as many accounts as it was given is proved, for
 every program (`executeAdmitted_after_size`). -/
 theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcome)
-    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = o)
+    (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = .ok o)
     {next : SlotBank} (hc : b.commit tx o = .ok next)
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
     (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
@@ -153,7 +154,7 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
   have inc := executeTxn_included ha ho (commit_ok_not_rejected hc)
   have hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size := by
     intro hst _
-    rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) (inc.stage ▸ hst), fa.before]
+    rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) inc.run (inc.stage ▸ hst), fa.before]
     simp
   -- What the accounts held before.
   have hsize : a.before.size = a.keys.size := by rw [fa.before]; simp

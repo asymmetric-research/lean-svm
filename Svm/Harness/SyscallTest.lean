@@ -1,5 +1,6 @@
+import Svm.Harness.Gap
 import Svm.Harness.InstrCtx
-import Svm.Harness.FdHash
+import Svm.Conformance.Observable
 
 /-!
 # `syscall` fixtures
@@ -23,16 +24,6 @@ instruction errors only; the others are Firedancer-specific.
 namespace Svm.Harness.SyscallTest
 
 def stackMaxBytes : Nat := stackMax
-
-/-- Hash of the contents of each input region, as in
-`fd_solfuzz_vm_load_from_input_regions`. -/
-def regionSummary (m : Memory) : Array (Nat × Nat × Bool) :=
-  m.input.map fun r => (r.vaddrOffset, (solfuzzHash r.data).toNat, r.writable)
-
-def errKindNum : SyscallErr → Nat
-  | .accessViolation .. => 1
-  | .syscall => 2
-  | .instr _ => 3
 
 /-- Outcome of running the fixture, or `.error` when the fixture uses
 something not modelled yet (it is then skipped). -/
@@ -82,44 +73,22 @@ def check (bytes : ByteArray) : Except String (Array String) := do
       vasAdjust := cfg.vasAdjust }
   let ctx : InvokeCtx :=
     { features := env.features, txn, instr := env.instr, isDeprecated := env.isDeprecated
-      sysvars, accMetas := sr.metas, regions := sr.regions }
+      sysvars, epochStakes := execEnv.epochStakes, accMetas := sr.metas, regions := sr.regions }
   let (sysRes, s) := Sys.invoke sc { vm, ctx, memCfg }
-  if let some gap := s.ctx.unmodelled then throw s!"unmodelled: {gap}"
-  -- The harness pops the instruction afterwards; an unbalanced instruction
-  -- is reported if the syscall itself succeeded.
-  let res : Except SyscallErr Unit := match sysRes, s.ctx.txn.pop.2 with
-    | .ok (), .error e => .error (.instr e)
-    | r, _ => r
-  -- Compare.
+  let got ← (Conformance.observeSyscall sysRes s).mapError fun g => s!"unmodelled: {g}"
   let mut errs : Array String := #[]
-  let expErr := out.nat 1 != 0
-  let gotErr := res.toBool == false
-  if expErr ≠ gotErr then
-    errs := errs.push s!"error: expected {expErr}, got {gotErr} ({repr res})"
-  match res with
-  | .error k =>
-    if expErr ∧ out.nat 12 ≠ errKindNum k then
-      errs := errs.push s!"error kind {out.nat 12} ≠ {errKindNum k} ({repr k})"
-    -- Instruction errors have the same numbers everywhere.
-    if let .instr e := k then
-      if expErr ∧ out.nat 12 = 3 ∧ out.nat 1 ≠ e.code then
-        errs := errs.push s!"instruction error {e.code} ({repr e}), expected {out.nat 1}"
-  | .ok () => pure ()
-  let r0 := if gotErr then 0 else (s.vm.getReg 0).toNat
-  if r0 ≠ out.nat 2 then errs := errs.push s!"r0 {r0} ≠ {out.nat 2}"
-  if s.vm.cu ≠ out.nat 3 then errs := errs.push s!"cu {s.vm.cu} ≠ {out.nat 3}"
-  let hh := (solfuzzHash s.vm.mem.heap).toNat
-  if hh ≠ out.nat 13 then errs := errs.push "heap hash differs"
-  let sh := (solfuzzHash s.vm.mem.stack).toNat
-  if sh ≠ out.nat 14 then errs := errs.push "stack hash differs"
-  let rh := (solfuzzHash s.vm.mem.rodata).toNat
-  if rh ≠ out.nat 15 then errs := errs.push "rodata hash differs"
-  if out.nat 7 ≠ 0 then errs := errs.push "frame count"
+  let fault := Conformance.syscallFault? (out.nat 1) (out.nat 12)
+  if got.fault ≠ fault then errs := errs.push s!"syscall fault {repr got.fault}, expected {repr fault}"
+  if got.r0 ≠ out.nat 2 then errs := errs.push s!"r0 {got.r0} ≠ {out.nat 2}"
+  if got.cu ≠ out.nat 3 then errs := errs.push s!"cu {got.cu} ≠ {out.nat 3}"
+  if got.heapHash ≠ out.nat 13 then errs := errs.push "heap hash differs"
+  if got.stackHash ≠ out.nat 14 then errs := errs.push "stack hash differs"
+  if got.rodataHash ≠ out.nat 15 then errs := errs.push "rodata hash differs"
+  if got.frames ≠ out.nat 7 then errs := errs.push "frame count differs"
   let some expRegions := out.subs 11 | throw "bad regions"
-  let gotRegions := if sysRes.toBool == false && cfg.vasAdjust then #[] else regionSummary s.vm.mem
   let expR := expRegions.map fun r => (r.nat 1, r.nat 4, r.bool 3)
-  if gotRegions ≠ expR then
-    errs := errs.push s!"input regions differ: got {gotRegions}, expected {expR}"
+  if got.regions ≠ expR then
+    errs := errs.push s!"input regions differ: got {got.regions}, expected {expR}"
   return errs
 
 end Svm.Harness.SyscallTest

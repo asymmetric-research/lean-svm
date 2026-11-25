@@ -1,6 +1,9 @@
+import Svm.Spec.Bytes
+import Svm.Spec.Loader.ElfConstants
 import Svm.Spec.Sbpf.Murmur3
 import Svm.Spec.Sbpf.Version
 import Svm.Spec.Syscall.Registry
+import Svm.Spec.Codec
 
 /-!
 # sBPF ELF loader
@@ -63,29 +66,12 @@ def ParseError.toElf : ParseError → ElfError
   | .invalidProgramHeader => .invalidProgramHeader
   | _ => .failedToParse
 
-/-! ## Byte-level access -/
+/-! ## Headers
 
-def u64Max : Nat := 2 ^ 64 - 1
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
-def satMul (a b : Nat) : Nat := min (a * b) u64Max
+Reads past the end of the file give zeros, as `loadLE` does; the loader
+only reads after bounds checks. -/
 
-/-- Byte at `i`, zero past the end. -/
-def byteAt (b : ByteArray) (i : Nat) : UInt8 := if h : i < b.size then b[i] else 0
-
-/-- Little-endian unsigned integer; out-of-range bytes read as zero (the
-loader only reads after bounds checks). -/
-def rd (b : ByteArray) (off : Nat) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (byteAt b off).toNat + 256 * rd b (off + 1) n
-
-theorem rd_lt (b : ByteArray) (off n : Nat) : rd b off n < 256 ^ n := by
-  induction n generalizing off with
-  | zero => simp [rd]
-  | succ n ih =>
-    have h := ih (off + 1)
-    have hb := (byteAt b off).toNat_lt
-    simp only [rd, Nat.pow_succ]
-    omega
+export Bytes (u64Max satAdd satMul)
 
 def ehdrSz : Nat := 64
 def phdrSz : Nat := 56
@@ -97,7 +83,15 @@ def dynSz : Nat := 16
 def mmBytecode : Nat := 0x100000000
 def mmStack : Nat := 0x200000000
 
+/-- `Elf64_Ehdr`, starting with the identification bytes. -/
 structure Ehdr where
+  magic : Nat
+  elfClass : Nat
+  dataEncoding : Nat
+  identVersion : Nat
+  osabi : Nat
+  /-- `EI_ABIVERSION` and the padding of the identification bytes. -/
+  identPad : Nat
   type : Nat
   machine : Nat
   version : Nat
@@ -111,13 +105,41 @@ structure Ehdr where
   shentsize : Nat
   shnum : Nat
   shstrndx : Nat
+  deriving Inhabited
 
-def Ehdr.read (b : ByteArray) : Ehdr :=
-  { type := rd b 16 2, machine := rd b 18 2, version := rd b 20 4, entry := rd b 24 8
-    phoff := rd b 32 8, shoff := rd b 40 8, flags := rd b 48 4, ehsize := rd b 52 2
-    phentsize := rd b 54 2, phnum := rd b 56 2, shentsize := rd b 58 2, shnum := rd b 60 2
-    shstrndx := rd b 62 2 }
+open Bincode Codec in
+def Ehdr.codec : Codec Ehdr := record do
+  let magic ← field (·.magic) u32
+  let elfClass ← field (·.elfClass) u8
+  let dataEncoding ← field (·.dataEncoding) u8
+  let identVersion ← field (·.identVersion) u8
+  let osabi ← field (·.osabi) u8
+  let identPad ← field (·.identPad) u64
+  let type ← field (·.type) u16
+  let machine ← field (·.machine) u16
+  let version ← field (·.version) u32
+  let entry ← field (·.entry) u64
+  let phoff ← field (·.phoff) u64
+  let shoff ← field (·.shoff) u64
+  let flags ← field (·.flags) u32
+  let ehsize ← field (·.ehsize) u16
+  let phentsize ← field (·.phentsize) u16
+  let phnum ← field (·.phnum) u16
+  let shentsize ← field (·.shentsize) u16
+  let shnum ← field (·.shnum) u16
+  let shstrndx ← field (·.shstrndx) u16
+  return { magic, elfClass, dataEncoding, identVersion, osabi, identPad, type, machine, version, entry,
+           phoff, shoff, flags, ehsize, phentsize, phnum, shentsize, shnum, shstrndx }
 
+def Ehdr.read (b : ByteArray) (off : Nat) : Ehdr := Ehdr.codec.readAt ehdrSz b off
+
+/-- Where `e_flags` ends: a file at least this long declares its sBPF version. -/
+def Ehdr.flagsEnd : Nat := 52
+
+def Ehdr.phEnd (e : Ehdr) : Nat := e.phoff + e.phnum * phdrSz
+def Ehdr.shEnd (e : Ehdr) : Nat := e.shoff + e.shnum * shdrSz
+
+/-- `Elf64_Phdr`, without the alignment. -/
 structure Phdr where
   type : Nat
   flags : Nat
@@ -126,12 +148,23 @@ structure Phdr where
   paddr : Nat
   filesz : Nat
   memsz : Nat
+  deriving Inhabited
 
-def Phdr.read (b : ByteArray) (off : Nat) : Phdr :=
-  { type := rd b off 4, flags := rd b (off + 4) 4, offset := rd b (off + 8) 8
-    vaddr := rd b (off + 16) 8, paddr := rd b (off + 24) 8, filesz := rd b (off + 32) 8
-    memsz := rd b (off + 40) 8 }
+open Bincode Codec in
+def Phdr.codec : Codec Phdr := record do
+  let type ← field (·.type) u32
+  let flags ← field (·.flags) u32
+  let offset ← field (·.offset) u64
+  let vaddr ← field (·.vaddr) u64
+  let paddr ← field (·.paddr) u64
+  let filesz ← field (·.filesz) u64
+  let memsz ← field (·.memsz) u64
+  field (fun _ => ()) (skip 8)  -- `p_align`
+  return { type, flags, offset, vaddr, paddr, filesz, memsz }
 
+def Phdr.read (b : ByteArray) (off : Nat) : Phdr := Phdr.codec.readAt phdrSz b off
+
+/-- `Elf64_Shdr`, without the link, info, alignment and entry size. -/
 structure Shdr where
   name : Nat
   type : Nat
@@ -139,31 +172,79 @@ structure Shdr where
   addr : Nat
   offset : Nat
   size : Nat
+  deriving Inhabited
 
-def Shdr.read (b : ByteArray) (off : Nat) : Shdr :=
-  { name := rd b off 4, type := rd b (off + 4) 4, flags := rd b (off + 8) 8
-    addr := rd b (off + 16) 8, offset := rd b (off + 24) 8, size := rd b (off + 32) 8 }
+open Bincode Codec in
+def Shdr.codec : Codec Shdr := record do
+  let name ← field (·.name) u32
+  let type ← field (·.type) u32
+  let flags ← field (·.flags) u64
+  let addr ← field (·.addr) u64
+  let offset ← field (·.offset) u64
+  let size ← field (·.size) u64
+  field (fun _ => ()) (skip 24)  -- `sh_link`, `sh_info`, `sh_addralign`, `sh_entsize`
+  return { name, type, flags, addr, offset, size }
 
-def shtNull : Nat := 0
-def shtSymtab : Nat := 2
-def shtStrtab : Nat := 3
-def shtDynamic : Nat := 6
-def shtNobits : Nat := 8
-def shtDynsym : Nat := 11
+def Shdr.read (b : ByteArray) (off : Nat) : Shdr := Shdr.codec.readAt shdrSz b off
 
 def Shdr.nobits (s : Shdr) : Bool := s.type == shtNobits
+
+def Shdr.writableAlloc (s : Shdr) : Bool :=
+  let mask := shfWrite ||| shfAlloc
+  (s.flags &&& mask) == mask
 
 /-- Firedancer `fd_shdr_get_file_range`: `(0, 0)` for `SHT_NOBITS`. -/
 def Shdr.fileRange (s : Shdr) : Nat × Nat :=
   if s.nobits then (0, 0) else (s.offset, satAdd s.offset s.size)
 
+/-- `Elf64_Sym`, without the visibility, the section index and the size. -/
 structure Sym where
   name : Nat
   info : Nat
   value : Nat
+  deriving Inhabited
 
-def Sym.read (b : ByteArray) (off : Nat) : Sym :=
-  { name := rd b off 4, info := rd b (off + 4) 1, value := rd b (off + 8) 8 }
+open Bincode Codec in
+def Sym.codec : Codec Sym := record do
+  let name ← field (·.name) u32
+  let info ← field (·.info) u8
+  field (fun _ => ()) (skip 3)  -- `st_other`, `st_shndx`
+  let value ← field (·.value) u64
+  field (fun _ => ()) (skip 8)  -- `st_size`
+  return { name, info, value }
+
+def Sym.read (b : ByteArray) (off : Nat) : Sym := Sym.codec.readAt symSz b off
+
+/-- `ELF64_ST_TYPE`: the low nibble is the type, the high nibble the binding. -/
+def Sym.isFunction (s : Sym) : Bool := (s.info &&& 0xf) == sttFunc
+
+/-- `Elf64_Rel`. -/
+structure Rel where
+  offset : Nat
+  info : Nat
+  deriving Inhabited
+
+open Bincode Codec in
+def Rel.codec : Codec Rel := record do
+  let offset ← field (·.offset) u64
+  let info ← field (·.info) u64
+  return { offset, info }
+
+def Rel.read (b : ByteArray) (off : Nat) : Rel := Rel.codec.readAt relSz b off
+
+/-- `Elf64_Dyn`. -/
+structure Dyn where
+  tag : Nat
+  value : Nat
+  deriving Inhabited
+
+open Bincode Codec in
+def Dyn.codec : Codec Dyn := record do
+  let tag ← field (·.tag) u64
+  let value ← field (·.value) u64
+  return { tag, value }
+
+def Dyn.read (b : ByteArray) (off : Nat) : Dyn := Dyn.codec.readAt dynSz b off
 
 def nthShdr (b : ByteArray) (e : Ehdr) (i : Nat) : Shdr := Shdr.read b (e.shoff + i * shdrSz)
 def nthPhdr (b : ByteArray) (e : Ehdr) (i : Nat) : Phdr := Phdr.read b (e.phoff + i * phdrSz)
@@ -182,7 +263,7 @@ def getString (b : ByteArray) (sec : Shdr) (offInSec maxLen : Nat) :
   let stop := min ((sec.offset + sec.size) % 2 ^ 64) ((start + maxLen) % 2 ^ 64)
   if stop > b.size then throw .outOfBounds
   if stop < start then throw .outOfBounds
-  match (List.range (stop - start)).find? (fun i => byteAt b (start + i) == 0) with
+  match (List.range (stop - start)).find? (fun i => b.get! (start + i) == 0) with
   | none => throw .stringTooLong
   | some n => return b.extract start (start + n)
 
@@ -228,8 +309,8 @@ structure Loaded where
 /-- Firedancer `fd_sbpf_program_get_sbpf_version_or_err`: the version is
 the ELF header's `e_flags`. -/
 def readVersion (cfg : Config) (b : ByteArray) : Except ElfError Nat := do
-  if b.size < 52 then throw .valueOutOfBounds
-  let flags := rd b 48 4
+  if b.size < Ehdr.flagsEnd then throw .valueOutOfBounds
+  let flags := (Ehdr.read b 0).flags
   let v := if flags < 5 then flags else 5
   if !(cfg.minVersion ≤ v ∧ v ≤ cfg.maxVersion) then throw .unsupportedSbpfVersion
   return v
@@ -242,19 +323,21 @@ structure StrictInfo where
   phdr0 : Phdr
   bytecode : Phdr
 
-/-- Firedancer `fd_sbpf_elf_peek_strict`. -/
+/-- SIMD-0189 strict headers. The document permits `p_offset ≤ file.len()`;
+Firedancer `fd_sbpf_elf_peek_strict` and `solana-sbpf`'s strict ELF parser
+require `p_offset < file.len()`, even for a zero-length segment. -/
 def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
   let sz := b.size
   if sz < ehdrSz then throw .outOfBounds
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let phEnd := satAdd ehdrSz (satMul e.phnum phdrSz)
   let hdrErr :=
-    rd b 0 4 ≠ 0x464c457f || rd b 4 1 ≠ 2 || rd b 5 1 ≠ 1 || rd b 6 1 ≠ 1 || rd b 7 1 ≠ 0
-    || rd b 8 8 ≠ 0 || e.machine ≠ 247 || e.version ≠ 1 || e.phoff ≠ ehdrSz
+    e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb || e.identVersion ≠ evCurrent
+    || e.osabi ≠ osabiNone || e.identPad ≠ 0 || e.machine ≠ emBpf || e.version ≠ evCurrent || e.phoff ≠ ehdrSz
     || e.ehsize ≠ ehdrSz || e.phentsize ≠ phdrSz || e.phnum == 0 || phEnd > sz
   if hdrErr then throw .invalidFileHeader
   let expVaddr : Nat → Nat := fun i => if i = 0 then 0 else mmBytecode
-  let expFlags : Nat → Nat := fun i => if i = 0 then 4 else 1
+  let expFlags : Nat → Nat := fun i => if i = 0 then pfRead else pfExec
   let phdr0 := Phdr.read b ehdrSz
   let skip := phdr0.flags ≠ expFlags 0
   if !skip && e.phnum < 2 then throw .invalidFileHeader
@@ -269,7 +352,7 @@ def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
     if ei ≥ 2 then break
     let ph := Phdr.read b (ehdrSz + pi * phdrSz)
     let err :=
-      ph.type ≠ 1 || ph.flags ≠ expFlags ei || ph.offset ≠ expected || ph.offset ≥ sz
+      ph.type ≠ ptLoad || ph.flags ≠ expFlags ei || ph.offset ≠ expected || ph.offset ≥ sz
       || ph.offset % 8 ≠ 0 || ph.vaddr ≠ expVaddr ei || ph.paddr ≠ expVaddr ei
       || ph.filesz ≠ ph.memsz || ph.filesz > sz - ph.offset || ph.filesz % 8 ≠ 0
       || ph.memsz ≥ 0x100000000
@@ -285,7 +368,7 @@ def peekStrict (b : ByteArray) : Except ParseError StrictInfo := do
 
 /-- Firedancer `fd_sbpf_program_load_strict`. -/
 def loadStrict (v : SbpfVersion) (b : ByteArray) (si : StrictInfo) : Loaded :=
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let image := b.extract si.phdr0.offset (si.phdr0.offset + si.rodataSz + si.textSz)
   { version := v, image, rodataSz := si.rodataSz, textAt := si.rodataSz, textOff := 0
     textCnt := si.textSz / 8, textSz := si.textSz, entryPc := (e.entry - si.bytecode.vaddr) / 8, calldests := [] }
@@ -302,59 +385,70 @@ structure LInfo where
   dtRelOff : Nat := 0
   dtRelSz : Nat := 0
 
-/-- Firedancer `fd_sbpf_lenient_elf_parse` (Agave `Elf64::parse`). -/
-def lenientParse (b : ByteArray) : Except ParseError LInfo := do
-  let sz := b.size
-  if sz < ehdrSz then throw .outOfBounds
-  let e := Ehdr.read b
-  if rd b 0 4 ≠ 0x464c457f || rd b 4 1 ≠ 2 || rd b 5 1 ≠ 1 || rd b 6 1 ≠ 1 || e.version ≠ 1
+namespace Lenient
+
+def readHeader (b : ByteArray) : Except ParseError Ehdr := do
+  if b.size < ehdrSz then throw .outOfBounds
+  let e := Ehdr.read b 0
+  if e.magic ≠ elfMagic || e.elfClass ≠ elfClass64 || e.dataEncoding ≠ elfDataLsb
+      || e.identVersion ≠ evCurrent || e.version ≠ evCurrent
       || e.ehsize ≠ ehdrSz || e.phentsize ≠ phdrSz || e.shentsize ≠ shdrSz
       || e.shstrndx ≥ e.shnum then
     throw .invalidFileHeader
-  -- Program header table.
-  let phStart := e.phoff
-  let phEnd := phStart + e.phnum * phdrSz
-  if phEnd > u64Max then throw .outOfBounds
-  if overlap 0 ehdrSz phStart phEnd then throw .overlap
-  if phEnd > sz then throw .outOfBounds
-  if phStart % 8 ≠ 0 then throw .invalidAlignment
-  -- Section header table.
-  let shStart := e.shoff
-  let shEnd := shStart + e.shnum * shdrSz
-  if shEnd > u64Max then throw .outOfBounds
-  if overlap 0 ehdrSz shStart shEnd then throw .overlap
-  if overlap phStart phEnd shStart shEnd then throw .overlap
-  if shEnd > sz then throw .outOfBounds
-  if shStart % 8 ≠ 0 then throw .invalidAlignment
+  return e
+
+/-- Validate both table extents and the null section before scanning any segment. -/
+def checkHeaderTables (b : ByteArray) (e : Ehdr) : Except ParseError Unit := do
+  if e.phEnd > u64Max then throw .outOfBounds
+  if overlap 0 ehdrSz e.phoff e.phEnd then throw .overlap
+  if e.phEnd > b.size then throw .outOfBounds
+  if e.phoff % 8 ≠ 0 then throw .invalidAlignment
+  if e.shEnd > u64Max then throw .outOfBounds
+  if overlap 0 ehdrSz e.shoff e.shEnd then throw .overlap
+  if overlap e.phoff e.phEnd e.shoff e.shEnd then throw .overlap
+  if e.shEnd > b.size then throw .outOfBounds
+  if e.shoff % 8 ≠ 0 then throw .invalidAlignment
   if (nthShdr b e 0).type ≠ shtNull then throw .invalidSectionHeader
-  let mut info : LInfo := {}
-  -- Program headers: loadable segments sorted by address and in bounds.
-  let mut vaddr := 0
+
+/-- Check every loadable segment in address order and remember the first `PT_DYNAMIC`. -/
+def parseProgramHeaders (b : ByteArray) (e : Ehdr) : Except ParseError (Option Nat) := do
+  let mut dynamicIdx := none
+  let mut previousAddr := 0
   for i in [0:e.phnum] do
     let ph := nthPhdr b e i
-    if ph.type ≠ 1 then
-      if ph.type == 2 && info.phndxDyn.isNone then info := { info with phndxDyn := some i }
+    if ph.type ≠ ptLoad then
+      if ph.type == ptDynamic && dynamicIdx.isNone then dynamicIdx := some i
       continue
-    if ph.vaddr < vaddr then throw .invalidProgramHeader
+    if ph.vaddr < previousAddr then throw .invalidProgramHeader
     if ph.offset + ph.filesz > u64Max then throw .outOfBounds
-    if ph.offset + ph.filesz > sz then throw .outOfBounds
-    vaddr := ph.vaddr
-  -- Section headers: in file order, in bounds, not overlapping the tables.
-  let mut offset := 0
+    if ph.offset + ph.filesz > b.size then throw .outOfBounds
+    previousAddr := ph.vaddr
+  return dynamicIdx
+
+/-- Check file-backed sections in file order and remember the first `SHT_DYNAMIC`. -/
+def parseSectionHeaders (b : ByteArray) (e : Ehdr) : Except ParseError (Option Nat) := do
+  let phEnd := e.phEnd
+  let shEnd := e.shEnd
+  let mut dynamicIdx := none
+  let mut previousEnd := 0
   for i in [0:e.shnum] do
     let sh := nthShdr b e i
     if sh.nobits then continue
-    if sh.type == shtDynamic && info.shndxDyn.isNone then info := { info with shndxDyn := some i }
-    let s := sh.offset
-    let en := sh.offset + sh.size
-    if en > u64Max then throw .outOfBounds
-    if overlap s en 0 ehdrSz then throw .overlap
-    if overlap s en phStart phEnd then throw .overlap
-    if overlap s en shStart shEnd then throw .overlap
-    if s < offset then throw .sectionNotInOrder
-    offset := en
-    if en > sz then throw .outOfBounds
-  -- Well-known sections by name.
+    if sh.type == shtDynamic && dynamicIdx.isNone then dynamicIdx := some i
+    let start := sh.offset
+    let stop := start + sh.size
+    if stop > u64Max then throw .outOfBounds
+    if overlap start stop 0 ehdrSz then throw .overlap
+    if overlap start stop e.phoff phEnd then throw .overlap
+    if overlap start stop e.shoff shEnd then throw .overlap
+    if start < previousEnd then throw .sectionNotInOrder
+    if stop > b.size then throw .outOfBounds
+    previousEnd := stop
+  return dynamicIdx
+
+/-- Resolve section names after all section ranges have passed their checks. -/
+def indexNamedSections (b : ByteArray) (e : Ehdr) (info : LInfo) : Except ParseError LInfo := do
+  let mut info := info
   if e.shstrndx == 0 then throw .noSectionNameStringTable
   let names := nthShdr b e e.shstrndx
   if names.type ≠ shtStrtab then throw .invalidSectionHeader
@@ -369,66 +463,93 @@ def lenientParse (b : ByteArray) : Except ParseError LInfo := do
     else if bytesEq name ".dynstr" then
       if info.shndxDynstr.isSome then throw .invalidSectionHeader
       info := { info with shndxDynstr := some i }
-  -- Dynamic table: the first PT_DYNAMIC if usable, else the first SHT_DYNAMIC.
-  let mut dyn : Option (Nat × Nat) := none
+  return info
+
+/-- A usable `PT_DYNAMIC` (even an empty one) wins. An unusable segment
+falls back to `SHT_DYNAMIC`; an unusable fallback section is an error. -/
+def dynamicTableRange (b : ByteArray) (e : Ehdr) (info : LInfo) : Except ParseError (Option (Nat × Nat)) := do
   if let some pi := info.phndxDyn then
     let ph := nthPhdr b e pi
     let start := ph.offset
     let stop := (ph.offset + ph.filesz) % 2 ^ 64
-    if !(stop < start || stop > sz || ph.filesz % dynSz ≠ 0 || start % 8 ≠ 0) then
-      dyn := some (start, stop)
-  if dyn.isNone then
-    if let some si := info.shndxDyn then
-      let sh := nthShdr b e si
-      let stop := sh.offset + sh.size
-      if stop > u64Max || sh.size % dynSz ≠ 0 || stop > sz || sh.offset % 8 ≠ 0 then
-        throw .invalidDynamicSectionTable
-      dyn := some (sh.offset, stop)
-  let some (dStart, dStop) := dyn | return info
-  let mut table : Array Nat := Array.replicate 35 0
-  for i in [0:(dStop - dStart) / dynSz] do
-    let tag := rd b (dStart + i * dynSz) 8
-    if tag == 0 then break
-    if tag ≥ 35 then continue
-    table := table.set! tag (rd b (dStart + i * dynSz + 8) 8)
-  -- Relocation table (DT_REL).
-  let relVaddr := table[17]!
-  if relVaddr ≠ 0 then
-    if table[19]! ≠ relSz then throw .invalidDynamicSectionTable
-    let size := table[18]!
-    if size == 0 then throw .invalidDynamicSectionTable
-    let mut found : Option Nat := none
-    for i in [0:e.phnum] do
-      let ph := nthPhdr b e i
-      if ph.vaddr + ph.memsz > u64Max then throw .outOfBounds
-      if ph.vaddr ≤ relVaddr && relVaddr < ph.vaddr + ph.memsz then
-        let o := relVaddr - ph.vaddr + ph.offset
-        if o > u64Max then throw .outOfBounds
-        found := some o
-        break
-    let off ← match found with
-      | some o => pure o
-      | none =>
-        match (List.range e.shnum).find? (fun i => (nthShdr b e i).addr == relVaddr) with
-        | some i => pure (nthShdr b e i).offset
-        | none => throw .invalidDynamicSectionTable
-    if off + size > u64Max then throw .outOfBounds
-    if size % relSz ≠ 0 || off + size > sz || off % 8 ≠ 0 then throw .invalidDynamicSectionTable
-    info := { info with dtRelOff := off % 2 ^ 32, dtRelSz := size % 2 ^ 32 }
-  -- Dynamic symbol table (DT_SYMTAB).
-  let symVaddr := table[6]!
-  if symVaddr ≠ 0 then
-    match (List.range e.shnum).find? (fun i => (nthShdr b e i).addr == symVaddr) with
-    | none => throw .invalidDynamicSectionTable
-    | some i =>
-      info := { info with shndxDynsymtab := some i }
-      let sh := nthShdr b e i
-      if sh.type ≠ shtSymtab && sh.type ≠ shtDynsym then throw .invalidSectionHeader
-      if sh.offset + sh.size > u64Max then throw .outOfBounds
-      if sh.size % symSz ≠ 0 then throw .invalidSize
-      if sh.offset + sh.size > sz then throw .outOfBounds
-      if sh.offset % 8 ≠ 0 then throw .invalidAlignment
-  return info
+    if start ≤ stop && stop ≤ b.size && ph.filesz % dynSz == 0 && start % 8 == 0 then
+      return some (start, stop)
+  let some si := info.shndxDyn | return none
+  let sh := nthShdr b e si
+  let stop := sh.offset + sh.size
+  if stop > u64Max || sh.size % dynSz ≠ 0 || stop > b.size || sh.offset % 8 ≠ 0 then
+    throw .invalidDynamicSectionTable
+  return some (sh.offset, stop)
+
+structure DynamicTags where
+  relAddr : Nat := 0
+  relSize : Nat := 0
+  relEntrySize : Nat := 0
+  symtabAddr : Nat := 0
+
+/-- Only these four tags affect loading. The last value before `DT_NULL` wins. -/
+def readDynamicTags (b : ByteArray) (start stop : Nat) : DynamicTags := Id.run do
+  let mut tags : DynamicTags := {}
+  for i in [0:(stop - start) / dynSz] do
+    let d := Dyn.read b (start + i * dynSz)
+    match d.tag with
+    | Elf.dtNull => break
+    | Elf.dtRel => tags := { tags with relAddr := d.value }
+    | Elf.dtRelSz => tags := { tags with relSize := d.value }
+    | Elf.dtRelEnt => tags := { tags with relEntrySize := d.value }
+    | Elf.dtSymtab => tags := { tags with symtabAddr := d.value }
+    | _ => continue
+  return tags
+
+/-- `DT_REL` uses the first segment containing the address, regardless of
+segment type. Without one, a section must start at that exact address. -/
+def relocationOffset (b : ByteArray) (e : Ehdr) (addr : Nat) : Except ParseError Nat := do
+  for i in [0:e.phnum] do
+    let ph := nthPhdr b e i
+    if ph.vaddr + ph.memsz > u64Max then throw .outOfBounds
+    if ph.vaddr ≤ addr && addr < ph.vaddr + ph.memsz then
+      let off := addr - ph.vaddr + ph.offset
+      if off > u64Max then throw .outOfBounds
+      return off
+  let some i := (List.range e.shnum).find? (fun i => (nthShdr b e i).addr == addr)
+    | throw .invalidDynamicSectionTable
+  return (nthShdr b e i).offset
+
+def parseRelocationTable (b : ByteArray) (e : Ehdr) (tags : DynamicTags) (info : LInfo) :
+    Except ParseError LInfo := do
+  if tags.relAddr == 0 then return info
+  if tags.relEntrySize ≠ relSz || tags.relSize == 0 then throw .invalidDynamicSectionTable
+  let off ← relocationOffset b e tags.relAddr
+  let size := tags.relSize
+  if off + size > u64Max then throw .outOfBounds
+  if size % relSz ≠ 0 || off + size > b.size || off % 8 ≠ 0 then throw .invalidDynamicSectionTable
+  return { info with dtRelOff := off % 2 ^ 32, dtRelSz := size % 2 ^ 32 }
+
+def parseDynamicSymtab (b : ByteArray) (e : Ehdr) (addr : Nat) (info : LInfo) : Except ParseError LInfo := do
+  if addr == 0 then return info
+  let some i := (List.range e.shnum).find? (fun i => (nthShdr b e i).addr == addr)
+    | throw .invalidDynamicSectionTable
+  let sh := nthShdr b e i
+  if sh.type ≠ shtSymtab && sh.type ≠ shtDynsym then throw .invalidSectionHeader
+  if sh.offset + sh.size > u64Max then throw .outOfBounds
+  if sh.size % symSz ≠ 0 then throw .invalidSize
+  if sh.offset + sh.size > b.size then throw .outOfBounds
+  if sh.offset % 8 ≠ 0 then throw .invalidAlignment
+  return { info with shndxDynsymtab := some i }
+
+end Lenient
+
+/-- Firedancer `fd_sbpf_lenient_elf_parse` (Agave `Elf64::parse`), in rejection order. -/
+def lenientParse (b : ByteArray) : Except ParseError LInfo := do
+  let e ← Lenient.readHeader b
+  Lenient.checkHeaderTables b e
+  let phndxDyn ← Lenient.parseProgramHeaders b e
+  let shndxDyn ← Lenient.parseSectionHeaders b e
+  let info ← Lenient.indexNamedSections b e { phndxDyn, shndxDyn }
+  let some (start, stop) ← Lenient.dynamicTableRange b e info | return info
+  let tags := Lenient.readDynamicTags b start stop
+  let info ← Lenient.parseRelocationTable b e tags info
+  Lenient.parseDynamicSymtab b e tags.symtabAddr info
 
 structure VInfo where
   text : Shdr
@@ -439,12 +560,12 @@ structure VInfo where
 
 /-- Firedancer `fd_sbpf_lenient_elf_validate` (Agave `Executable::validate`). -/
 def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
-  let e := Ehdr.read b
-  if rd b 4 1 ≠ 2 then throw .wrongClass
-  if rd b 5 1 ≠ 1 then throw .wrongEndianness
-  if rd b 7 1 ≠ 0 then throw .wrongAbi
-  if e.machine ≠ 247 && e.machine ≠ 263 then throw .wrongMachine
-  if e.type ≠ 3 then throw .wrongType
+  let e := Ehdr.read b 0
+  if e.elfClass ≠ elfClass64 then throw .wrongClass
+  if e.dataEncoding ≠ elfDataLsb then throw .wrongEndianness
+  if e.osabi ≠ osabiNone then throw .wrongAbi
+  if e.machine ≠ emBpf && e.machine ≠ emSbpf then throw .wrongMachine
+  if e.type ≠ etDyn then throw .wrongType
   let names := nthShdr b e e.shstrndx
   let mut text : Option Shdr := none
   let mut writableErr := false
@@ -457,7 +578,7 @@ def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
     if bytesEq name ".text" then
       if text.isNone then text := some sh else throw .notOneTextSection
     if startsWith name ".bss" ||
-        (sh.flags % 4 == 3 && startsWith name ".data" && !startsWith name ".data.rel") then
+        (sh.writableAlloc && startsWith name ".data" && !startsWith name ".data.rel") then
       writableErr := true
     if sh.offset + sh.size > u64Max || sh.offset + sh.size > b.size then oobErr := true
   let some ts := text | throw .notOneTextSection
@@ -470,9 +591,6 @@ def lenientValidate (b : ByteArray) : Except ElfError VInfo := do
 
 /-- `FD_SBPF_ENTRYPOINT_PC`: the pc whose key is the key of "entrypoint". -/
 def entrypointPc : Nat := 0xb00c380
-
-/-- Key of "entrypoint" (`FD_SBPF_ENTRYPOINT_HASH`). -/
-def entrypointKey : UInt32 := 0x71e3cf81
 
 /-- Loading state: the relocated copy of the file and the function
 registry. -/
@@ -517,7 +635,7 @@ def relocAbs (b : ByteArray) (e : Ehdr) (li : LInfo) (st : LoadSt) (rOffset rInf
   let immOff := satAdd rOffset 4
   if satAdd immOff 4 > sz then throw .valueOutOfBounds
   let sym ← relSymbol b e li rInfo
-  let addr := satAdd sym.value (rd st.img immOff 4)
+  let addr := satAdd sym.value (loadLE st.img immOff 4)
   let addr := if addr < mmBytecode then satAdd addr mmBytecode else addr
   if satAdd immOff 4 > sz then throw .valueOutOfBounds
   let img := write32 st.img immOff addr
@@ -535,9 +653,9 @@ def relocRelative (b : ByteArray) (text : Shdr) (st : LoadSt) (rOffset : Nat) :
   if !text.nobits && lo ≤ rOffset && rOffset < hi then
     let hiOff := satAdd rOffset 12
     if satAdd immOff 4 > sz then throw .valueOutOfBounds
-    let vaLo := rd st.img immOff 4
+    let vaLo := loadLE st.img immOff 4
     if satAdd hiOff 4 > sz then throw .valueOutOfBounds
-    let vaHi := rd st.img hiOff 4
+    let vaHi := loadLE st.img hiOff 4
     let refd := vaHi * 2 ^ 32 + vaLo
     if refd == 0 then throw .invalidVirtualAddress
     let refd := if refd < mmBytecode then satAdd refd mmBytecode else refd
@@ -547,7 +665,7 @@ def relocRelative (b : ByteArray) (text : Shdr) (st : LoadSt) (rOffset : Nat) :
     return { st with img := write32 img hiOff (refd / 2 ^ 32) }
   else
     if satAdd immOff 4 > sz then throw .valueOutOfBounds
-    let refd := satAdd (rd st.img immOff 4) mmBytecode
+    let refd := satAdd (loadLE st.img immOff 4) mmBytecode
     if satAdd rOffset 8 > sz then throw .valueOutOfBounds
     return { st with img := storeLE st.img rOffset refd 8 }
 
@@ -563,7 +681,7 @@ def relocCall (cfg : Config) (b : ByteArray) (e : Ehdr) (li : LInfo) (vi : VInfo
     | .error _ => throw .unknownSymbol
   let ts := vi.text
   let (st, key) ←
-    if sym.info % 16 == 2 && sym.value ≠ 0 then do
+    if sym.isFunction && sym.value ≠ 0 then do
       if !(ts.addr ≤ sym.value ∧ sym.value < satAdd ts.addr ts.size) then
         throw .valueOutOfBounds
       register cfg vi.calldestsMax st (bytesEq name "entrypoint") ((sym.value - ts.addr) / 8)
@@ -574,20 +692,21 @@ def relocCall (cfg : Config) (b : ByteArray) (e : Ehdr) (li : LInfo) (vi : VInfo
   if satAdd immOff 4 > b.size then throw .valueOutOfBounds
   return { st with img := write32 st.img immOff key.toNat }
 
-/-- Firedancer `fd_sbpf_program_relocate`. -/
-def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
-    Except ElfError LoadSt := do
-  let e := Ehdr.read b
+private def callImmOpcode : Nat := 0x85
+private def callRelocationPlaceholder : Nat := 0xffffffff
+
+/-- Rewrite relative calls to registered target keys. A `call -1` is left
+for the dynamic relocations. -/
+def fixupRelativeCalls (cfg : Config) (b : ByteArray) (vi : VInfo) : Except ElfError LoadSt := do
   let ts := vi.text
   let mut st : LoadSt := { img := b }
-  -- Relative calls: the immediate becomes the key of the target pc.
   let (lo, hi) := ts.fileRange
   let insnCnt := (hi - lo) / 8
   if ts.size + ts.offset > b.size then throw .valueOutOfBounds
   for i in [0:insnCnt] do
     let p := ts.offset + 8 * i
-    let imm := rd st.img (p + 4) 4
-    if rd st.img p 1 ≠ 0x85 || imm == 0xffffffff then continue
+    let imm := loadLE st.img (p + 4) 4
+    if loadLE st.img p 1 ≠ callImmOpcode || imm == callRelocationPlaceholder then continue
     let immI : Int := if imm ≥ 2 ^ 31 then (imm : Int) - 2 ^ 32 else imm
     let target : Int := (i : Int) + 1 + immI
     if target < 0 ∨ target ≥ insnCnt then throw .relativeJumpOutOfBounds
@@ -595,22 +714,27 @@ def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
     st := st'
     if 8 * i + 4 + 4 > ts.size then throw .valueOutOfBounds
     st := { st with img := write32 st.img (p + 4) key.toNat }
-  -- Dynamic relocations.
+  return st
+
+/-- Firedancer `fd_sbpf_program_relocate`: fix up text calls first, then
+read relocations from the original ELF and apply them in order to the modified image. -/
+def relocate (cfg : Config) (b : ByteArray) (li : LInfo) (vi : VInfo) :
+    Except ElfError LoadSt := do
+  let mut st ← fixupRelativeCalls cfg b vi
+  let e := Ehdr.read b 0
   for i in [0:li.dtRelSz / relSz] do
-    let ro := li.dtRelOff + i * relSz
-    let rOffset := rd b ro 8
-    let rInfo := rd b (ro + 8) 8
-    match rInfo % 2 ^ 32 with
-    | 1 => st ← relocAbs b e li st rOffset rInfo
-    | 8 => st ← relocRelative b ts st rOffset
-    | 10 => st ← relocCall cfg b e li vi st rOffset rInfo
+    let r := Rel.read b (li.dtRelOff + i * relSz)
+    match r.info % 2 ^ 32 with
+    | Elf.rBpf64Abs => st ← relocAbs b e li st r.offset r.info
+    | Elf.rBpf64Relative => st ← relocRelative b vi.text st r.offset
+    | Elf.rBpf64Call => st ← relocCall cfg b e li vi st r.offset r.info
     | _ => throw .unknownRelocation
   return st
 
 /-- Firedancer `fd_sbpf_lenient_ro_layout`: highest end address of the
 read-only sections, and those sections (by index) that have file data. -/
 def roLayout (cfg : Config) (b : ByteArray) : Except ElfError (Nat × List Nat) := do
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let names := nthShdr b e e.shstrndx
   let mut lowest := u64Max
   let mut highest := 0
@@ -645,7 +769,7 @@ def loadLenient (cfg : Config) (v : SbpfVersion) (b : ByteArray) : Except ElfErr
   let ts := vi.text
   if (cfg.rejectBroken && ts.addr ≠ ts.offset) || satAdd ts.addr mmBytecode ≥ mmStack then
     throw .valueOutOfBounds
-  let e := Ehdr.read b
+  let e := Ehdr.read b 0
   let st ← relocate cfg b li vi
   let offset := e.entry - ts.addr
   if offset % 8 ≠ 0 then throw .invalidEntrypoint
@@ -678,7 +802,7 @@ def load (cfg : Config) (b : ByteArray) : Except ElfError Loaded := do
 
 /-- The instruction words of a loaded program. -/
 def Loaded.textWords (l : Loaded) : Array UInt64 :=
-  (Array.range l.textCnt).map fun i => UInt64.ofNat (rd l.image (l.textAt + 8 * i) 8)
+  (Array.range l.textCnt).map fun i => loadLE64 l.image (l.textAt + 8 * i) 8
 
 end Svm.Elf
 

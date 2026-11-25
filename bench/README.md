@@ -1,7 +1,9 @@
 # Block replay benchmark
 
 How long the model takes to replay a mainnet block and arrive at its bank
-hash.  One thread, one block per process.
+hash.  One block per process; one thread on `--cpu` unless `--threads N
+--cpus LIST` lets the parallel signature checks and account hashing use more
+cores.
 
     python3 tools/bench/bench.py run --label "what changed" [--reps 3] [--perf]
     python3 tools/bench/bench.py report        # writes bench/report.html
@@ -37,3 +39,23 @@ not an improvement.
 
 Times vary with the machine; compare runs from the same host.  `--cpu N`
 chooses the core the process is pinned to.
+
+The paired `ed25519-{before,after}` runs on `9i` measure the proved
+replacements in `Svm/Exec/Ed25519.lean`: three interleaved repetitions per
+binary, on CPU 2. Median wire admission fell from 0.91 to 0.20 s on the
+446-transaction block and from 2.32 to 0.51 s on the 1,106-transaction
+block. The sum of median block times fell from 15.25 to 11.82 s; all
+18 bank hashes matched.
+
+The [post-Ed25519 performance study](profiles/20261121-post-ed25519/README.md)
+compares fresh-process replay, reuse of verified programs, and continuous
+replay through an epoch boundary, with hardware counters and checked A/B runs.
+
+The [cross-slot cache benchmark](profiles/20261121-cross-slot/README.md)
+measures verified-image reuse and peak memory on 42 consecutive signed blocks.
+
+The [epoch map benchmark](profiles/20261121-epoch-maps/README.md) compares
+linear and bucketed address maps on four signed blocks spanning rollover.
+
+The [Alpenglow ranking benchmark](profiles/20261121-alpenglow-ranked/README.md)
+measures counted validator uniqueness on certificate-bearing blocks.

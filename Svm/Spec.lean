@@ -36,6 +36,7 @@ import Svm.Spec.Runtime.Deserialize
 import Svm.Spec.Runtime.LoaderState
 import Svm.Spec.Runtime.ProgramLoad
 import Svm.Spec.Program.LoaderV3
+import Svm.Spec.Program.Native
 import Svm.Spec.Program.Precompile
 import Svm.Spec.Crypto.Ed25519Sig
 import Svm.Spec.Crypto.Blake3
@@ -59,6 +60,7 @@ import Svm.Spec.Block
 import Svm.Spec.BlockTxns
 import Svm.Spec.Alpenglow
 import Svm.Spec.Chain
+import Svm.Spec.WireBlock
 import Svm.Spec.Crypto.Ristretto
 import Svm.Spec.Crypto.Bn254
 import Svm.Spec.Crypto.Poseidon

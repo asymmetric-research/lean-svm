@@ -1,7 +1,7 @@
 import Svm.Spec.Runtime.Executor
 
-/-! Syscall effects and execution traces for sBPF proofs. Ported from Carlo
-Collodel’s syscall semantics at ptoken commit 2f89efb to the word VM. -/
+/-! Syscall effects and execution traces for sBPF proofs. Ported from the
+syscall semantics at ptoken commit 2f89efb to the word VM. -/
 
 namespace Svm
 
@@ -36,18 +36,6 @@ sysvars, and how the memory is mapped. -/
 structure SysEnv where
   sysvars : SysvarCache
   memCfg : MemCfg
-
-/-- The sysvar with the 32-byte id `id`, if the runtime has it (the
-sysvars `sol_get_sysvar` serves). -/
-def SysvarCache.byId (sv : SysvarCache) (id : ByteArray) : Option ByteArray :=
-  if id = Pubkey.sysvarClock.bytes then sv.clock
-  else if id = Pubkey.sysvarEpochSchedule.bytes then sv.epochSchedule
-  else if id = Pubkey.sysvarEpochRewards.bytes then sv.epochRewards
-  else if id = Pubkey.sysvarRent.bytes then sv.rent
-  else if id = Pubkey.sysvarSlotHashes.bytes then sv.slotHashes
-  else if id = Pubkey.sysvarStakeHistory.bytes then sv.stakeHistory
-  else if id = Pubkey.sysvarLastRestartSlot.bytes then sv.lastRestartSlot
-  else none
 
 /-- What `sol_memset_` does to the machine it is called in (r1 the
 address, r2 the byte, r3 the length), with the memory map's configuration

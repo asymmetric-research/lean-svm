@@ -91,7 +91,7 @@ private def record {t : TxnCtx} (a : ResolvedAccount t) : ByteArray :=
 
 private theorem mk_size (xs : Array UInt8) : (ByteArray.mk xs).size = xs.size := rfl
 private theorem zeros_size (n : Nat) : (Serialize.zeros n).size = n := by simp [Serialize.zeros, mk_size]
-private theorem word_size (n : Nat) : (Serialize.u64le n).size = 8 := by simp [Serialize.u64le, mk_size]
+private theorem word_size (n : Nat) : (Serialize.u64le n).size = 8 := by simp [Bytes.u64le, Bytes.le, Bytes.zeros, mk_size]
 /-- Recover the natural number in an eight-byte ABI field when it fits in u64. -/
 theorem read_word {buf : ByteArray} {off n : Nat} (h : BytesAt buf off (Serialize.u64le n))
     (fits : n < 2^64) : loadLE buf off 8 = n := by
@@ -153,43 +153,12 @@ private theorem loop3 {β : Type} (init : β) (f : Nat → β → Except InstrEr
     forIn [0:3] init f = forIn [0, 1, 2] init f := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range']; rfl
 
-private theorem seen_none (idx : Nat) (h : idx < 256) :
-    (Array.replicate 256 (none : Option Nat))[idx]! = none := by simp [getElem!_pos, h]
-
 private theorem write_flat (st : Serialize.St) (i : Nat) (bytes : ByteArray) (perm : Bool) :
     Serialize.writeAccount flatCfg st i bytes false perm =
       ((st.push bytes).push (padding bytes.size), none) := rfl
 
 private def secondStart {t : TxnCtx} (s d : ResolvedAccount t) : Nat :=
   if s.arg.indexInTxn = d.arg.indexInTxn then 8 else nextRecord 8 s.account.data.size
-
-private def thirdRef {t : TxnCtx} (s d a : ResolvedAccount t) : Option Nat :=
-  let first := (Array.replicate 256 (none : Option Nat)).set! s.arg.indexInTxn (some 0)
-  let table := if s.arg.indexInTxn = d.arg.indexInTxn then first else first.set! d.arg.indexInTxn (some 1)
-  table[a.arg.indexInTxn]!
-
-private theorem thirdRef_eq {t : TxnCtx} (s d a : ResolvedAccount t) (limit : t.keys.size ≤ 256) :
-    thirdRef s d a = authorityRef s d a := by
-  have si := s.index_lt limit
-  have di := d.index_lt limit
-  have ai := a.index_lt limit
-  by_cases sd : s.arg.indexInTxn = d.arg.indexInTxn
-  · simp only [thirdRef, ite_eq_left sd, authorityRef]
-    by_cases sa : s.arg.indexInTxn = a.arg.indexInTxn
-    · rw [ite_eq_left sa, ← sa, Array.getElem!_set!_self]
-      simpa using si
-    · have da := fun h => sa (sd.trans h)
-      rw [ite_eq_right sa, ite_eq_right da, Array.getElem!_set!_ne _ _ _ _ sa, seen_none _ ai]
-  · simp only [thirdRef, ite_eq_right sd, authorityRef]
-    by_cases da : d.arg.indexInTxn = a.arg.indexInTxn
-    · have sa : s.arg.indexInTxn ≠ a.arg.indexInTxn := fun h => sd (h.trans da.symm)
-      rw [ite_eq_right sa, ite_eq_left da, ← da, Array.getElem!_set!_self]
-      simpa using di
-    · rw [Array.getElem!_set!_ne _ _ _ _ da]
-      by_cases sa : s.arg.indexInTxn = a.arg.indexInTxn
-      · rw [ite_eq_left sa, ← sa, Array.getElem!_set!_self]
-        simpa using si
-      · rw [ite_eq_right sa, ite_eq_right da, Array.getElem!_set!_ne _ _ _ _ sa, seen_none _ ai]
 
 private theorem pair_end {t : TxnCtx} (s d : ResolvedAccount t) :
     (Serialize.u64le 3 ++ record s ++
@@ -200,7 +169,7 @@ private theorem pair_end {t : TxnCtx} (s d : ResolvedAccount t) :
   · simp only [ite_eq_right sd, afterPair, record_end, word_size]
 
 private def thirdBytes {t : TxnCtx} (s d a : ResolvedAccount t) : ByteArray :=
-  (thirdRef s d a).elim (record a) duplicate
+  (authorityRef s d a).elim (record a) duplicate
 
 private def trailer (instr : InstrInfo) (program : Pubkey) : ByteArray :=
   Serialize.u64le instr.data.size ++ instr.data ++ program.bytes
@@ -216,8 +185,8 @@ private structure Prefix {t : TxnCtx} (sr : Serialized) (s d a : ResolvedAccount
   shared : s.arg.indexInTxn = d.arg.indexInTxn → sr.metas[1]! = sr.metas[0]!
   pre0 : sr.preLens[0]! = s.account.data.size
   pre1 : s.arg.indexInTxn ≠ d.arg.indexInTxn → sr.preLens[1]! = d.account.data.size
-  shared2 : ∀ i, i < 2 → thirdRef s d a = some i → sr.metas[2]! = sr.metas[i]!
-  pre2 : sr.preLens[2]! = (thirdRef s d a).elim a.account.data.size (fun _ => 0)
+  shared2 : ∀ i, i < 2 → authorityRef s d a = some i → sr.metas[2]! = sr.metas[i]!
+  pre2 : sr.preLens[2]! = (authorityRef s d a).elim a.account.data.size (fun _ => 0)
 
 private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount t)
     (args : instr.accounts = #[s.arg, d.arg, a.arg]) (limit : t.keys.size ≤ 256)
@@ -230,27 +199,23 @@ private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : Resol
   have a0 : instr.accounts[0]! = s.arg := by simp [args]
   have a1 : instr.accounts[1]! = d.arg := by simp [args]
   have a2 : instr.accounts[2]! = a.arg := by simp [args]
-  let first := (Array.replicate 256 (none : Option Nat)).set! s.arg.indexInTxn (some 0)
-  by_cases same : s.arg.indexInTxn = d.arg.indexInTxn
-  case' pos =>
-    have seenD : first[d.arg.indexInTxn]! = some 0 := by
-      rw [← same]
-      apply Array.getElem!_set!_self
-      simpa using si
-    have table : thirdRef s d a = first[a.arg.indexInTxn]! := by
-      simp only [thirdRef, ite_eq_left same, first]
-    cases third : first[a.arg.indexInTxn]! <;> have ref := table.trans third
-  case' neg =>
-    have seenD : first[d.arg.indexInTxn]! = none := by
-      simp only [first, Array.getElem!_set!_ne _ _ _ _ same, seen_none _ di]
-    have table : thirdRef s d a = (first.set! d.arg.indexInTxn (some 1))[a.arg.indexInTxn]! := by
-      simp only [thirdRef, ite_eq_right same, first]
-    cases third : (first.set! d.arg.indexInTxn (some 1))[a.arg.indexInTxn]! <;> have ref := table.trans third
+  have first : Serialize.duplicateOf instr.accounts 0 s.arg = none := rfl
+  have second : Serialize.duplicateOf instr.accounts 1 d.arg =
+      (if s.arg.indexInTxn = d.arg.indexInTxn then some 0 else none) := by
+    rw [args]
+    change [s.arg].findIdx? _ = _
+    simp [List.findIdx?_singleton, Serialize.indexByte, Fin.ext_iff, Nat.mod_eq_of_lt si, Nat.mod_eq_of_lt di]
+  have third : Serialize.duplicateOf instr.accounts 2 a.arg = authorityRef s d a := by
+    rw [args]
+    change [s.arg, d.arg].findIdx? _ = _
+    simp [List.findIdx?_cons, Serialize.indexByte, Fin.ext_iff, authorityRef,
+      Nat.mod_eq_of_lt si, Nat.mod_eq_of_lt di, Nat.mod_eq_of_lt ai] <;> split <;> simp_all
+  by_cases same : s.arg.indexInTxn = d.arg.indexInTxn <;> cases ref : authorityRef s d a
   all_goals
-    dsimp only [first] at seenD third
-    simp only [serializeParameters, Serialize.run, n, show ¬ 3 > maxInstrAccounts by decide,
+    simp [same] at second
+    simp only [serializeParameters, Serialize.run, Serialize.writeParameters, ← Array.getElem!_eq_getD, n, show ¬ 3 > maxInstrAccounts by decide,
       ite_false, prog, loop3, List.forIn_cons, List.forIn_nil, a0, a1, a2,
-      Nat.mod_eq_of_lt si, Nat.mod_eq_of_lt di, Nat.mod_eq_of_lt ai, seen_none _ si, seenD, third,
+      first, second, third, ref,
       s.accountAt, d.accountAt, a.accountAt, s.keyAt, d.keyAt, a.keyAt, write_flat,
       show flatCfg.directAccountPointers = false by rfl, Bool.false_eq_true, Bool.not_false,
       Bool.true_and, bind, Except.bind, pure, Except.pure]
@@ -264,11 +229,12 @@ private theorem serialize_prefix {t : TxnCtx} (instr : InstrInfo) (s d a : Resol
         all_goals cases ht <;> rfl,
       bytes := by
         simp only [thirdBytes, ref, Option.elim, same, ite_true, ite_false,
-          trailer, record, header, flags, flag, duplicate, Serialize.St.pushRegion, Serialize.St.push,
+          trailer, record, header, flags, flag, duplicate, AlignedRecord.header, Serialize.flag,
+          AlignedRecord.duplicateSize, Serialize.St.pushRegion, Serialize.St.push,
           ByteArray.empty_append, ByteArray.append_assoc] }⟩
   all_goals simp [same, secondStart, nextRecord, Serialize.St.pushRegion,
     Serialize.St.push, Serialize.St.vaddr, Serialize.St.regionsEnd, FlatInput.descriptor,
-    zeros_size, word_size, padding, mk_size, Pubkey.size_eq, Nat.add_assoc]
+    zeros_size, word_size, padding, mk_size, Pubkey.size_eq, Nat.add_assoc, AlignedRecord.header_size]
 
 private theorem bytes_in_record {t : TxnCtx} (a : ResolvedAccount t) (pre post : ByteArray)
     {buf : ByteArray} (eq : buf = pre ++ record a ++ post) :
@@ -279,7 +245,7 @@ private theorem bytes_in_record {t : TxnCtx} (a : ResolvedAccount t) (pre post :
     (len.prepend pre).append post, (owner.prepend pre).append post, (lamports.prepend pre).append post⟩
 
 private theorem account_layout {t : TxnCtx} {sr : Serialized} {s d a : ResolvedAccount t} {tail : ByteArray}
-    (limit : t.keys.size ≤ 256) (h : Prefix sr s d a tail) : ThreeLayout sr s d a := by
+    (h : Prefix sr s d a tail) : ThreeLayout sr s d a := by
   have bytes := h.bytes
   have buf := bytes.trans ByteArray.append_assoc
   have src := bytes_in_record s (Serialize.u64le 3) _ (buf.trans ByteArray.append_assoc)
@@ -297,8 +263,7 @@ private theorem account_layout {t : TxnCtx} {sr : Serialized} {s d a : ResolvedA
     rw [buf, ite_eq_left same]
     simpa only [record_end, word_size] using BytesAt.middle (Serialize.u64le 3 ++ record s) (duplicate 0) (thirdBytes s d a ++ tail)
   · intro sa da
-    have ref : thirdRef s d a = none := by
-      simp only [thirdRef_eq s d a limit, authorityRef, ite_eq_right sa, ite_eq_right da]
+    have ref : authorityRef s d a = none := by simp only [authorityRef, ite_eq_right sa, ite_eq_right da]
     simp only [thirdBytes, ref, Option.elim] at bytes
     exact ⟨by simpa only [pair_end] using bytes_in_record a _ tail bytes,
       by simpa only [ref, Option.elim] using h.pre2⟩
@@ -306,9 +271,8 @@ private theorem account_layout {t : TxnCtx} {sr : Serialized} {s d a : ResolvedA
     have bound : i < 2 := by
       unfold authorityRef at ref
       split at ref <;> first | cases ref; decide | split at ref <;> cases ref <;> decide
-    have index := (thirdRef_eq s d a limit).trans ref
-    refine ⟨h.shared2 i bound index, ?_⟩
-    simp only [thirdBytes, index, Option.elim] at bytes
+    refine ⟨h.shared2 i bound ref, ?_⟩
+    simp only [thirdBytes, ref, Option.elim] at bytes
     rw [bytes, ← pair_end s d]
     exact BytesAt.middle _ _ _
 
@@ -320,7 +284,7 @@ theorem serialize_three {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccoun
     {program : Pubkey} (prog : t.programKey? instr = some program) :
     ∃ sr, serializeParameters flatCfg t instr false = .ok sr ∧ ThreeLayout sr s d a := by
   obtain ⟨sr, ok, h⟩ := serialize_prefix instr s d a args limit prog
-  exact ⟨sr, ok, account_layout limit h⟩
+  exact ⟨sr, ok, account_layout h⟩
 
 /-- Position of the instruction-data length after three physical records. -/
 def instructionStart {t : TxnCtx} (s d a : ResolvedAccount t) : Nat :=
@@ -373,7 +337,7 @@ theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount
   let pre := pair ++ thirdBytes s d a
   have bytes : sr.buffer = pre ++ trailer instr program := h.bytes
   have finish : pre.size = instructionStart s d a := by
-    simp only [pre, thirdBytes, thirdRef_eq s d a limit, instructionStart]
+    simp only [pre, thirdBytes, instructionStart]
     cases authorityRef s d a with
     | none =>
       change (pair ++ record a).size = nextRecord (afterPair s d) a.account.data.size
@@ -382,7 +346,7 @@ theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount
       change (pair ++ duplicate i).size = afterPair s d + 8
       rw [ByteArray.size_append, show pair.size = afterPair s d from pair_end s d]
       rfl
-  refine ⟨sr, ok, account_layout limit h, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨sr, ok, account_layout h, ?_, ?_, ?_, ?_, ?_⟩
   · have head : BytesAt sr.buffer 0 (Serialize.u64le 3) := by
       rw [h.bytes]
       simpa only [ByteArray.empty_append, ByteArray.size_empty, ByteArray.append_assoc] using
@@ -396,7 +360,7 @@ theorem serialize_call {t : TxnCtx} (instr : InstrInfo) (s d a : ResolvedAccount
     simpa only [record_end, word_size] using fresh_at d _ _ eq
   · intro sa da
     have b := h.bytes
-    simp only [thirdBytes, thirdRef_eq s d a limit, authorityRef, ite_eq_right sa, ite_eq_right da, Option.elim] at b
+    simp only [thirdBytes, authorityRef, ite_eq_right sa, ite_eq_right da, Option.elim] at b
     simpa only [pair_end] using fresh_at a _ _ b
   · rw [bytes, ← finish]
     simpa only [trailer, ByteArray.append_assoc] using

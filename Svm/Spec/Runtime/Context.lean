@@ -109,22 +109,6 @@ def programKey? (t : TxnCtx) (instr : InstrInfo) : Option Pubkey := t.keys[instr
 def instrAccount? (t : TxnCtx) (instr : InstrInfo) (i : Nat) : Option Account :=
   instr.accounts[i]?.bind fun a => t.accounts[a.indexInTxn]?
 
-/-- Pushing an instruction stores the index of the current top-level
-instruction in the last two bytes of the instructions sysvar, if the
-transaction loads it (Firedancer
-`fd_sysvar_instructions_update_current_instr_idx`). -/
-def markCurrentInstr (t : TxnCtx) (idx : Nat) : TxnCtx :=
-  match t.keys.findIdx? (· = Pubkey.sysvarInstructions) with
-  | none => t
-  | some i =>
-    match t.accounts[i]? with
-    | none => t
-    | some a =>
-      if a.data.size < 2 then t
-      else
-        let a' : Account := { a with data := storeLE a.data (a.data.size - 2) (idx % 65536) 2 }
-        { t with accounts := t.accounts.set! i a' }
-
 /-- Firedancer `fd_borrowed_account_can_data_be_changed`: the account is
 writable in the instruction and owned by the invoked program. -/
 def canDataBeChanged (t : TxnCtx) (instr : InstrInfo) (i : Nat) : Except InstrError Unit :=

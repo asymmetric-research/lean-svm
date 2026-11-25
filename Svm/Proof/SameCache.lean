@@ -75,6 +75,18 @@ theorem prepare_same {b b' : SlotBank} (h : b.prepare = some b') : SameCache b b
       exact ((deriveFeeRate_same b).trans (updateClock_same h1)).trans
         ((updateSlotHashes_same h2).trans (updateLastRestartSlot_same b2))
 
+theorem prepareBlock_same {b b' : SlotBank} (h : b.prepareBlock = .ok b') : SameCache b b' := by
+  unfold prepareBlock at h
+  cases he : Epoch.prepare b with
+  | error e => simp [he, Except.mapError, bind, Except.bind] at h
+  | ok epoch =>
+    cases hp : (b.takeEpoch epoch).prepare with
+    | none => simp [he, hp, Except.mapError, bind, Except.bind, throw] at h
+    | some p =>
+      simp [he, hp, Except.mapError, bind, Except.bind, pure, Except.pure] at h
+      subst b'
+      exact (show SameCache b (b.takeEpoch epoch) from ⟨rfl,rfl⟩).trans (prepare_same hp)
+
 theorem updateSlotHistory_same {b b' : SlotBank} (h : b.updateSlotHistory = some b') : SameCache b b' := by
   unfold updateSlotHistory at h
   simp only [Option.map_eq_some_iff] at h
@@ -169,25 +181,25 @@ theorem applyRewards_same (b : SlotBank) (p : FooterPlan) :
 
 /-- Applying a footer changes neither the status cache nor the blockhash
 queue. -/
-theorem apply_same {b b' : SlotBank} {f : Footer} (h : apply b f = .ok (some b')) :
+theorem apply_same {b b' : SlotBank} {f : Footer} (h : apply b f = .ok b') :
     SameCache b b' := by
   unfold apply at h
   cases hc : applyClock b f with
-  | none => simp [hc, pure, Except.pure] at h
+  | none => simp [hc, throw] at h
   | some b1 =>
-    simp only [hc, bind, Except.bind] at h
+    simp only [hc, bind, Except.bind, Except.mapError] at h
     cases hp : plan b1 f with
     | error e => simp [hp] at h
     | ok p? =>
       simp only [hp] at h
       cases p? with
-      | none => simp [pure, Except.pure] at h
+      | none => simp [throw] at h
       | some p =>
         simp only at h
         cases hr : applyRewards b1 p with
         | error e => simp [hr] at h
         | ok b2 =>
-          simp only [hr, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at h
+          simp only [hr, Except.ok.injEq] at h
           subst h
           exact (applyClock_same hc).trans ((applyRewards_same b1 p).out b2 hr)
 

@@ -1,0 +1,29 @@
+--- a/Svm/Exec/Vm.lean
++++ b/Svm/Exec/Vm.lean
+@@ -24,7 +24,7 @@
+   | .fault f => .fault f m
+ 
+ /-- `ExecResultF.withCu` is `ExecResult.withCu` (`withCu_keep`). -/
+-def ExecResultF.withCu : ExecResultF → Nat → StepResult
++@[inline] def ExecResultF.withCu : ExecResultF → Nat → StepResult
+   | .next m, cu => .next { m with cu }
+   | .syscall key m, cu => .syscall key { m with cu }
+   | .exit m, cu => .exit { m with cu }
+@@ -37,7 +37,7 @@
+ /-- `exec`, with a fault reporting the input machine (`execFast_eq`).
+ Every fault arm returns `m` before anything is written to it, so `m` is
+ used once on every path. -/
+-def execFast (p : Program) (m : Machine) : Instr → ExecResultF
++@[inline] def execFast (p : Program) (m : Machine) : Instr → ExecResultF
+   | .alu w op d src =>
+     match aluEval p.version w op src.isImm (m.getReg d) (src.sx m) with
+     | .ok x => .next ((m.setReg d x).advance)
+@@ -123,7 +123,7 @@
+   cases i <;> simp only [execFast, exec]
+   all_goals repeat' first | rfl | (split <;> try simp_all only)
+ 
+-@[specialize] def stepPrepared (p : Program) (fetch : Nat → Option (Option Instr)) (s : VmState) : StepResult :=
++@[inline, specialize] def stepPrepared (p : Program) (fetch : Nat → Option (Option Instr)) (s : VmState) : StepResult :=
+   match s.cu with
+   | 0 => .fault .exceededMaxInstructions s
+   | cu + 1 =>

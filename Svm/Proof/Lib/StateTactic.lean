@@ -122,6 +122,7 @@ macro_rules
       `(tactic| with_reducible apply Inv.tryCatch),
       `(tactic| with_reducible apply Inv.ite), `(tactic| with_reducible apply Inv.forIn_range),
       `(tactic| with_reducible apply Inv.forIn_list), `(tactic| with_reducible apply Inv.forIn_array),
+      `(tactic| with_reducible apply Inv.forIn'_range), `(tactic| with_reducible apply Inv.forIn'_list),
       `(tactic| with_reducible exact Inv.pure _), `(tactic| with_reducible exact Inv.throw _),
       `(tactic| with_reducible exact Inv.get),
       -- `InvAt` and `OkAt`: reads keep the state the proof is about.

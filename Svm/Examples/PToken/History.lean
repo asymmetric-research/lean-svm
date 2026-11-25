@@ -19,45 +19,45 @@ theorem BalancesAccounted.balance_sum {b : SlotBank} {quantities : Pubkey → Op
 /-- Successful steps have a covered input shape. Any transaction that
 returns an error may occur anywhere in the history. A positive transfer
 between different accounts draws its bound from a tracked mint. -/
-inductive CoveredTxn (quantities : Pubkey → Option U64) (b : SlotBank) (tx : Txn) : Prop
-  | failed (error : (executeTxn b.toBank tx).error.isNone = false)
+inductive CoveredTxn (quantities : Pubkey → Option U64) (b : SlotBank) (tx : Txn) (o : TxnOutcome) : Prop
+  | failed (error : o.error.isNone = false)
   | owner {a : Admitted} {ix : CompiledInstr}
-      (v : SingleOwnerCall b tx a ix (executeTxn b.toBank tx).feePayerLamports)
+      (v : SingleOwnerCall b tx a ix o.feePayerLamports)
       (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
       (fuel : heapCost a.budget.heapSize + v.units ≤ a.budget.unitLimit) (enough : v.call.amount ≤ v.call.sourceBalance)
       (tracked : v.call.amount ≠ 0 → ∃ n, quantities v.call.mint = some n)
   | selfTransfer {a : Admitted} {ix : CompiledInstr}
-      (v : SingleSelfCall b tx a ix (executeTxn b.toBank tx).feePayerLamports)
+      (v : SingleSelfCall b tx a ix o.feePayerLamports)
       (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
       (fuel : heapCost a.budget.heapSize + SelfPath.units v.call.amount ≤ a.budget.unitLimit)
       (enough : v.call.amount ≤ v.call.balance)
   | batch {a : Admitted} {orders : List TransferOrder}
-      (calls : TransferBatchCall b tx a (executeTxn b.toBank tx).feePayerLamports quantities orders)
+      (calls : TransferBatchCall b tx a o.feePayerLamports quantities orders)
       (admitted : admitTxn b.toBank tx = .ok a)
 
 /-- A checked transaction can be used directly as one step of a slot history. -/
 theorem CoveredTxn.of_checked {quantities : Pubkey → Option U64} {b : SlotBank} {tx : Txn} {orders : List TransferOrder}
-    (checked : (checkTransferBatch b tx quantities orders).isSome = true) : CoveredTxn quantities b tx := by
+    {o} (ran : executeTxn b.toBank tx = .ok o) (checked : (checkTransferBatch b tx quantities orders).isSome = true) : CoveredTxn quantities b tx o := by
   obtain ⟨cert, _⟩ := Option.isSome_iff_exists.mp checked
-  cases err : (executeTxn b.toBank tx).error with
+  cases err : o.error with
   | some _ => exact .failed (by simp [err])
-  | none => exact .batch (cert.on_success rfl err) cert.admission
+  | none => exact .batch (cert.on_success ran err) cert.admission
 
 private theorem BalancesAccounted.of_view {b after : SlotBank} {quantities : Pubkey → Option U64}
     (before : BalancesAccounted b quantities) (same : after.programAccounts Pubkey.tokenProgram = b.programAccounts Pubkey.tokenProgram) :
     BalancesAccounted after quantities := by simpa only [BalancesAccounted, same] using before
 
 theorem CoveredTxn.preserves {b : SlotBank} {tx : Txn} {quantities : Pubkey → Option U64}
-    (covered : CoveredTxn quantities b tx) (live : b.Live) (initial : BalancesAccounted b quantities) :
-    BalancesAccounted (b.commitAccounts tx.numSignatures (executeTxn b.toBank tx)) quantities := by
+    {o} (ran : executeTxn b.toBank tx = .ok o) (covered : CoveredTxn quantities b tx o) (live : b.Live) (initial : BalancesAccounted b quantities) :
+    BalancesAccounted (b.commitAccounts tx.numSignatures o) quantities := by
   cases covered with
-  | failed err => exact initial.of_view (failed_txn_accounts b tx err)
+  | failed err => exact initial.of_view (failed_txn_accounts b tx ran err)
   | batch calls admitted =>
-    cases err : (executeTxn b.toBank tx).error with
-    | some _ => exact initial.of_view (failed_txn_accounts b tx (by simp [err]))
-    | none => exact (calls.committed admitted rfl err live initial).2.2.accounted initial
+    cases err : o.error with
+    | some _ => exact initial.of_view (failed_txn_accounts b tx ran (by simp [err]))
+    | none => exact (calls.committed admitted ran err live initial).2.accounted initial
   | selfTransfer v admitted single fuel enough =>
-    have step := SingleSelfCall.outcome v admitted rfl single live fuel enough
+    have step := SingleSelfCall.outcome v admitted ran single live fuel enough
     exact initial.of_view (step.1 Pubkey.tokenProgram (by decide))
   | owner v admitted single fuel enough tracked =>
     have funds : ∃ keys, v.call.amount ≠ 0 →
@@ -68,12 +68,12 @@ theorem CoveredTxn.preserves {b : SlotBank} {tx : Txn} {quantities : Pubkey → 
         obtain ⟨keys, holds⟩ := (initial _ n named).2
         exact ⟨keys, fun _ => by simpa only [v.token] using holds⟩
     obtain ⟨keys, bound⟩ := funds
-    have step := SingleOwnerCall.outcome v admitted rfl single live fuel enough bound
-    cases err : (executeTxn b.toBank tx).error with
-    | some e => exact initial.of_view (failed_txn_accounts b tx (by simp [err]))
+    have step := SingleOwnerCall.outcome v admitted ran single live fuel enough bound
+    cases err : o.error with
+    | some e => exact initial.of_view (failed_txn_accounts b tx ran (by simp [err]))
     | none =>
       rw [err] at step
-      have effect := step.2.2
+      have effect := step.2
       rw [v.token] at effect
       intro mint n named
       obtain ⟨issued, oldKeys, old⟩ := initial mint n named
@@ -86,7 +86,7 @@ theorem executeBlockTxns_preserves {b : SlotBank} {txs : List Txn} {quantities :
     {last os} (run : executeBlockTxns b txs = .ok (last, os)) :
     BalancesAccounted last quantities := by
   have result := covered.preserves (P := fun bank => bank.Live ∧ BalancesAccounted bank quantities) ⟨live, initial⟩
-    (fun bank tx next h pre hc => ⟨pre.1.commit hc, (h.preserves pre.1 pre.2).of_view
+    (fun bank tx o next ran h pre hc => ⟨pre.1.commit hc, (h.preserves ran pre.1 pre.2).of_view
       (SlotBank.commit_ok_programAccounts hc _)⟩) run
   exact result.2
 

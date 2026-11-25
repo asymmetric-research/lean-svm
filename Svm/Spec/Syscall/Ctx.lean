@@ -19,6 +19,17 @@ failure are still accounted for.
 
 namespace Svm
 
+/-- Stake visible to `sol_get_epoch_stake`. Some fixtures carry the total
+but not the T−1 vote-account table. A known table returns zero for a missing key. -/
+inductive EpochStakes where
+  | unavailable
+  | known (total : Nat) (byVote : Option (Pubkey → Nat))
+
+def EpochStakes.get? : EpochStakes → Option Pubkey → Option Nat
+  | .known total _, none => some total
+  | .known _ (some f), some k => some (f k)
+  | _, _ => none
+
 /-- What a syscall can see and change besides the VM. -/
 structure InvokeCtx where
   features : FeatureSet
@@ -35,30 +46,26 @@ structure InvokeCtx where
   accMetas : Array AccMeta := #[]
   /-- The input regions as serialized, parallel to `Memory.input`. -/
   regions : Array RegionDesc := #[]
-  /-- Total active stake of the current epoch. -/
-  totalEpochStake : Nat := 0
-  /-- Active stake delegated to a vote account in the current epoch. -/
-  epochStake : Pubkey → Nat := fun _ => 0
-  /-- Set when execution reaches a syscall this model does not define yet;
-  the outcome of the instruction is then not meaningful. -/
-  unmodelled : Option String := none
+  epochStakes : EpochStakes
 
 structure SysState where
   vm : VmState
   ctx : InvokeCtx
   memCfg : MemCfg
 
-abbrev SysM := ExceptT SyscallErr (StateM SysState)
+abbrev SysM := ExceptT (Halt SyscallErr) (StateM SysState)
 
 namespace Sys
 
-def u64Max : Nat := 2 ^ 64 - 1
+abbrev fail {α} (e : SyscallErr) : SysM α := throw (.failed e)
+
+export Bytes (u64Max)
 
 /-- Rust `isize::MAX`: the largest slice length. -/
 def longMax : Nat := 2 ^ 63 - 1
 
-def satAdd (a b : Nat) : Nat := min (a + b) u64Max
-def satMul (a b : Nat) : Nat := min (a * b) u64Max
+export Bytes (satAdd)
+export Bytes (satMul)
 
 /-- `FD_VM_SYSCALL_BASE_COST`. -/
 def syscallBaseCost : Nat := 100
@@ -73,7 +80,7 @@ def charge (cost : Nat) : SysM Unit := do
   let s ← get
   if cost > s.vm.cu then
     set { s with vm := { s.vm with cu := 0 } }
-    throw (.instr .computationalBudgetExceeded)
+    fail (.instr .computationalBudgetExceeded)
   else set { s with vm := { s.vm with cu := s.vm.cu - cost } }
 
 /-- Firedancer `FD_VM_CU_MEM_OP_UPDATE`. -/
@@ -94,16 +101,16 @@ def checkAlign : SysM Bool := return !(← get).ctx.isDeprecated
 
 /-- Shared tail of the load / store translations: null and alignment. -/
 def finishTranslate (l? : Option Loc) (vaddr sz align : Nat) (store : Bool) : SysM Loc := do
-  let some l := l? | throw (.accessViolation vaddr sz store)
+  let some l := l? | fail (.accessViolation vaddr sz store)
   -- Firedancer treats host address 0 as failure; only a zero-size access to
   -- an unmapped region at offset 0 produces it.
-  if l.region = .unmapped ∧ l.off = 0 then throw (.accessViolation vaddr sz store)
-  if (← checkAlign) ∧ (← getMem).hostAddr l % align ≠ 0 then throw .syscall
+  if l.region = .unmapped ∧ l.off = 0 then fail (.accessViolation vaddr sz store)
+  if (← checkAlign) ∧ (← getMem).hostAddr l % align ≠ 0 then fail .syscall
   return l
 
 /-- `FD_VM_MEM_HADDR_LD`: translate `[vaddr, vaddr+sz)` for reading. -/
 def ld (vaddr align sz : Nat) : SysM Loc := do
-  if sz > longMax then throw .syscall
+  if sz > longMax then fail .syscall
   let s ← get
   finishTranslate (s.vm.mem.translate s.memCfg (UInt64.ofNat vaddr) sz false) vaddr sz align false
 
@@ -114,12 +121,12 @@ def touchSt (vaddr sz : Nat) : SysM Unit := do
   let mem := s.vm.mem.growForWrite s.memCfg (UInt64.ofNat vaddr) sz
   setMem mem
   match mem.translate s.memCfg (UInt64.ofNat vaddr) sz true with
-  | some l => if l.region = .unmapped ∧ l.off = 0 then throw (.accessViolation vaddr sz true)
-  | none => throw (.accessViolation vaddr sz true)
+  | some l => if l.region = .unmapped ∧ l.off = 0 then fail (.accessViolation vaddr sz true)
+  | none => fail (.accessViolation vaddr sz true)
 
 /-- `FD_VM_MEM_HADDR_ST`: translate `[vaddr, vaddr+sz)` for writing. -/
 def st (vaddr align sz : Nat) : SysM Loc := do
-  if sz > longMax then throw .syscall
+  if sz > longMax then fail .syscall
   let s ← get
   let mem := s.vm.mem.growForWrite s.memCfg (UInt64.ofNat vaddr) sz
   setMem mem
@@ -127,13 +134,13 @@ def st (vaddr align sz : Nat) : SysM Loc := do
 
 /-- `FD_VM_MEM_SLICE_HADDR_LD`: an empty slice needs no mapping. -/
 def sliceLd (vaddr align sz : Nat) : SysM (Option Loc) := do
-  if sz > longMax then throw .syscall
+  if sz > longMax then fail .syscall
   if sz = 0 then return none
   return some (← ld vaddr align sz)
 
 /-- `FD_VM_MEM_SLICE_HADDR_ST`. -/
 def sliceSt (vaddr align sz : Nat) : SysM (Option Loc) := do
-  if sz > longMax then throw .syscall
+  if sz > longMax then fail .syscall
   if sz = 0 then return none
   return some (← st vaddr align sz)
 
@@ -156,11 +163,11 @@ def translateMut (qs : List Query) : SysM (List (Option Loc)) := do
   for q in qs do
     let l ← if q.isSlice then sliceSt q.vaddr q.align q.sz else some <$> st q.vaddr q.align q.sz
     locs := locs.push (l, q.sz)
-  for i in [0:locs.size] do
-    for j in [0:i] do
-      match locs[i]!, locs[j]! with
+  for (li, i) in locs.zipIdx do
+    for lj in locs.extract 0 i do
+      match li, lj with
       | (some a, sa), (some b, sb) =>
-        if a.region = b.region ∧ overlaps a.off sa b.off sb then throw .syscall
+        if a.region = b.region ∧ overlaps a.off sa b.off sb then fail .syscall
       | _, _ => pure ()
   return locs.toList.map (·.1)
 
@@ -185,7 +192,7 @@ def writeSlice (l : Option Loc) (b : ByteArray) : SysM Unit :=
 /-- Little-endian u64 at byte offset `off` of `b`. -/
 def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
 
-def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
+export Bytes (zeros)
 
 end Sys
 

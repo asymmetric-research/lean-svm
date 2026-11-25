@@ -132,7 +132,7 @@ commit. Writable endpoints may be the same key. The two room conditions
 only ask that the observed token amount or mint supply is in the payload. -/
 theorem committed_balances {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {program : Pubkey}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix]) :
     let t := a.instructionContext tx o.feePayerLamports
     let env := a.executionEnv b.toBank t.accounts
@@ -149,7 +149,7 @@ theorem committed_balances {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o 
       BalanceEffect op (right = left) (loadLE (openingAccount b left).data offsets.1 8) (loadLE (openingAccount b right).data offsets.2 8)
         (loadLE l.data offsets.1 8) (loadLE r.data offsets.2 8) (loadLE ix.data 1 8) := by
   intro t env instr i j offsets prog selected call left right atL atR writeL writeR fitsL fitsR
-  obtain ⟨sr, last, _, _, layout, effects, _, bounded, args⟩ := committed ran ok modeled admitted single prog selected call
+  obtain ⟨sr, last, _, _, layout, effects, _, bounded, args⟩ := committed ran ok admitted single prog selected call
   rw [← effects.output] at args
   have endpoint : op.lastEndpoint < instr.accounts.size := layout.count ▸ effects.endpoints
   have first : 0 < instr.accounts.size := by omega
@@ -169,7 +169,7 @@ retains its entire account, including existence. This includes writable
 accounts absent from the instruction as well as extra multisig signers. -/
 theorem committed_frame {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {program : Pubkey}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix]) (live : b.Live) :
     let t := a.instructionContext tx o.feePayerLamports
     let env := a.executionEnv b.toBank t.accounts
@@ -180,7 +180,7 @@ theorem committed_frame {op : FundsInstruction} {b : SlotBank} {tx : Txn} {o : T
     a.keys[slotAt instr op.lastEndpoint]? ≠ some key → (openingAccount b key).lamports < 2^64 →
     (b.commitAccounts tx.numSignatures o).account key = b.account key := by
   intro t env instr prog selected call key notPayer notFirst notLast word
-  obtain ⟨sr, last, _, _, layout, effects, bank, bounded, args⟩ := committed ran ok modeled admitted single prog selected call
+  obtain ⟨sr, last, _, _, layout, effects, bank, bounded, args⟩ := committed ran ok admitted single prog selected call
   by_cases loaded : key ∈ a.keys
   · obtain ⟨slot, atKey⟩ := Array.mem_iff_getElem?.mp loaded
     by_cases write : a.writable[slot]? = some true

@@ -46,7 +46,7 @@ theorem executeBlockTxns_keeps (tx : Txn) :
   | nil => intro b last os h run; cases run; exact ⟨h, rfl⟩
   | cons t rest ih =>
     intro b last os h run
-    obtain ⟨next, tail, hc, hr, _⟩ := executeBlockTxns_cons_ok run
+    obtain ⟨_, next, tail, he, hc, hr, _⟩ := executeBlockTxns_cons_ok run
     obtain ⟨h1, h2⟩ := ih next (commit_isProcessed_of tx hc h) hr
     exact ⟨h1, h2.trans (commit_blockhashQueue hc)⟩
 
@@ -54,9 +54,9 @@ theorem executeBlockTxns_keeps (tx : Txn) :
 nonce has been committed, the same transaction is rejected wherever it
 comes again in the block. -/
 theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : List Txn)
-    {next last os} (ho : executeTxn b.toBank tx = o) (hn : o.nonce = none)
+    {next last os} (ho : executeTxn b.toBank tx = .ok o) (hn : o.nonce = none)
     (hc : b.commit tx o = .ok next) (run : executeBlockTxns next later = .ok (last, os)) :
-    (executeTxn last.toBank tx).stage = .rejected := by
+    ∃ r, executeTxn last.toBank tx = .ok r ∧ r.stage = .rejected := by
   -- The transaction was admitted on a recent blockhash.
   obtain ⟨a, inc⟩ := executeTxn_admitted ho (commit_ok_not_rejected hc)
   have hage := inc.facts.age
@@ -66,18 +66,14 @@ theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : L
   obtain ⟨hkept, hq⟩ := executeBlockTxns_keeps tx later next (commit_isProcessed hc hn) run
   rw [commit_blockhashQueue hc] at hq
   -- So it is rejected, since it cannot be admitted on a nonce.
-  apply Classical.byContradiction
-  intro hne
-  obtain ⟨a', ha', hn'⟩ := replay_rejected _ tx hkept hne
-  have hage' := (admitTxn_facts ha').age
-  cases hnn : a'.nonce with
-  | none => rw [hnn] at hn'; simp at hn'
-  | some n' =>
-    rw [hnn] at hage'
-    have : checkAge last.toBank tx a'.keys a'.writable a'.before = .ok none :=
-      checkAge_none.mpr (by change recentIn last.blockhashQueue tx = true; rwa [hq])
-    rw [this] at hage'
-    simp at hage'
+  cases had : admitTxn last.toBank tx with
+  | error e => exact ⟨{e with stage := .rejected}, by simp [executeTxn, had], rfl⟩
+  | ok a' =>
+    have hage' := (admitTxn_facts had).age
+    have recent := (checkAge_none (bank := last.toBank) (tx := tx) (keys := a'.keys)
+      (writable := a'.writable) (accounts := a'.before)).mpr (by change recentIn last.blockhashQueue tx = true; rwa [hq])
+    have hn' := Except.ok.inj (hage'.symm.trans recent)
+    exact ⟨{a'.base with stage := .rejected, error := some .alreadyProcessed}, by simp [executeTxn, had, hn', show last.toBank.alreadyProcessed tx = true from hkept], rfl⟩
 
 /-! ## Across blocks -/
 
@@ -93,20 +89,20 @@ theorem Guarded.of_same {b b' : SlotBank} {tx : Txn} (h : Guarded b tx) (hs : Sa
 
 /-- A footer keeps a guarded transaction guarded. -/
 theorem Guarded.footer {b b' : SlotBank} {tx : Txn} {f : Footer}
-    (h : Guarded b tx) (hf : Alpenglow.apply b f = .ok (some b')) : Guarded b' tx :=
+    (h : Guarded b tx) (hf : Alpenglow.apply b f = .ok b') : Guarded b' tx :=
   h.of_same (Alpenglow.apply_same hf)
 
 /-- A guarded transaction is rejected, unless it is admitted on a durable
 nonce. -/
 theorem Guarded.rejects {b : SlotBank} {tx : Txn} (h : Guarded b tx)
-    (hs : (executeTxn b.toBank tx).stage ≠ .rejected) :
+    {r : TxnOutcome} (ran : executeTxn b.toBank tx = .ok r) (hs : r.stage ≠ .rejected) :
     ∃ a n, admitTxn b.toBank tx = .ok a ∧ a.nonce = some n := by
   rcases h with h | h
-  · obtain ⟨a, ha, hn⟩ := replay_rejected b tx h hs
+  · obtain ⟨a, ha, hn⟩ := replay_rejected b tx h ran hs
     cases hnn : a.nonce with
     | none => rw [hnn] at hn; simp at hn
     | some n => exact ⟨a, n, ha, hnn⟩
-  · obtain ⟨a, ⟨ha, _, _⟩⟩ := executeTxn_admitted rfl hs
+  · obtain ⟨a, ⟨ha, _, _⟩⟩ := executeTxn_admitted ran hs
     have hage := (admitTxn_facts ha).age
     cases hnn : a.nonce with
     | some n => exact ⟨a, n, ha, hnn⟩
@@ -214,7 +210,7 @@ theorem Guarded.executeBlockTxns {tx : Txn} :
   | nil => intro b last os h run; cases run; exact h
   | cons t rest ih =>
     intro b last os h run
-    obtain ⟨_, _, hc, hr, _⟩ := executeBlockTxns_cons_ok run
+    obtain ⟨_, _, _, he, hc, hr, _⟩ := executeBlockTxns_cons_ok run
     exact ih (h.commit hc) hr
 
 theorem Guarded.child {b : SlotBank} {tx : Txn} (h : Guarded b tx) (bankHash : ByteArray) (slot : Nat) :
@@ -222,48 +218,41 @@ theorem Guarded.child {b : SlotBank} {tx : Txn} (h : Guarded b tx) (bankHash : B
   h.of_same ⟨rfl, rfl⟩
 
 theorem Guarded.applyFooter {b b' : SlotBank} {tx : Txn} {f : Option Footer} (h : Guarded b tx)
-    (hf : b.applyFooter f = .ok (some b')) : Guarded b' tx := by
+    (hf : b.applyFooter f = .ok b') : Guarded b' tx := by
   cases f with
   | none =>
-    simp only [SlotBank.applyFooter, Except.ok.injEq, Option.some.injEq] at hf
-    exact hf ▸ h
+    simp only [SlotBank.applyFooter] at hf
+    split at hf
+    · cases hf
+    · cases hf; exact h
   | some f => exact h.footer hf
 
-/-- A block that `executeBlock` processed: its bank was prepared, its
-transactions ran, and then either its footer applied and the slot ended,
-or the footer is a modelling gap and the bank is as the transactions left
-it. -/
+/-- Successful execution required both footer application and finalization. -/
 theorem _root_.Svm.executeBlock_ok {b : SlotBank} {blk : Block} {o : BlockOutcome}
     (ho : Svm.executeBlock b blk = .ok o) :
-    ∃ b1 last, b.prepare = some b1 ∧ Svm.executeBlockTxns b1 blk.txns = .ok (last, o.results) ∧
-      ((∃ gap, last.applyFooter blk.footer = .error gap ∧ o.bank = last) ∨
-       ∃ b3, last.applyFooter blk.footer = .ok (some b3) ∧
-          b3.finalize blk.blockhash = some (o.bank, o.bankHash)) := by
+    ∃ b1 last, b.prepareBlock = .ok b1 ∧ Svm.executeBlockTxns b1 blk.txns = .ok (last, o.results) ∧
+      ∃ b3, last.applyFooter blk.footer = .ok b3 ∧
+          b3.finalize blk.blockhash = some (o.bank, o.bankHash) := by
   unfold Svm.executeBlock at ho
-  cases hp : b.prepare with
-  | none => simp [hp, throw] at ho
-  | some b1 =>
+  simp only [bind, Except.bind, pure, Except.pure] at ho
+  cases hp : b.prepareBlock with
+  | error e => simp [hp] at ho
+  | ok b1 =>
     cases hr : Svm.executeBlockTxns b1 blk.txns with
-    | error e => simp [hp, hr, bind, Except.bind] at ho
+    | error e => simp [hp, hr] at ho
     | ok p =>
       obtain ⟨last, os⟩ := p
-      simp only [hp, hr, bind, Except.bind] at ho
+      simp only [hp, hr] at ho
       cases hf : last.applyFooter blk.footer with
-      | error gap =>
-        simp [hf, pure, Except.pure] at ho
-        subst o
-        exact ⟨b1, last, rfl, hr, Or.inl ⟨gap, hf, rfl⟩⟩
-      | ok opt =>
-        cases opt with
-        | none => simp [hf, throw] at ho
-        | some b3 =>
-          cases hfin : b3.finalize blk.blockhash with
-          | none => simp [hf, hfin, throw] at ho
-          | some p =>
-            obtain ⟨bank, hash⟩ := p
-            simp [hf, hfin, pure, Except.pure] at ho
-            subst o
-            exact ⟨b1, last, rfl, hr, Or.inr ⟨b3, hf, hfin⟩⟩
+      | error e => simp [hf] at ho
+      | ok b3 =>
+        cases hfin : b3.finalize blk.blockhash with
+        | none => simp [hf, hfin] at ho
+        | some p =>
+          obtain ⟨bank, hash⟩ := p
+          simp [hf, hfin] at ho
+          subst o
+          exact ⟨b1, last, rfl, hr, b3, hf, hfin⟩
 
 /-- A block whose hash is not the one the transaction names keeps the
 transaction guarded. -/
@@ -271,10 +260,9 @@ theorem Guarded.executeBlock {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockO
     (h : Guarded b tx) (hne : blk.blockhash ≠ tx.recentBlockhash) (ho : executeBlock b blk = .ok o) :
     Guarded o.bank tx := by
   obtain ⟨b1, last, h1, run, hrest⟩ := executeBlock_ok ho
-  have hg := (h.of_same (prepare_same h1)).executeBlockTxns blk.txns run
-  rcases hrest with ⟨_, -, hb⟩ | ⟨b3, hf, hfin⟩
-  · exact hb ▸ hg
-  · exact (hg.applyFooter hf).finalize hne hfin
+  have hg := (h.of_same (prepareBlock_same h1)).executeBlockTxns blk.txns run
+  obtain ⟨_, hf, hfin⟩ := hrest
+  exact (hg.applyFooter hf).finalize hne hfin
 
 /-- Committing a transaction without a durable nonce guards it. -/
 theorem Guarded.of_commit {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
@@ -283,10 +271,10 @@ theorem Guarded.of_commit {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
 
 /-- A guarded transaction that is not rejected ran on a durable nonce. -/
 theorem Guarded.nonce {b : SlotBank} {tx : Txn} (h : Guarded b tx)
-    (hs : (executeTxn b.toBank tx).stage ≠ .rejected) :
-    (executeTxn b.toBank tx).nonce.isSome = true := by
-  obtain ⟨a, n, ha, hn⟩ := h.rejects hs
-  rw [(executeTxn_included ha rfl hs).nonce, hn]; rfl
+    {r : TxnOutcome} (ran : executeTxn b.toBank tx = .ok r) (hs : r.stage ≠ .rejected) :
+    r.nonce.isSome = true := by
+  obtain ⟨a, n, ha, hn⟩ := h.rejects ran hs
+  rw [(executeTxn_included ha ran hs).nonce, hn]; rfl
 
 /-- On a bank that guards `tx`, every copy of `tx` among the transactions
 run is rejected or runs on a durable nonce. -/
@@ -298,12 +286,12 @@ theorem Guarded.copies {tx : Txn} :
   | nil => intro b last os _ _ i o hi; simp at hi
   | cons t rest ih =>
     intro b last os h run i o hi ho
-    obtain ⟨_, _, hc, hr, rfl⟩ := executeBlockTxns_cons_ok run
+    obtain ⟨_, _, _, he, hc, hr, rfl⟩ := executeBlockTxns_cons_ok run
     cases i with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hi ho
       subst hi ho
-      exact h.nonce (commit_ok_not_rejected hc)
+      exact h.nonce he (commit_ok_not_rejected hc)
     | succ j =>
       simp only [List.getElem?_cons_succ] at hi ho
       exact ih (h.commit hc) hr j o hi ho
@@ -316,7 +304,7 @@ theorem executeBlockTxns_length :
   | nil => intro b last os h; cases h; rfl
   | cons t rest ih =>
     intro b last os h
-    obtain ⟨_, _, _, hr, rfl⟩ := executeBlockTxns_cons_ok h
+    obtain ⟨_, _, _, he, _, hr, rfl⟩ := executeBlockTxns_cons_ok h
     simp only [List.length_cons, ih hr]
 
 /-- In a valid block built on a bank that guards `tx`, every copy of `tx`
@@ -326,7 +314,7 @@ theorem Guarded.block_copies {b : SlotBank} {tx : Txn} {blk : Block} {o : BlockO
     (i : Nat) (r : TxnOutcome) (hi : blk.txns[i]? = some tx) (hr : o.results[i]? = some r) :
     r.nonce.isSome = true := by
   obtain ⟨_, _, h1, run, -⟩ := executeBlock_ok ho
-  exact (h.of_same (prepare_same h1)).copies blk.txns run i r hi hr
+  exact (h.of_same (prepareBlock_same h1)).copies blk.txns run i r hi hr
 
 /-- The bank a block leaves guards every transaction the block committed
 without a durable nonce, if the block's hash is not the one the transaction
@@ -368,32 +356,19 @@ theorem no_double_execution {tx : Txn} :
     simp only [bind, Except.bind, pure, Except.pure] at h
     have hc := hg.child bankHash slot
     split at h
-    · -- A new epoch ends the chain; the bank is the child.
-      simp only [Except.ok.injEq] at h
-      subst h
-      simp only [List.mem_singleton] at ho
-      subst ho
-      exact hc
-    · split at h
+    · simp at h
+    · rename_i o1 ho1
+      have hg1 : SlotBank.Guarded o1.bank tx :=
+        hc.executeBlock (hne (slot, blk) (List.mem_cons_self ..)) ho1
+      split at h
       · simp at h
-      · rename_i o1 ho1
-        have hg1 : SlotBank.Guarded o1.bank tx :=
-          hc.executeBlock (hne (slot, blk) (List.mem_cons_self ..)) ho1
-        split at h
-        · simp only [Except.ok.injEq] at h
-          subst h
-          simp only [List.mem_singleton] at ho
-          subst ho
-          exact hg1
-        · split at h
-          · simp at h
-          · rename_i os hos
-            simp only [Except.ok.injEq] at h
-            subst h
-            rcases List.mem_cons.mp ho with rfl | hmem
-            · exact hg1
-            · exact ih o1.bank o1.bankHash os hg1
-                (fun q hq => hne q (List.mem_cons_of_mem _ hq)) hos o hmem
+      · rename_i os hos
+        simp only [Except.ok.injEq] at h
+        subst h
+        rcases List.mem_cons.mp ho with rfl | hmem
+        · exact hg1
+        · exact ih o1.bank o1.bankHash os hg1
+            (fun q hq => hne q (List.mem_cons_of_mem _ hq)) hos o hmem
 
 /-- **No transaction is executed twice** (the statement about outcomes).
 Over a chain of blocks none of whose hashes is the blockhash `tx` names,
@@ -417,45 +392,27 @@ theorem no_double_execution_outcomes {tx : Txn} :
     simp only [bind, Except.bind, pure, Except.pure] at h
     have hc := hg.child bankHash slot
     split at h
-    · -- A new epoch ends the chain with an outcome without results.
-      simp only [Except.ok.injEq] at h
-      subst h
-      cases j with
-      | zero =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at ho
-        subst ho
-        simp at hr
-      | succ j => simp at ho
-    · split at h
+    · simp at h
+    · rename_i o1 ho1
+      have hne1 := hne (slot, blk) (List.mem_cons_self ..)
+      have hg1 : SlotBank.Guarded o1.bank tx := hc.executeBlock hne1 ho1
+      have first : ∀ o, o = o1 → ∀ p : Nat × Block, p = (slot, blk) →
+          p.2.txns[i]? = some tx → o.results[i]? = some r → r.nonce.isSome = true := by
+        intro o e p ep hi hr
+        subst e ep
+        exact hc.block_copies ho1 i r hi hr
+      split at h
       · simp at h
-      · rename_i o1 ho1
-        have hne1 := hne (slot, blk) (List.mem_cons_self ..)
-        have hg1 : SlotBank.Guarded o1.bank tx := hc.executeBlock hne1 ho1
-        have first : ∀ o, o = o1 → ∀ p : Nat × Block, p = (slot, blk) →
-            p.2.txns[i]? = some tx → o.results[i]? = some r → r.nonce.isSome = true := by
-          intro o e p ep hi hr
-          subst e ep
-          exact hc.block_copies ho1 i r hi hr
-        split at h
-        · simp only [Except.ok.injEq] at h
-          subst h
-          cases j with
-          | zero =>
-            simp only [List.getElem?_cons_zero, Option.some.injEq] at hj ho
-            exact first o ho.symm p hj.symm hi hr
-          | succ j => simp at ho
-        · split at h
-          · simp at h
-          · rename_i os hos
-            simp only [Except.ok.injEq] at h
-            subst h
-            cases j with
-            | zero =>
-              simp only [List.getElem?_cons_zero, Option.some.injEq] at hj ho
-              exact first o ho.symm p hj.symm hi hr
-            | succ j =>
-              simp only [List.getElem?_cons_succ] at hj ho
-              exact ih o1.bank o1.bankHash os hg1
-                (fun q hq => hne q (List.mem_cons_of_mem _ hq)) hos j p o hj ho i r hi hr
+      · rename_i os hos
+        simp only [Except.ok.injEq] at h
+        subst h
+        cases j with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hj ho
+          exact first o ho.symm p hj.symm hi hr
+        | succ j =>
+          simp only [List.getElem?_cons_succ] at hj ho
+          exact ih o1.bank o1.bankHash os hg1
+            (fun q hq => hne q (List.mem_cons_of_mem _ hq)) hos j p o hj ho i r hi hr
 
 end Svm

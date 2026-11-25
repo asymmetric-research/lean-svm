@@ -6,8 +6,8 @@
     bench.py list
 
 `run` times the model on the mainnet blocks listed in `bench/blocks.json`
-(`svm-test bench`, one process per repetition, one thread, pinned to a core
-when `taskset` exists) and writes `bench/results/<time>_<label>.json`: the
+(`svm-test bench`, one process per repetition, pinned with `taskset` when it
+exists: by default one thread on one core, or `--threads N` on `--cpus LIST`) and writes `bench/results/<time>_<label>.json`: the
 git commit, machine and toolchain, the wall time of each phase per
 repetition, and per transaction the fastest time seen.  With `--perf` one
 more repetition runs under `perf record` and the hottest functions are kept.
@@ -84,8 +84,9 @@ def cmd_run(a):
     binary = a.bin or os.path.join(ROOT, ".lake", "build", "bin", "svm-test")
     if not os.path.exists(binary): sys.exit(f"{binary} missing: lake build svm-test")
     bdir = blocks_dir(a.blocks)
-    prefix = ["taskset", "-c", str(a.cpu)] if shutil.which("taskset") else []
-    env = dict(os.environ, LEAN_NUM_THREADS="1")
+    cpus = a.cpus or str(a.cpu)
+    prefix = ["taskset", "-c", cpus] if shutil.which("taskset") else []
+    env = dict(os.environ, LEAN_NUM_THREADS=str(a.threads))
     out_blocks = []
     for blk in json.load(open(MANIFEST))["blocks"]:
         if a.only and blk["name"] not in a.only: continue
@@ -126,7 +127,8 @@ def cmd_run(a):
             "git_dirty": bool(sh(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT)),
             "host": platform.node(), "cpu": cpu_model(), "kernel": platform.release(),
             "lean": open(os.path.join(ROOT, "lean-toolchain")).read().strip(),
-            "reps": a.reps, "pinned_cpu": a.cpu if prefix else None, "binary_sha256": sha256(binary)}
+            "reps": a.reps, "pinned_cpu": a.cpu if prefix and not a.cpus else None,
+            "pinned_cpus": cpus if prefix else None, "threads": a.threads, "binary_sha256": sha256(binary)}
     os.makedirs(RESULTS, exist_ok=True)
     path = os.path.join(RESULTS, f"{meta['id']}_{re.sub(r'[^A-Za-z0-9._-]+', '-', a.label)}.json")
     json.dump({"meta": meta, "blocks": out_blocks}, open(path, "w"), indent=1)
@@ -170,6 +172,8 @@ def main():
     r.add_argument("--label", default="run"); r.add_argument("--reps", type=int, default=1)
     r.add_argument("--perf", action="store_true"); r.add_argument("--blocks"); r.add_argument("--bin")
     r.add_argument("--cpu", type=int, default=2); r.add_argument("--only", nargs="*")
+    r.add_argument("--cpus", help="taskset CPU list, e.g. 14-29; overrides --cpu")
+    r.add_argument("--threads", type=int, default=1, help="LEAN_NUM_THREADS (default 1)")
     r.add_argument("--no-verify", action="store_true", help="skip the SHA-256 check of the blocks")
     r.set_defaults(f=cmd_run)
     q = sub.add_parser("report"); q.add_argument("--out"); q.set_defaults(f=cmd_report)

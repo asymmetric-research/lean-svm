@@ -13,7 +13,7 @@ followed by the instruction data and the program id.  Three layouts exist:
 
 * legacy: one contiguous writable buffer, each account followed by 10 KiB of
   growth space;
-* `virtual_address_space_adjustments`: the same bytes, split into one
+* SIMD-0460 (`virtual_address_space_adjustments`): the same bytes, split into one
   metadata region and one data region per account, the latter writable only
   if the program may change the account;
 * additionally `account_data_direct_mapping`: account data is not copied;
@@ -70,13 +70,83 @@ structure Serialized where
   /-- VM address of the instruction data. -/
   instrDataAddr : Nat
 
+/-- A boolean field. -/
+def Serialize.flag (b : Bool) : ByteArray := ByteArray.mk #[if b then 1 else 0]
+
+/-! ## Account records
+
+The serializer writes each instruction account as a record, and the
+deserializer reads the record back at the same offsets.  A first reference
+starts with the marker `0xff`; a repeated one is only the index of the first
+reference (padded to eight bytes in ABI v1). -/
+
+/-! ABI v1 (aligned) record: header, data, growth space and alignment, then
+`rent_epoch`. -/
+namespace AlignedRecord
+
+open Bytes (u64le zeros)
+open Serialize (flag)
+
+/-- The first reference's index and seven bytes of padding. -/
+abbrev duplicateSize : Nat := 8
+/-- After the marker, `is_signer`, `is_writable`, `executable` and four
+bytes of padding. -/
+abbrev keyOff : Nat := 1 + 1 + 1 + 1 + 4
+abbrev ownerOff : Nat := keyOff + 32
+abbrev lamportsOff : Nat := ownerOff + 32
+abbrev dataLenOff : Nat := lamportsOff + 8
+abbrev dataOff : Nat := dataLenOff + 8
+abbrev rentEpochSize : Nat := 8
+
+def header (signer writable executable : Bool) (key owner : Pubkey) (lamports dataLen : Nat) :
+    ByteArray :=
+  ByteArray.mk #[0xff] ++ flag signer ++ flag writable ++ flag executable ++ zeros 4 ++
+    key.bytes ++ owner.bytes ++ u64le lamports ++ u64le dataLen
+
+/-- The header ends where `Deserialize` reads the data. -/
+theorem header_size (signer writable executable : Bool) (key owner : Pubkey) (lamports dataLen : Nat) :
+    (header signer writable executable key owner lamports dataLen).size = dataOff := by
+  simp [header, flag, u64le, Bytes.le, zeros, Bytes.size_mk, Pubkey.size_eq]
+
+end AlignedRecord
+
+/-! ABI v0 (unaligned) record: header, data, then owner, `executable` and
+`rent_epoch`. -/
+namespace UnalignedRecord
+
+open Bytes (u64le zeros)
+open Serialize (flag)
+
+/-- The first reference's index. -/
+abbrev duplicateSize : Nat := 1
+/-- After the marker, `is_signer` and `is_writable`. -/
+abbrev keyOff : Nat := 1 + 1 + 1
+abbrev lamportsOff : Nat := keyOff + 32
+abbrev dataLenOff : Nat := lamportsOff + 8
+abbrev dataOff : Nat := dataLenOff + 8
+/-- Owner, `executable` and `rent_epoch` after the data. -/
+abbrev trailerSize : Nat := 32 + 1 + 8
+
+def header (signer writable : Bool) (key : Pubkey) (lamports dataLen : Nat) : ByteArray :=
+  ByteArray.mk #[0xff] ++ flag signer ++ flag writable ++ key.bytes ++ u64le lamports ++ u64le dataLen
+
+def trailer (owner : Pubkey) (executable : Bool) (rentEpoch : Nat) : ByteArray :=
+  owner.bytes ++ flag executable ++ u64le rentEpoch
+
+/-- The header ends where `Deserialize` reads the data. -/
+theorem header_size (signer writable : Bool) (key : Pubkey) (lamports dataLen : Nat) :
+    (header signer writable key lamports dataLen).size = dataOff := by
+  simp [header, flag, u64le, Bytes.le, zeros, Bytes.size_mk, Pubkey.size_eq]
+
+theorem trailer_size (owner : Pubkey) (executable : Bool) (rentEpoch : Nat) :
+    (trailer owner executable rentEpoch).size = trailerSize := by
+  simp [trailer, flag, u64le, Bytes.le, zeros, Bytes.size_mk, Pubkey.size_eq]
+
+end UnalignedRecord
+
 namespace Serialize
 
-def u64le (n : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate 8 0)) 0 n 8
-
-def zeros (n : Nat) : ByteArray := ByteArray.mk (Array.replicate n 0)
-
-def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+export Bytes (u64le zeros alignUp)
 
 /-- Mutable state of a serialization in progress. -/
 structure St where
@@ -141,66 +211,57 @@ def writeAccount (cfg : SerializeCfg) (s : St) (i : Nat) (data : ByteArray) (isL
         { s with regionStart := s.regionStart + (bpfAlignOfU128 - alignPad) }
     (s, some metaIdx)
 
-/-- Shared driver for both ABIs. -/
-def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
+/-- The serializer compares the transaction-account index as a wire byte.
+Resolving a fresh account below still uses its full index. -/
+def indexByte (a : InstrAccount) : Fin 256 := Fin.ofNat 256 a.indexInTxn
+
+/-- The first earlier instruction position referring to the same index byte.
+`none` means this position gets a full account record. -/
+def duplicateOf (accounts : Array InstrAccount) (pos : Nat) (a : InstrAccount) : Option Nat :=
+  (accounts.toList.take pos).findIdx? fun earlier => indexByte earlier == indexByte a
+
+/-- Write account records and the instruction trailer for either ABI. -/
+def writeParameters (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) (programKey : Pubkey) :
     Except InstrError Serialized := do
   let n := instr.accounts.size
-  if n > maxInstrAccounts then throw .maxAccountsExceeded
-  let some programKey := t.programKey? instr | throw .unsupportedProgramId
   let mut s : St := {}
   let mut metas : Array AccMeta := Array.replicate n {}
   let mut preLens : Array Nat := Array.replicate n 0
-  -- First instruction account referring to each transaction account.
-  let mut firstSeen : Array (Option Nat) := Array.replicate 256 none
   s := s.push (u64le n)
   for i in [0:n] do
-    let ia := instr.accounts[i]!
-    let key := ia.indexInTxn % 256
-    match firstSeen[key]! with
+    let ia := instr.accounts.getD i default
+    match duplicateOf instr.accounts i ia with
     | some first =>
       -- Duplicate: the index of the first occurrence.
       if v0 then s := s.push (ByteArray.mk #[UInt8.ofNat first])
-      else s := s.push ((ByteArray.mk #[UInt8.ofNat first]) ++ zeros 7)
-      metas := metas.set! i metas[first]!
+      else s := s.push ((ByteArray.mk #[UInt8.ofNat first]) ++ zeros (AlignedRecord.duplicateSize - 1))
+      metas := metas.set! i (metas.getD first default)
     | none =>
-      firstSeen := firstSeen.set! key (some i)
       let some acc := t.accounts[ia.indexInTxn]? | throw .notEnoughAccountKeys
       let some k := t.keys[ia.indexInTxn]? | throw .notEnoughAccountKeys
       let canChange := (t.canDataBeChanged instr i).isOk
       let mut m : AccMeta := { originalDataLen := acc.data.size }
       preLens := preLens.set! i acc.data.size
-      let flag (b : Bool) : ByteArray := ByteArray.mk #[if b then 1 else 0]
+      -- SIMD-0267: both ABIs serialize rent_epoch as u64::MAX,
+      -- regardless of the account's historical rent epoch.
+      let base := s.vaddr
       if v0 then
-        s := s.push (ByteArray.mk #[0xff])
-        s := s.push (flag ia.isSigner)
-        s := s.push (flag ia.isWritable)
-        m := { m with vmKeyAddr := s.vaddr }
-        s := s.push k.bytes
-        m := { m with vmLamportsAddr := s.vaddr }
-        s := s.push (u64le acc.lamports)
-        s := s.push (u64le acc.data.size)
-        m := { m with vmDataAddr := s.vaddr }
+        s := s.push (UnalignedRecord.header ia.isSigner ia.isWritable k acc.lamports acc.data.size)
+        m := { m with vmKeyAddr := base + UnalignedRecord.keyOff
+                      vmLamportsAddr := base + UnalignedRecord.lamportsOff
+                      vmDataAddr := base + UnalignedRecord.dataOff }
         let (s', ridx) := writeAccount cfg s i acc.data true canChange
         s := s'
         m := { m with regionIdx := ridx, vmOwnerAddr := s.vaddr }
-        s := s.push acc.owner.bytes
-        s := s.push (flag acc.executable)
-        s := s.push (u64le (2 ^ 64 - 1))
+        s := s.push (UnalignedRecord.trailer acc.owner acc.executable (2 ^ 64 - 1))
       else
-        m := { m with vmAddr := s.vaddr }
-        s := s.push (ByteArray.mk #[0xff])
-        s := s.push (flag ia.isSigner)
-        s := s.push (flag ia.isWritable)
-        s := s.push (flag acc.executable)
-        s := s.push (zeros 4)
-        m := { m with vmKeyAddr := s.vaddr }
-        s := s.push k.bytes
-        m := { m with vmOwnerAddr := s.vaddr }
-        s := s.push acc.owner.bytes
-        m := { m with vmLamportsAddr := s.vaddr }
-        s := s.push (u64le acc.lamports)
-        s := s.push (u64le acc.data.size)
-        m := { m with vmDataAddr := s.vaddr }
+        s := s.push (AlignedRecord.header ia.isSigner ia.isWritable acc.executable k acc.owner
+          acc.lamports acc.data.size)
+        m := { m with vmAddr := base
+                      vmKeyAddr := base + AlignedRecord.keyOff
+                      vmOwnerAddr := base + AlignedRecord.ownerOff
+                      vmLamportsAddr := base + AlignedRecord.lamportsOff
+                      vmDataAddr := base + AlignedRecord.dataOff }
         let (s', ridx) := writeAccount cfg s i acc.data false canChange
         s := s'
         m := { m with regionIdx := ridx }
@@ -210,14 +271,23 @@ def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
   let instrDataAddr := s.vaddr
   s := s.push instr.data
   s := s.push programKey.bytes
+  -- SIMD-0449: ABIv1 alone appends a pointer for each account position,
+  -- including duplicates, after the program ID.
   if !v0 && cfg.directAccountPointers then
     let cur := s.vaddr
     s := s.push (zeros (alignUp cur bpfAlignOfU128 - cur))
     for i in [0:n] do
-      s := s.push (u64le metas[i]!.vmAddr)
+      s := s.push (u64le (metas.getD i default).vmAddr)
   let lastSz := s.buf.size - s.regionStart
   s := s.pushRegion s.regionStart lastSz lastSz true none false
   return { buffer := s.buf, regions := s.regions, metas, preLens, instrDataAddr }
+
+/-- Check the instruction before writing its ABI image. -/
+def run (cfg : SerializeCfg) (t : TxnCtx) (instr : InstrInfo) (v0 : Bool) :
+    Except InstrError Serialized := do
+  if instr.accounts.size > maxInstrAccounts then throw .maxAccountsExceeded
+  let some programKey := t.programKey? instr | throw .unsupportedProgramId
+  writeParameters cfg t instr v0 programKey
 
 end Serialize
 

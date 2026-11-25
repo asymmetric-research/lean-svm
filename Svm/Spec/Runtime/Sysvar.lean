@@ -1,5 +1,7 @@
 import Svm.Spec.Runtime.Ids
-import Svm.Spec.Sbpf.Memory
+import Svm.Spec.Runtime.SysvarTypes
+import Svm.Spec.Runtime.EpochRewardsSysvar
+import Svm.Spec.EpochSchedule
 
 /-!
 # Sysvar cache
@@ -11,65 +13,81 @@ Agave: `program-runtime/src/sysvar_cache.rs`.
 Programs see a sysvar only through this cache.  An account at a sysvar
 address enters the cache if it has lamports; its data is truncated to the
 sysvar's maximum serialized size and must pass a structural check, else
-the sysvar counts as absent.
+the sysvar counts as absent.  `sol_get_sysvar` serves the truncated data,
+which is the encoding of the decoded value (`SysvarCache.byId_eq`).
 -/
 
 namespace Svm
 
-/-- Raw (bincode) contents of the cached sysvars; `none` = absent or
-invalid. -/
+/-- A sysvar decoded from the start of its account, and the bytes it was
+decoded from: what `sol_get_sysvar` serves. -/
+structure Restored (α : Type) where
+  value : α
+  data : ByteArray
+
+/-- The sysvar `decode` reads from the first `size` bytes of `data`. -/
+def Restored.of (decode : ByteArray → Option α) (size : Nat) (data : ByteArray) : Option (Restored α) :=
+  let d := data.extract 0 size
+  (decode d).map (⟨·, d⟩)
+
+/-- Restored sysvars; `none` means absent or invalid. -/
 structure SysvarCache where
-  clock : Option ByteArray := none
-  epochSchedule : Option ByteArray := none
-  epochRewards : Option ByteArray := none
-  rent : Option ByteArray := none
-  slotHashes : Option ByteArray := none
-  stakeHistory : Option ByteArray := none
-  lastRestartSlot : Option ByteArray := none
-  recentBlockhashes : Option ByteArray := none
+  clockEntry : Option (Restored ClockSysvar) := none
+  epochScheduleEntry : Option (Restored EpochSchedule) := none
+  epochRewardsEntry : Option (Restored EpochRewardsSysvar) := none
+  rentEntry : Option (Restored RentSysvar) := none
+  slotHashesEntry : Option (Restored SlotHashesSysvar) := none
+  stakeHistoryEntry : Option (Restored StakeHistory) := none
+  lastRestartSlotEntry : Option (Restored LastRestartSlot) := none
+  recentBlockhashesEntry : Option (Restored RecentBlockhashes) := none
 
 namespace SysvarCache
 
-def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
+/-! The values programs read. -/
 
-def validClock (d : ByteArray) : Bool := d.size ≥ 40
-def validRent (d : ByteArray) : Bool := d.size ≥ 17
-def validLastRestartSlot (d : ByteArray) : Bool := d.size ≥ 8
-def validEpochSchedule (d : ByteArray) : Bool := d.size ≥ 33 && (d.get! 16).toNat ≤ 1
-def validEpochRewards (d : ByteArray) : Bool := d.size ≥ 81 && (d.get! 80).toNat ≤ 1
-
-def validRecentBlockhashes (d : ByteArray) : Bool :=
-  d.size ≥ 8 && (let len := u64At d 0; len * 40 < 2 ^ 64 && d.size - 8 ≥ len * 40)
-
-def validSlotHashes (d : ByteArray) : Bool :=
-  d.size ≥ 8 && (let cnt := u64At d 0; cnt ≤ 512 && d.size ≥ 8 + cnt * 40)
-
-def validStakeHistory (d : ByteArray) : Bool :=
-  d.size ≥ 8 && (let len := u64At d 0; len * 32 + 8 < 2 ^ 64 && d.size ≥ len * 32 + 8)
-
-def check (valid : ByteArray → Bool) (max : Nat) (data : ByteArray) : Option ByteArray :=
-  let d := data.extract 0 max
-  if valid d then some d else none
+def clock (c : SysvarCache) : Option ClockSysvar := c.clockEntry.map (·.value)
+def epochSchedule (c : SysvarCache) : Option EpochSchedule := c.epochScheduleEntry.map (·.value)
+def epochRewards (c : SysvarCache) : Option EpochRewardsSysvar := c.epochRewardsEntry.map (·.value)
+def rent (c : SysvarCache) : Option RentSysvar := c.rentEntry.map (·.value)
+def slotHashes (c : SysvarCache) : Option SlotHashesSysvar := c.slotHashesEntry.map (·.value)
+def stakeHistory (c : SysvarCache) : Option StakeHistory := c.stakeHistoryEntry.map (·.value)
+def lastRestartSlot (c : SysvarCache) : Option LastRestartSlot := c.lastRestartSlotEntry.map (·.value)
+def recentBlockhashes (c : SysvarCache) : Option RecentBlockhashes := c.recentBlockhashesEntry.map (·.value)
 
 /-- Firedancer `fd_sysvar_cache_restore_one`. -/
 def restoreOne (c : SysvarCache) (addr : Pubkey) (lamports : Nat) (data : ByteArray) :
     SysvarCache :=
   if lamports = 0 then c
-  else if addr = Pubkey.sysvarClock then { c with clock := check validClock 40 data }
-  else if addr = Pubkey.sysvarEpochRewards then
-    { c with epochRewards := check validEpochRewards 81 data }
+  else if addr = Pubkey.sysvarClock then
+    { c with clockEntry := Restored.of ClockSysvar.decode ClockSysvar.byteSize data }
   else if addr = Pubkey.sysvarEpochSchedule then
-    { c with epochSchedule := check validEpochSchedule 33 data }
-  else if addr = Pubkey.sysvarLastRestartSlot then
-    { c with lastRestartSlot := check validLastRestartSlot 8 data }
-  else if addr = Pubkey.sysvarRecentBlockhashes then
-    { c with recentBlockhashes := check validRecentBlockhashes 6008 data }
-  else if addr = Pubkey.sysvarRent then { c with rent := check validRent 17 data }
+    { c with epochScheduleEntry := Restored.of EpochSchedule.decode EpochSchedule.byteSize data }
+  else if addr = Pubkey.sysvarEpochRewards then
+    { c with epochRewardsEntry := Restored.of EpochRewardsSysvar.decode EpochRewardsSysvar.byteSize data }
+  else if addr = Pubkey.sysvarRent then
+    { c with rentEntry := Restored.of RentSysvar.decode RentSysvar.byteSize data }
   else if addr = Pubkey.sysvarSlotHashes then
-    { c with slotHashes := check validSlotHashes 20488 data }
+    { c with slotHashesEntry := Restored.of SlotHashesSysvar.decode SlotHashesSysvar.byteSize data }
   else if addr = Pubkey.sysvarStakeHistory then
-    { c with stakeHistory := check validStakeHistory 16392 data }
+    { c with stakeHistoryEntry := Restored.of StakeHistory.decode StakeHistory.byteSize data }
+  else if addr = Pubkey.sysvarLastRestartSlot then
+    { c with lastRestartSlotEntry := Restored.of LastRestartSlot.decode LastRestartSlot.byteSize data }
+  else if addr = Pubkey.sysvarRecentBlockhashes then
+    { c with recentBlockhashesEntry := Restored.of RecentBlockhashes.decode RecentBlockhashes.byteSize data }
   else c
+
+/-- The sysvar with the 32-byte id `id`, if the runtime has it (the
+sysvars `sol_get_sysvar` serves): the bytes it was restored from, which are
+its encoding. -/
+def byId (sv : SysvarCache) (id : ByteArray) : Option ByteArray :=
+  if id = Pubkey.sysvarClock.bytes then sv.clockEntry.map (·.data)
+  else if id = Pubkey.sysvarEpochSchedule.bytes then sv.epochScheduleEntry.map (·.data)
+  else if id = Pubkey.sysvarEpochRewards.bytes then sv.epochRewardsEntry.map (·.data)
+  else if id = Pubkey.sysvarRent.bytes then sv.rentEntry.map (·.data)
+  else if id = Pubkey.sysvarSlotHashes.bytes then sv.slotHashesEntry.map (·.data)
+  else if id = Pubkey.sysvarStakeHistory.bytes then sv.stakeHistoryEntry.map (·.data)
+  else if id = Pubkey.sysvarLastRestartSlot.bytes then sv.lastRestartSlotEntry.map (·.data)
+  else none
 
 end SysvarCache
 end Svm

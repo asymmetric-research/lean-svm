@@ -1,0 +1,20 @@
+--- a/Svm/Spec/EpochRewards.lean
++++ b/Svm/Spec/EpochRewards.lean
+@@ -64,13 +64,12 @@
+ structure Weights where
+-  buckets : Array (List (ByteArray × Nat)) := Array.replicate 256 []
++  pairs : List (ByteArray × Nat) := []
+
+ namespace Weights
+ def get? (weights : Weights) (key : ByteArray) : Option Nat :=
+-  ((weights.buckets[(key.get! 0).toNat]!).find? (·.1 == key)).map Prod.snd
++  (weights.pairs.find? (·.1 == key)).map Prod.snd
+ def contains (weights : Weights) (key : ByteArray) := (weights.get? key).isSome
+ def getD (weights : Weights) (key : ByteArray) (fallback : Nat) := (weights.get? key).getD fallback
+ def insert (weights : Weights) (key : ByteArray) (value : Nat) : Weights :=
+-  let bucket := (key.get! 0).toNat
+-  ⟨weights.buckets.modify bucket fun entries => (key, value) :: entries.filter (·.1 != key)⟩
+-def entries (weights : Weights) := weights.buckets.toList.flatten
++  ⟨(key, value) :: weights.pairs.filter (·.1 != key)⟩
++def entries (weights : Weights) := weights.pairs.mergeSort fun left right => left.1.get! 0 ≤ right.1.get! 0
+ end Weights

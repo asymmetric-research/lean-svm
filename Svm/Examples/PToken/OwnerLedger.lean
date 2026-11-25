@@ -103,12 +103,12 @@ theorem execute_conserves (call : OwnerTransfer t instr) (invoke : Invoker) (env
     (signed : call.authority.arg.isSigner = true) (positive : call.amount ≠ 0) (enough : call.amount ≤ call.sourceBalance)
     (cap : Ledger.total call.program call.mint t.accounts < 2^64) :
     let result := bpfExecute invoke env t instr cu rp false
-    result.result = .ok () ∧ result.cu = cu-heapCost env.heapSize-76 ∧ result.unmodelled = none ∧
+    result.result = .ok () ∧ result.cu = cu-heapCost env.heapSize-76 ∧
       ∀ mint, Ledger.total call.program mint result.txn.accounts = Ledger.total call.program mint t.accounts := by
   obtain ⟨_, _, inv⟩ := call.supply_of_total cap
-  obtain ⟨ok, cost, modelled, _, _, serialized, effect⟩ :=
+  obtain ⟨ok, cost, _, _, serialized, effect⟩ :=
     call.execute invoke env rp cu flat code heap fuel budget signed positive enough inv
-  exact ⟨ok, cost, modelled, effect.totals serialized⟩
+  exact ⟨ok, cost, effect.totals serialized⟩
 
 end OwnerTransfer
 end Svm.Examples.PToken

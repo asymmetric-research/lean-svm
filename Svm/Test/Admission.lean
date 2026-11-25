@@ -1,0 +1,70 @@
+import Svm.Spec.Txn.Execute
+
+namespace Svm.Test.Admission
+
+private def bank : Bank :=
+  { features := .ofList [], slot := 1, sysvars := { rentEntry := some ⟨{}, RentSysvar.encode {}⟩ }
+    epochStakes := .unavailable, blockhashQueue := #[], account := fun _ => none }
+
+private def request (data : ByteArray) (duplicate : Bool) : Txn :=
+  let payer : Pubkey := ⟨⟨Array.replicate 32 7⟩, rfl⟩
+  let keys := #[payer, Pubkey.computeBudgetProgram]
+  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
+    staticKeys := if duplicate then keys.push payer else keys
+    recentBlockhash := ⟨Array.replicate 32 0⟩, instrs := #[⟨1, #[], data⟩] }
+
+private def checkNonceVersions : IO Unit := do
+  let authority := Pubkey.voteProgram
+  let old := Bytes.le 32 17
+  let recent := Bytes.le 32 23
+  let b := { bank with blockhashQueue := #[(recent, 5000)] }
+  let account (version : Nat) : Account :=
+    { emptyAccount with lamports := 1, data := (System.NonceState.encode ⟨version, some (authority, old, 7)⟩).push 99 }
+  let keys := #[authority, Pubkey.stakeProgram, Pubkey.systemProgram]
+  let tx := { request .empty false with
+    staticKeys := keys, recentBlockhash := old
+    instrs := #[⟨2, #[1, 0], System.Instruction.advanceNonceAccount.encode⟩] }
+  let use := fun version => nonceUse b tx keys #[true, true, false] #[emptyAccount, account version, emptyAccount]
+  if (use 0).isSome then throw (IO.userError "accepted a legacy nonce")
+  let some n := use 1 | throw (IO.userError "current nonce with trailing bytes rejected")
+  let expected := System.NonceState.encode ⟨1, some (authority, System.durableNonce recent, 5000)⟩
+  unless n.index == 1 && n.advancedData == expected.push 99 do throw (IO.userError "incorrect advanced nonce")
+
+private def checkLoadMeter : IO Unit := do
+  let key (i : UInt8) : Pubkey := ⟨⟨Array.replicate 32 i⟩, rfl⟩
+  let pd := key 5
+  let program := { emptyAccount with
+    lamports := 1, owner := Pubkey.bpfLoaderUpgradeable, data := LoaderState.encode (.program pd) }
+  let keys := #[key 1, key 2, Pubkey.sysvarInstructions, key 3, key 4]
+  let b := { bank with
+    features := .ofList [.enable_tx_v1, .loaderv3_programdata_size_floor, .define_ltds_fee_only_semantics]
+    blockhashQueue := #[(Bytes.zeros 32, 5000)]
+    account := fun k => if k == key 1 then some { emptyAccount with lamports := 10000 }
+                        else if k == key 2 || k == key 3 then some program else none }
+  let load := fun (data : ByteArray) (limit : Nat) => executeTxn b
+    { request .empty false with
+      version := .v1, staticKeys := keys, instrs := #[⟨4, #[], data⟩, ⟨4, #[], .empty⟩]
+      v1.loadedAccountsDataSizeLimit := some limit }
+  -- Payer (64), two programs (100 each), one shared absent ProgramData (109).
+  let .ok { stage := .feesOnly, loadedAccountsDataSize := 373, error := some .programAccountNotFound, .. } :=
+    load .empty 373 | throw (IO.userError "shared ProgramData charge or exact limit")
+  let .ok { stage := .feesOnly, loadedAccountsDataSize := 372, error := some .maxLoadedAccountsDataSizeExceeded, .. } :=
+    load .empty 372 | throw (IO.userError "program check ran before the meter")
+  -- Offset overflow at the sysvar occurs before the second program's 100 bytes.
+  let .ok { stage := .feesOnly, loadedAccountsDataSize := 273, error := some .maxLoadedAccountsDataSizeExceeded, .. } :=
+    load (Bytes.zeros 65536) 373 | throw (IO.userError "lost partial size at instructions sysvar")
+
+def run : IO Unit := do
+  checkNonceVersions
+  checkLoadMeter
+  -- The same duplicate key competes with an error on either side of account checks.
+  let truncated : ByteArray := ⟨#[1]⟩             -- RequestHeapFrame without its u32
+  let badSize : ByteArray := ⟨#[1, 0, 4, 0, 0]⟩  -- well-formed request for only 1 KiB
+  let .error { stage := .rejected, error := some (.instructionError 0 .invalidInstructionData), .. } :=
+      admitTxn bank (request truncated true) | throw (IO.userError "malformed instruction must beat duplicate key")
+  let .error { stage := .rejected, error := some .accountLoadedTwice, .. } :=
+      admitTxn bank (request badSize true) | throw (IO.userError "duplicate key must beat invalid heap size")
+  let .error { stage := .rejected, error := some (.instructionError 0 .invalidInstructionData), .. } :=
+      admitTxn bank (request badSize false) | throw (IO.userError "invalid heap size must beat stale blockhash")
+
+end Svm.Test.Admission

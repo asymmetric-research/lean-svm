@@ -1,5 +1,5 @@
-import Std.Data.HashMap
-import Svm.Harness.TxnTest
+import Svm.Harness.BlockCapture
+import Svm.Conformance.Observable
 
 /-!
 # `block` fixtures
@@ -8,10 +8,8 @@ Executes one block the way Firedancer's harness does
 (`fd_solfuzz_pb_block_run`, `src/flamenco/runtime/tests/fd_block_harness.c`)
 and compares the bank hash and the capitalization.
 
-Compared: the bank hash, the capitalization, the block cost and the leader
-schedule.  Not compared yet: the stake delegations.  Fixtures that need something the block model lacks (a new
-epoch, partitioned rewards in progress, a fee reward without a known
-leader) are skipped as unmodelled.
+Compared: the bank hash, capitalization, block cost, leader schedule and
+post-state of the reported stake delegations.
 -/
 
 namespace Svm.Harness.BlockTest
@@ -28,92 +26,8 @@ structure Run where
   /-- Addresses of the fixture's accounts. -/
   keys : Array Pubkey
   leaderStakes : Array VoteStake
-  epochSchedule : ByteArray
   /-- What the probe reported, transaction by transaction. -/
   trace : Array String := #[]
-
-/-- A block context, parsed: the bank before the slot and the block. -/
-structure Setup where
-  bank : SlotBank
-  programs : Exec.ProgramCache
-  txns : Array Txn
-  /-- First signature of each transaction. -/
-  sigs : Array ByteArray
-  /-- The block hash. -/
-  poh : ByteArray
-  keys : Array Pubkey
-  leaderStakes : Array VoteStake
-  epochSchedule : ByteArray
-  /-- The accounts the context supplies. -/
-  accounts : Std.HashMap ByteArray Account := {}
-  features : FeatureSet
-
-/-- Execute a block context.  `ownParent`: the harness makes the bank its
-own parent, so lookup tables are read as the previous transaction left
-them; a real block reads them as of the end of the parent slot.  `footer`: the block footer, if the block has one. -/
-def setupCtx (input : Pb.Msg) (ownParent : Bool := true)
-    (readTxns : Array Pb.Msg → Except String (Array Txn) := (·.mapM TxnTest.parseTxn)) :
-    Except String Setup := do
-  let some bankm := input.sub 6 | throw "bad bank"
-  let some fmsg := bankm.sub 16 | throw "bad features"
-  let features ← parseFeatures fmsg
-  if !features.meetsBaseline then
-    throw s!"baseline: fixture disables {repr features.baselineViolations}, active on mainnet"
-  let some acctMsgs := input.subs 2 | throw "bad accounts"
-  let accts ← acctMsgs.mapM parseAcct
-  let table : Std.HashMap ByteArray Account := accts.foldr (init := {}) fun a t =>
-    if a.lamports = 0 then t.erase a.address.bytes else
-      t.insert a.address.bytes { lamports := a.lamports, data := a.data.getD ByteArray.empty
-                                 owner := a.owner, executable := a.executable }
-  let store (k : Pubkey) : Option Account := table[k.bytes]?
-  let some rent := (store Pubkey.sysvarRent).map (·.data) | throw "fixture lacks rent"
-  let some epochSchedule := (store Pubkey.sysvarEpochSchedule).map (·.data)
-    | throw "fixture lacks an epoch schedule"
-  let some queue := bankm.subs 1 | throw "bad blockhash queue"
-  let some frg := bankm.sub 3 | throw "bad fee rate governor"
-  let some txms := input.subs 1 | throw "bad txns"
-  let txns ← readTxns txms
-  -- The stakes of two epochs ago; only V4 vote states carry a collector
-  -- and a block revenue commission.
-  let some t2 := bankm.subs 18 | throw "bad epoch stakes"
-  let leaderStakes ← t2.mapM fun v => do
-    let some vote := Pubkey.ofBytes? (v.bytes 1) | throw "bad vote address"
-    let some node := Pubkey.ofBytes? (v.bytes 2) | throw "bad node address"
-    let v4 := v.nat 6 == 2
-    let collector := if v4 then (Pubkey.ofBytes? (v.bytes 8)).getD node else node
-    pure ({ vote, node, stake := v.nat 3, blockRevenueCollector := collector
-            blockRevenueCommissionBps := if v4 then v.nat 9 % 65536 else 10000 } : VoteStake)
-  let programs := Exec.ProgramCache.build features (table.fold (fun acc _ a => acc.push a) #[])
-  let bank : SlotBank :=
-    { features, slot := bankm.nat 4, parentSlot := bankm.nat 5
-      account := store, parentAccount := store, rent, epochSchedule
-      -- The fixture harness starts with 400 ms limits and the supplied
-      -- genesis duration; feature reductions replace both when effective.
-      slotParamsDefault := { nsPerSlot := loadLE (bankm.bytes 7) 0 16 }
-      blockhashQueue := queue.map fun e => (e.bytes 1, e.nat 2)
-      feeRateGovernor :=
-        { targetLamportsPerSignature := frg.nat 1, targetSignaturesPerSlot := frg.nat 2
-          minLamportsPerSignature := frg.nat 3, maxLamportsPerSignature := frg.nat 4
-          burnPercent := frg.nat 5 }
-      lamportsPerSignature := bankm.nat 2
-      capitalization := bankm.nat 6
-      lthash := bankm.bytes 12
-      parentBankHash := bankm.bytes 11
-      parentSignatureCount := bankm.nat 13
-      leaderStakes
-      -- A dumped block does not carry the hard forks; the last restart slot
-      -- the parent stored stands in for them.
-      hardForks := if ownParent then [] else
-        ((store Pubkey.sysvarLastRestartSlot).filter (·.data.size = 8)).toList.map (loadLE ·.data 0 8) }
-  if bank.lthash.size ≠ LtHash.size || bank.parentBankHash.size ≠ 32 then throw "bad parent hashes"
-  if bank.slot = 0 then throw "unmodelled: genesis slot"
-  if bank.epoch ≠ bank.parentEpoch then throw "unmodelled: new epoch"
-  if EpochSchedule.epochOf epochSchedule (bank.slot + 1) ≠ bank.epoch then
-    throw "unmodelled: feature activation before a new epoch"
-  if ((store Pubkey.sysvarEpochRewards).map fun a => a.data.size ≥ 81 && a.data.get! 80 == 1) == some true then
-    throw "unmodelled: partitioned epoch rewards"
-  return { bank, programs, txns, sigs := txms.map fun m => (m.bytesAll 4).getD 0 .empty, poh := bankm.bytes 10
-           keys := accts.map (·.address), leaderStakes, epochSchedule, accounts := table, features }
 
 /-- What can be checked of one transaction from its outcome alone: that the
 model included it, and the conditions `commit_conserves` assumes
@@ -130,32 +44,44 @@ def outcomeTrace (i : Nat) (r : TxnOutcome) : Array String := Id.run do
       tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {r.keys.size} keys"
   return tr
 
-/-- Execute the block of `setup` on `bank` (the bank of `setup`, or one that
-continues an earlier block) step by step, with checks between the
-transactions.  The block fixtures need it (`ownParent`), and so does the
-per-transaction `probe`; a dumped mainnet block runs through `runSpec`. -/
-def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool := true)
-    (footer : Option Footer := none)
+/-- Which accounts address lookup tables see during step-by-step execution. -/
+inductive LookupTableView where
+  | currentTransaction | parentSlot
+
+def LookupTableView.txnBank (view : LookupTableView) (b : SlotBank) (sysvars : SysvarCache) : Bank :=
+  match view with
+  | .currentTransaction => { Exec.bankWith b sysvars with parentAccount := b.account }
+  | .parentSlot => Exec.bankWith b sysvars
+
+private def finalizeRuntime (bank : SlotBank) (poh : ByteArray) (results : List TxnOutcome) :
+    BlockResult BlockOutcome := do
+  let some (bank, bankHash) := bank.finalize poh | throw (.failed .finalize)
+  return { bank, bankHash, results }
+
+/-- Firedancer's block fixture calls the runtime's prepare, execute and finalize
+functions directly. The fixture format has no ledger footer. -/
+def executeRuntimeFixture (programs : Exec.ProgramCache) (bank : SlotBank)
+    (txns : List Txn) (poh : ByteArray) : BlockResult BlockOutcome := do
+  let bank ← bank.prepareBlock
+  let (bank, results) ← Exec.blockTxns programs bank txns
+  finalizeRuntime bank poh results
+
+/-- Run the instrumented transaction fold shared by fixtures and mainnet replay. -/
+private def runTraced (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : LookupTableView)
+    (afterTxns : SlotBank → BlockResult SlotBank)
     (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
-    Except (String ⊕ BlockError) Run := do
-  let { txns, sigs, poh, keys, leaderStakes, epochSchedule, .. } := setup
-  -- The harness makes the bank its own parent, so lookup tables are read as
-  -- the previous transaction left them, not as of the end of the parent
-  -- slot.  The block is therefore run step by step here
-  -- (`executeBlock` composes the same steps with a fixed parent state).
-  let some prepared := bank.prepare
-    | throw (.inr .prepare)
-  let base := prepared.account
-  let (b, results, trace, _) ← (txns.zipIdx).foldlM
-      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Stored.empty))
-      fun (b, rs, tr, over) (tx, i) => do
-    let tr := tr ++ probe i (sigs.getD i ByteArray.empty) b
-    let r := Exec.executeTxn setup.programs (if ownParent then { b.toBank with parentAccount := b.account } else b.toBank) tx
+    Except (String ⊕ Halt BlockError) Run := do
+  let prepared ← bank.prepareBlock.mapError Sum.inr
+  let programs := setup.programs.forFeatures prepared.features
+  let (b, results, trace, _) ← setup.txns.zipIdx.foldlM
+      (init := (prepared, (#[] : Array TxnOutcome), (#[] : Array String), Exec.SysvarMemo.empty))
+      fun (b, rs, tr, sysvars) (tx, i) => do
+    let tr := tr ++ probe i (setup.sigs.getD i ByteArray.empty) b
+    let sysvars := sysvars.refresh b
+    let r ← (Exec.executeTxn programs (view.txnBank b sysvars.cache) tx).mapError (Sum.inr ∘ Halt.gap)
     let tr := tr ++ outcomeTrace i r
     let bPrev := b
-    if let some gap := r.unmodelled then throw (.inl s!"unmodelled: {gap}")
-    let next ← (b.commit tx r).mapError Sum.inr
-    let (over, b) := over.rebase base next r.keys
+    let b ← (b.commit tx r).mapError (Sum.inr ∘ Halt.failed)
     -- Lamports are conserved by every included transaction
     -- (`Svm/Proof/Conservation.lean`).
     let tr :=
@@ -171,43 +97,40 @@ def runBank (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (ownParent : Bool :
           tr.push s!"txn {i}: its durable nonce is still usable after the transaction"
         else tr
       | none => tr
-    return (b, rs.push r, tr, over)
-  let b ← match footer with
-    | none => pure b
-    | some f => match Alpenglow.apply b f with
-      | .error gap => throw (.inl s!"unmodelled: {gap}")
-      | .ok none => throw (.inr .footer)
-      | .ok (some b) => pure b
-  let some (b, bankHash) := b.finalize poh
-    | throw (.inr .finalize)
-  return { out, o := { bank := b, bankHash, results := results.toList }
-           keys, leaderStakes, epochSchedule, trace }
+    return (b, rs.push r, tr, sysvars)
+  let b ← (afterTxns b).mapError Sum.inr
+  let o ← (finalizeRuntime b setup.poh results.toList).mapError Sum.inr
+  return { out, o, keys := setup.captured.keys, leaderStakes := setup.bank.leaderStakes, trace }
 
-def blockError : BlockError → String
-  | .rejected => "invalid block: rejected transaction"
-  | .costLimit => "invalid block: transaction exceeds slot cost limits"
-  | .prepare => "unmodelled: block not executable (malformed sysvars)"
-  | .footer => "unmodelled: block not executable (no clock for the footer)"
-  | .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
+/-- Trace a ledger block, including the same footer checks as direct execution. -/
+def runBank (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (view : LookupTableView)
+    (footer : Option Footer := none)
+    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :=
+  runTraced setup bank out view (·.applyFooter footer) probe
 
-/-- Execute the block with `Exec.executeBlock`, equal to the specification
-by `Exec.executeBlock_eq`. `setup` must not make the bank its own parent
-(`setupCtx` with `ownParent := false`, as for a dumped mainnet block).  Only
-the checks `outcomeTrace` makes are run. -/
-def runSpec (setup : Setup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
+def blockError : Halt BlockError → String
+  | .gap g => s!"unmodelled: {g}"
+  | .failed .rejected => "invalid block: rejected transaction"
+  | .failed .costLimit => "invalid block: transaction exceeds slot cost limits"
+  | .failed .prepare => "unmodelled: block not executable (malformed sysvars)"
+  | .failed .missingFooter => "invalid block: missing Alpenglow footer"
+  | .failed .invalidRewardCertificate => "invalid block: invalid footer reward certificate"
+  | .failed .finalize => "unmodelled: block not executable (malformed sysvars or fee reward without leader)"
+
+def fromOutcome (setup : BlockSetup) (out : Pb.Msg) (o : BlockOutcome) : Except String Run := do
+  let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
+  return { out, o, keys := setup.captured.keys, leaderStakes := setup.bank.leaderStakes, trace }
+
+/-- Execution-only replay from already parsed transactions. -/
+def runSpec (setup : BlockSetup) (bank : SlotBank) (out : Pb.Msg) (footer : Option Footer := none) :
     Except String Run := do
   let blk : Block := { txns := setup.txns.toList, blockhash := setup.poh, footer }
-  let o ← (Exec.executeBlock setup.programs bank blk).mapError blockError
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
-  let trace := o.results.toArray.zipIdx.foldl (fun tr (r, i) => tr ++ outcomeTrace i r) #[]
-  return { out, o, keys := setup.keys, leaderStakes := setup.leaderStakes
-           epochSchedule := setup.epochSchedule, trace }
+  fromOutcome setup out (← (Exec.executeBlock setup.programs bank blk).mapError blockError)
 
-def runCtx (input out : Pb.Msg) (ownParent : Bool := true) (footer : Option Footer := none)
-    (probe : Nat → ByteArray → SlotBank → Array String := fun _ _ _ => #[]) :
-    Except (String ⊕ BlockError) Run := do
-  let setup ← (setupCtx input ownParent).mapError Sum.inl
-  runBank setup setup.bank out ownParent footer probe
+private def runFixtureCtx (input out : Pb.Msg) : Except (String ⊕ Halt BlockError) Run := do
+  let capture ← (BlockCapture.decode input).mapError Sum.inl
+  let setup ← capture.fixtureSetup.mapError Sum.inl
+  runTraced setup setup.bank out .currentTransaction pure
 
 private def fixture (bytes : ByteArray) : Except String (Pb.Msg × Pb.Msg) := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"
@@ -218,46 +141,41 @@ private def fixture (bytes : ByteArray) : Except String (Pb.Msg × Pb.Msg) := do
 
 def run (bytes : ByteArray) : Except String Run := do
   let (input, out) ← fixture bytes
-  (runCtx input out).mapError (Sum.elim id blockError)
+  (runFixtureCtx input out).mapError (Sum.elim id blockError)
+
+private def checkResult (r : BlockResult BlockOutcome) (out : Pb.Msg) (details : Bool) : Except String (Array String) := do
+  let inspect := r.toBool && !out.bool 1 && details
+  let cost := if inspect then (out.sub 4).map (·.nat 1) else none
+  let schedule := if inspect then out.sub 5 else none
+  let some rows := (if inspect then out.subs 6 else some #[]) | throw "bad stake delegations"
+  let keys ← rows.mapM fun row =>
+    match Pubkey.ofBytes? (row.bytes 1) with | some k => pure k | none => throw "bad stake delegation key"
+  let got ← (Conformance.observeBlock ⟨cost.isSome, keys, schedule.isSome⟩ r).mapError blockError
+  let .committed effects := got | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
+  if out.bool 1 then return #["model accepted a block expected to fail"]
+  let mut errs : Array String := #[]
+  if effects.capitalization ≠ out.nat 2 then
+    errs := errs.push s!"capitalization {effects.capitalization}, expected {out.nat 2}"
+  if effects.bankHash ≠ out.bytes 3 then
+    errs := errs.push s!"bank hash {hex effects.bankHash}, expected {hex (out.bytes 3)}"
+  if effects.cost ≠ cost then errs := errs.push s!"block cost {effects.cost}, expected {cost}"
+  for row in rows, s in effects.stakes do
+    let some s := s | return errs.push s!"missing stake {hex (row.bytes 1)}"
+    if s ≠ ⟨row.bytes 2, row.nat 3, row.nat 4, row.nat 5, row.nat 6, row.nat 7, row.nat 8⟩ then
+      errs := errs.push s!"stake delegation {hex (row.bytes 1)} differs"
+  if let some ls := schedule then
+    let some s := effects.leaders | throw "unmodelled: no leader schedule"
+    if s ≠ ⟨ls.nat 1, ls.nat 2, ls.nat 3, ls.nat 4, ls.nat 5, ls.bytes 6⟩ then
+      errs := errs.push s!"leader schedule differs (hash {hex s.digest}, expected {hex (ls.bytes 6)})"
+  return errs
 
 def check (bytes : ByteArray) : Except String (Array String) := do
   let (input, out) ← fixture bytes
-  let r ← match runCtx input out with
-    | .ok r => pure (some r)
-    | .error (.inr .rejected) | .error (.inr .costLimit) => pure none
-    | .error e => throw (e.elim id blockError)
-  let some { o, leaderStakes, epochSchedule, .. } := r
-    | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
-  let mut errs : Array String := #[]
-  if out.bool 1 then return #["model accepted a block expected to fail"]
-  if o.bank.capitalization ≠ out.nat 2 then
-    errs := errs.push s!"capitalization {o.bank.capitalization}, expected {out.nat 2}"
-  if o.bankHash ≠ out.bytes 3 then
-    errs := errs.push s!"bank hash {hex o.bankHash}, expected {hex (out.bytes 3)}"
-  if let some ct := out.sub 4 then
-    if o.bank.cost.blockCost ≠ ct.nat 1 then
-      errs := errs.push s!"block cost {o.bank.cost.blockCost}, expected {ct.nat 1}"
-  -- The leader schedule of the bank's epoch, as the harness summarizes it:
-  -- the distinct leaders in address order, and each rotation's leader as
-  -- an index into them.
-  if let some ls := out.sub 5 then
-    let epoch := o.bank.epoch
-    let slotCnt := EpochSchedule.slotsIn epochSchedule epoch
-    let some ds := Leaders.draws leaderStakes epoch ((slotCnt + 3) / 4)
-      | throw "unmodelled: no leader schedule"
-    let nodes := ds.map (·.node)
-    let uniq := ((nodes.toList.mergeSort fun a b => !Leaders.keyLt b a).eraseDups).toArray
-    let le (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
-    let mapped := nodes.foldl (init := ByteArray.empty) fun acc k =>
-      acc ++ le 4 ((uniq.findIdx? (· = k)).getD 0)
-    let seed : UInt64 := 0xDEADFACE
-    let h := le 8 (fdHash seed (uniq.foldl (fun acc k => acc ++ k.bytes) ByteArray.empty)).toNat
-      ++ le 8 (fdHash seed mapped).toNat
-    let got := (epoch, EpochSchedule.firstSlotOf epochSchedule epoch, slotCnt, uniq.size, slotCnt)
-    let exp := (ls.nat 1, ls.nat 2, ls.nat 3, ls.nat 4, ls.nat 5)
-    if got ≠ exp then errs := errs.push s!"leader schedule {got}, expected {exp}"
-    if h ≠ ls.bytes 6 then errs := errs.push s!"leader schedule hash {hex h}, expected {hex (ls.bytes 6)}"
-  return errs
+  let r ← match runFixtureCtx input out with
+    | .ok r => pure (.ok r.o)
+    | .error (.inl msg) => throw msg
+    | .error (.inr halt) => pure (.error halt)
+  checkResult r out true
 
 /-- The state a block leaves, for building the next slot's fixture
 (`tools/fd_oracle/gen_chain.py`): the accounts that exist among those the
@@ -283,7 +201,7 @@ def dump (bytes : ByteArray) : Except String ByteArray := do
     ++ u64 g.minLamportsPerSignature ++ u64 g.maxLamportsPerSignature ++ u64 g.burnPercent
     ++ b.blockhashQueue.foldl (fun acc (h, lps) => acc ++ h ++ u64 lps) (u64 b.blockhashQueue.size)
 
-/-- Two blocks in a row through `executeBlocks`: `first` is a block fixture
+/-- Two runtime fixtures in a row: `first` is a block fixture
 and `second` the fixture `gen_chain.py` built on the model's state after
 it.  The second block is executed on the bank the first one left, without
 going through the second fixture's accounts, and compared with what
@@ -296,27 +214,12 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   let some bankm := input.sub 6 | throw "bad bank"
   let some txms := input.subs 1 | throw "bad txns"
   let txns ← txms.mapM TxnTest.parseTxn
-  let blk : Block := { txns := txns.toList, blockhash := bankm.bytes 10 }
   -- `gen_chain.py` dumps the accounts and the bank's fields but not the
   -- status cache, so Firedancer runs the second block with an empty one (and
   -- the generator reuses the first block's transactions in it).
   let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
-  let result := Exec.executeBlocks cache { r.o.bank with processed := [] } r.o.bankHash [(bankm.nat 4, blk)]
-  let os? ← match result with
-    | .error .rejected | .error .costLimit => pure none
-    | .error e => throw (blockError e)
-    | .ok os => pure (some os)
-  let some os := os? | return if out.bool 1 then #[] else #["model rejected a block expected to succeed"]
-  let some o := os.head? | throw "no outcome"
-  if let some gap := o.unmodelled then throw s!"unmodelled: {gap}"
-  if EpochSchedule.epochOf r.epochSchedule (bankm.nat 4 + 1) ≠ o.bank.epoch then
-    throw "unmodelled: feature activation before a new epoch"
-  let mut errs : Array String := #[]
-  if out.bool 1 then return #["model accepted a block expected to fail"]
-  if o.bank.capitalization ≠ out.nat 2 then
-    errs := errs.push s!"capitalization {o.bank.capitalization}, expected {out.nat 2}"
-  if o.bankHash ≠ out.bytes 3 then
-    errs := errs.push s!"bank hash {hex o.bankHash}, expected {hex (out.bytes 3)}"
-  return errs
+  let parent := { r.o.bank with processed := [] }
+  let child := parent.child r.o.bankHash (bankm.nat 4)
+  checkResult (executeRuntimeFixture cache child txns.toList (bankm.bytes 10)) out false
 
 end Svm.Harness.BlockTest

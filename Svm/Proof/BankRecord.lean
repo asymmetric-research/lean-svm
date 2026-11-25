@@ -74,7 +74,7 @@ theorem Admitted.Successful.commit_records {b : SlotBank} {tx : Txn} {o : TxnOut
 the selected BPF image has a bank writeback from that exact program's run. -/
 theorem BpfRun.committed_slots {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : Admitted}
     {ix : CompiledInstr} {key : Pubkey} {rp : ReadyProgram}
-    (ran : executeTxn b.toBank tx = o) (ok : o.error = none) (modeled : o.unmodelled = none)
+    (ran : executeTxn b.toBank tx = .ok o) (ok : o.error = none)
     (admitted : admitTxn b.toBank tx = .ok a) (single : tx.instrs = #[ix])
     (flat : b.features.active .virtual_address_space_adjustments = false) :
     let t := a.instructionContext tx o.feePayerLamports
@@ -90,7 +90,7 @@ theorem BpfRun.committed_slots {b : SlotBank} {tx : Txn} {o : TxnOutcome} {a : A
   intro t env instr program selected
   obtain ⟨a', hadmit, success⟩ := executeTxn_success ran ok
   obtain rfl := Except.ok.inj (hadmit.symm.trans admitted)
-  have top := success.single_ok modeled single
+  have top := success.single_ok single
   obtain ⟨good, accounts⟩ := bpf_of_topLevel_ok (t := t) (env := env) (index := 0) (cu := a'.budget.unitLimit)
     rfl program (show 0 < maxInstructionTraceLength by decide) selected top
   obtain ⟨sr, last, ctx, ret, records⟩ := slots_of_ok (env := env) flat good

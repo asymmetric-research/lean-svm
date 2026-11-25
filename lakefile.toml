@@ -1,6 +1,8 @@
 name = "svm"
 version = "0.1.0"
 defaultTargets = ["SvmSpec", "SvmExec", "SvmProof", "SvmExamples", "SvmHarness", "svm-test"]
+# `lake test`: the self-contained tests in Svm/Test (see TestMain.lean).
+testDriver = "tests"
 
 # Warnings fail the build: deprecated lemmas, unused variables and simp
 # arguments, ambiguous opens.
@@ -8,10 +10,11 @@ defaultTargets = ["SvmSpec", "SvmExec", "SvmProof", "SvmExamples", "SvmHarness",
 warningAsError = true
 
 # Layering (enforced by scripts/check_layers.sh):
-#   Spec      imports nothing outside Svm.Spec
+#   Spec      imports Svm.Spec; AccountStore uses Std's extensional finite map
 #   Proof     imports Spec
 #   Exec      imports Spec and proves its executable refinements
 #   Conformance / Harness may import Exec (testing only, may do IO)
+#   Test      may import anything
 
 [[lean_lib]]
 name = "SvmSpec"
@@ -33,6 +36,12 @@ globs = ["Svm.Examples.+"]
 name = "SvmHarness"
 roots = ["Svm.Conformance", "Svm.Harness"]
 
+# Every module in Svm/Test, including the axiom audits that run as they build.
+[[lean_lib]]
+name = "SvmTest"
+roots = ["Svm.Test"]
+globs = ["Svm.Test.+"]
+
 [[lean_exe]]
 name = "svm-test"
 root = "Main"
@@ -40,3 +49,8 @@ root = "Main"
 [[lean_exe]]
 name = "p-token-check"
 root = "PTokenMain"
+
+[[lean_exe]]
+name = "tests"
+root = "TestMain"
+needs = ["SvmTest"]

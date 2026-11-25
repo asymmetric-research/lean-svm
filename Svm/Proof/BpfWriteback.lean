@@ -1,5 +1,6 @@
 import Svm.Proof.AlignedSlots
 import Svm.Proof.Invocation
+import Svm.Proof.Exec.RegionRun
 
 /-! Recover the actual VM exit and map its output to physical transaction
 accounts. This direction of the executor theorem starts with a successful
@@ -19,7 +20,7 @@ def start (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (rp : ReadyProgram) (
 
 def context (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (sr : Serialized) (deprecated : Bool) : InvokeCtx :=
   { features := env.features, txn := t, instr, isDeprecated := deprecated, sysvars := env.sysvars,
-    accMetas := sr.metas, regions := sr.regions }
+    epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
 
 /-- Entry, exit, and writeback all refer to the same serialization and run. -/
 structure Returned (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)
@@ -31,6 +32,17 @@ structure Returned (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : Inst
   written : deserializeParameters (.ofFeatures env.features) (pullAccounts sr.regions instr ctx.txn last.mem)
     instr deprecated sr.preLens (sr.bufferAfter last.mem.input) =
       (.ok (), (bpfExecute invoke env t instr cu rp deprecated).txn)
+
+/-- In either ABI and every mapping mode, the exit used for writeback has
+no writable account-data mapping without authority in its current context. -/
+theorem Returned.regionsValid {invoke env t instr cu rp deprecated sr last ctx}
+    (ret : Returned invoke env t instr cu rp deprecated sr last ctx) : LiveRegions ctx last.mem := by
+  let s := start env t instr rp sr cu
+  have h := runFuel_regionsValid rp.program env.features rp.program.memCfg invoke (s.cu + 1) s
+    (context env t instr sr deprecated) (serialize_regionsValid ret.serialized)
+  change (run _ _ _ _).RegionsValid at h
+  rw [ret.ran] at h
+  exact h
 
 theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : InstrInfo} {cu : Nat}
     {rp : ReadyProgram} {deprecated : Bool} (ok : (bpfExecute invoke env t instr cu rp deprecated).result = .ok ()) :
@@ -44,6 +56,9 @@ theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : 
     · simp [bpfExecute, serialized, fee, heap] at ok
     cases ran : run rp.program (syscallHandler env.features rp.program.memCfg invoke)
         (start env t instr rp sr cu) (context env t instr sr deprecated) with
+    | gap _ last ctx =>
+      unfold start context at ran
+      simp [bpfExecute, serialized, fee, heap, ran] at ok
     | fault f last ctx =>
       unfold start context at ran
       simp only [bpfExecute, serialized, fee, heap, ite_false, ran, Id.run, pure, bind] at ok
@@ -60,7 +75,7 @@ theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : 
         refine ⟨sr, last, ctx, serialized, ran, zero, ?_⟩
         rw [eq]
         simp only [bpfReturn, status, ne_eq, eq_self, not_true_eq_false, ite_false, Id.run, pure] at ok ⊢
-        exact Prod.ext ok rfl
+        exact Prod.ext (Completion.ofExcept_ok.mp ok) rfl
       · simp [bpfReturn, status] at ok
 
 /-- A successful main-executor call using the flat aligned ABI returns exactly

@@ -88,7 +88,7 @@ def execFast (p : Program) (m : Machine) : Instr → ExecResultF
           | .error f => .fault f m
       else .fault .unsupportedInstruction m
     else if p.isSyscall imm then .syscall imm m.advance
-    else if imm = entrypointHash then
+    else if imm = entrypointKey then
       match pushFrame p m with
       | .ok m' => .next (m'.setPc p.entryPc)
       | .error f => .fault f m
@@ -197,6 +197,7 @@ def runPreparedFuel {σ : Type} (p : Program) (d : Decoded p) (h : SyscallHandle
       match h key s' env with
       | .ok s'' env' => runPreparedFuel p d h fuel { s'' with cu := min s''.cu cu } env'
       | .error f s'' env' => .fault f { s'' with cu := min s''.cu cu } env'
+      | .gap g s'' env' => .gap g { s'' with cu := min s''.cu cu } env'
 
 theorem runPreparedFuel_eq {σ} (p : Program) (d : Decoded p) (h : SyscallHandler σ) (fuel : Nat) :
     runFuel p h fuel = runPreparedFuel p d h fuel := by

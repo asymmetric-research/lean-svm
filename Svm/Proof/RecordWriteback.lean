@@ -147,7 +147,7 @@ theorem fresh_result {cfg : SerializeCfg} (flat : cfg.vasAdjust = false) {instr 
     r = .yield (AlignedInput.nextRecord start pre[i]!, seen.push arg.indexInTxn) ∧
     ∃ b, SlotWrite t last arg.indexInTxn b ∧ RecordResult buf start a b := by
   have bang := getBang_of_getElem? pos
-  simp only [abiV1Step, bang, first, flat, Bool.false_eq_true, Bool.false_and, Bool.not_false,
+  simp only [abiV1Step, getD_default, getD_zero, bang, first, flat, Bool.false_eq_true, Bool.false_and, Bool.not_false,
     ite_false, ite_true] at ran
   let coins := u64At buf (start+72)
   let len := u64At buf (start+80)

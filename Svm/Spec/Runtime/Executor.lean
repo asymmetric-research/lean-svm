@@ -8,6 +8,7 @@ import Svm.Spec.Program.System
 import Svm.Spec.Program.LoaderV3
 import Svm.Spec.Program.Vote
 import Svm.Spec.Program.Precompile
+import Svm.Spec.Program.ZkElGamal
 
 /-!
 # Instruction execution
@@ -29,7 +30,7 @@ structural recursion on the number of stack slots still free
 
 The model is partial: some builtin programs, loader management
 instructions, precompiles and syscalls are not defined yet.  Reaching one
-is reported in `InstrOutcome.unmodelled`, never silently approximated.
+stops execution with a modelling gap, not a protocol fault.
 -/
 
 namespace Svm
@@ -39,12 +40,13 @@ own. -/
 structure ExecEnv where
   features : FeatureSet
   sysvars : SysvarCache
+  epochStakes : EpochStakes
   slot : Nat
   /-- Program-data accounts the transaction loaded for execution
   (Firedancer `txn_out->accounts.executable`). -/
   executables : Array (Pubkey × Account) := #[]
   /-- Requested heap size (compute budget). -/
-  heapSize : Nat := 32 * 1024
+  heapSize : Nat := heapDefault
   /-- Newest entry of the blockhash queue: hash and lamports per signature. -/
   lastBlockhash : ByteArray × Nat := (ByteArray.mk (Array.replicate 32 0), 0)
   /-- Slot of the migration to Alpenglow, once its genesis certificate
@@ -54,9 +56,14 @@ structure ExecEnv where
 /-- `FD_VM_HEAP_MAX`. -/
 def heapMax : Nat := 256 * 1024
 
-/-- Firedancer `calculate_heap_cost`: 8 units per 32 KiB page beyond the
-first. -/
-def heapCost (heapSize : Nat) : Nat := ((heapSize + 32 * 1024 - 1) / (32 * 1024) - 1) * 8
+/-- The heap is charged by the page (`calculate_heap_cost`'s `KIBIBYTE_MUL_PAGES`). -/
+def heapCostPage : Nat := 32 * 1024
+
+/-- `FD_VM_HEAP_COST`: compute units per page. -/
+def heapPageCost : Nat := 8
+
+/-- Firedancer `calculate_heap_cost`: every page beyond the first. -/
+def heapCost (heapSize : Nat) : Nat := ((heapSize + heapCostPage - 1) / heapCostPage - 1) * heapPageCost
 
 /-- Firedancer `program_error_to_instr_error`: a nonzero return value of a
 program. -/
@@ -116,19 +123,20 @@ def syscallHandler (f : FeatureSet) (memCfg : MemCfg) (invoke : Invoker) :
     | none => .error (.syscallError .syscall) s ctx
     | some name =>
       match Sys.byName? invoke name with
-      | none => .error (.syscallError .syscall) s { ctx with unmodelled := some s!"syscall {name}" }
+      | none => .gap (.syscall name) s ctx
       | some sc =>
         let (res, st) := Sys.invoke sc { vm := s, ctx, memCfg }
         match res with
         | .ok () => .ok st.vm st.ctx
-        | .error e => .error (.syscallError e) st.vm st.ctx
+        | .error (.failed e) => .error (.syscallError e) st.vm st.ctx
+        | .error (.gap g) => .gap g st.vm st.ctx
 
 /-- With `virtual_address_space_adjustments`, an access violation inside an
 account's data region becomes an account error (Firedancer `bpf_execute`). -/
 def remapAccessViolation (sr : Serialized) (t : TxnCtx) (instr : InstrInfo)
     (isDeprecated : Bool) (vaddr len : Nat) (store : Bool) : Option InstrError := Id.run do
   for i in [0:instr.accounts.size] do
-    let m := sr.metas[i]!
+    let m := sr.metas.getD i default
     let some ri := m.regionIdx | continue
     let some mreg := sr.regions[ri]? | continue
     let start := inputRegionStart.toNat + mreg.vaddrOffset + mreg.regionSz
@@ -155,7 +163,7 @@ def SerializeCfg.ofFeatures (f : FeatureSet) : SerializeCfg :=
   if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
   let buf := sr.bufferAfter s.mem.input
   let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
-  return { txn := t, cu, result }
+  return { txn := t, cu, result := .ofExcept result }
 
 /-- Firedancer `bpf_execute`: serialize, run the VM, interpret the result and
 deserialize. -/
@@ -179,18 +187,19 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
       heap := ByteArray.mk (Array.replicate env.heapSize 0)
       input := sr.inputRegions t instr
       resizeDelta := t.resizeDelta }
+  -- SIMD-0321: point r2 at the instruction bytes, past their length prefix.
   let r2 := if f.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0
   let s := p.initState cu mem (UInt64.ofNat r2)
   let ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
-      accMetas := sr.metas, regions := sr.regions }
+      epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
   match run p (syscallHandler f p.memCfg invoke) s ctx with
   | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
+  | .gap g s' _ => return { txn := t, cu := s'.cu, result := .gap g }
   | .fault flt s' ctx' =>
     let t := pullAccounts sr.regions instr ctx'.txn s'.mem
-    if let some gap := ctx'.unmodelled then
-      return { txn := t, cu := s'.cu, result := .error .programFailedToComplete, unmodelled := gap }
     let isSyscallErr := match flt with | .syscallError _ => true | _ => false
+    -- SIMD-0182: a VM fault exhausts the meter; a syscall error keeps the actual remainder.
     let cu := if f.active .deplete_cu_meter_on_vm_failure && !isSyscallErr then 0 else s'.cu
     let av : Option (Nat × Nat × Bool) := match flt with
       | .accessViolation v n st => some (v.toNat, n, st)
@@ -249,9 +258,11 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
       match consumeCu cu upgradeableLoaderUnits with
       | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
       | .ok cu =>
-        let lenv : LoaderV3.Env := { features := env.features, sysvars := env.sysvars, invoke }
+        let lenv : LoaderV3.Env := { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke }
         let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
-        return { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
+        return { txn := s.txn, cu := s.cu, result := .ofHost result }
+    -- SIMD-0093 disables Loader v2 management instructions, not execution
+    -- of programs already owned by Loader v2 (the image path below).
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits
       else if programKey = Pubkey.bpfLoaderDeprecated then deprecatedLoaderUnits else 0
     match consumeCu cu cost with
@@ -269,8 +280,10 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
   let unsupported : InstrOutcome := { txn := t, cu, result := .error .unsupportedProgramId }
   match t.programKey? instr, t.accounts[instr.programIdx]? with
   | some key, some prog =>
+    -- SIMD-0159 supersedes the pre-execution timing in SIMD-0152:
+    -- verification fails at this instruction, after admission and fee payment.
     if precompiles.contains key then
-      { txn := t, cu, result := Precompile.execute key t instr.data }
+      { txn := t, cu, result := .ofExcept (Precompile.execute key t instr.data) }
     else
       -- A builtin is named by its own key, a BPF program by its loader.
       let lookup := if prog.owner = Pubkey.nativeLoader then some key
@@ -294,18 +307,18 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
               { sysvars := env.sysvars, lastBlockhash := env.lastBlockhash
                 allowPrefund := env.features.active .create_account_allow_prefund }
             let (res, (t'', _)) := (System.execute senv instr.data).run.run (t', instr)
-            { txn := t'', cu, result := res }
+            { txn := t'', cu, result := .ofExcept res }
         else if k = Pubkey.voteProgram then
           -- Every Firedancer entry point sets the bank's rent from the rent
           -- sysvar.
           let venv : Vote.Env :=
             { features := env.features, sysvars := env.sysvars
-              bankRent := env.sysvars.rent.getD (ByteArray.mk (Array.replicate 17 0))
+              bankRent := env.sysvars.rent.getD {}
               alpenglowMigrated := env.alpenglowMigrationSlot.isSome }
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
-          { txn := s.txn, cu := s.cu, result, unmodelled := s.unmodelled }
+          { txn := s.txn, cu := s.cu, result := .ofHost result }
         else if k = Pubkey.zkElGamalProofProgram then
-          { unsupported with unmodelled := some "zk elgamal proof program" }
+          ZkElGamal.execute env.features t' instr cu
         else unsupported
   | _, _ => unsupported
 

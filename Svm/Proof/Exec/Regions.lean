@@ -68,11 +68,9 @@ derive_inv_for (FixedCtx r i0) regs keccak256
 derive_inv_for (FixedCtx r i0) regs sha512
 derive_inv_for (FixedCtx r i0) regs secp256k1Recover
 derive_inv_for (FixedCtx r i0) regs curveGroup
-derive_inv_for (FixedCtx r i0) regs p256Enabled
-derive_inv_for (FixedCtx r i0) regs p256Result
-derive_inv_for (FixedCtx r i0) regs p256GroupOp
+derive_inv_for (FixedCtx r i0) regs writeCurveResult
+derive_inv_for (FixedCtx r i0) regs readCurveBytes
 derive_inv_for (FixedCtx r i0) regs curveValidatePoint
-derive_inv_for (FixedCtx r i0) regs blsGroupOp
 derive_inv_for (FixedCtx r i0) regs curveGroupOp
 derive_inv_for (FixedCtx r i0) regs curveMultiscalarMul
 derive_inv_for (FixedCtx r i0) regs curveDecompress
@@ -173,7 +171,7 @@ theorem invokeSignedCore_J (hP : CtxInv W P) (htop : Running P i0) {invoke : Inv
   exact ⟨hinv _ _ _ (hP.frame s.ctx.txn _ rfl rfl rfl hs), hc⟩
 
 theorem invokeSigned_inv (hP : CtxInv W P) (htop : Running P i0) {invoke : Invoker}
-    (hinv : InvokerKeeps P invoke) (hr : NoAcct r ∨ AnyStore P) (abi : CpiAbi)
+    (hinv : InvokerKeeps P invoke) (abi : CpiAbi)
     (instrVa infosVa infoCnt seedsVa seedsCnt : Nat) :
     Inv (SyscallInv P r i0) (invokeSigned abi invoke instrVa infosVa infoCnt seedsVa seedsCnt) := by
   unfold invokeSigned
@@ -191,17 +189,14 @@ theorem invokeSigned_inv (hP : CtxInv W P) (htop : Running P i0) {invoke : Invok
     obtain ⟨hp, hc⟩ := hs
     split
     · exact ⟨hp, hc⟩
-    · have hno : NoAcct s.ctx.regions ∨ AnyStore P := by
-        have e : s.ctx.regions = r := hc.1
-        rw [e]; exact hr
-      exact ⟨pullAccounts_keep hP _ _ _ hno hp, hc⟩
+    · exact ⟨pullAccounts_keep hP _ _ _ (hc.2 ▸ htop) hp, hc⟩
   have core := invokeSignedCore_J (r := r) hP htop hinv abi instrVa infosVa infoCnt seedsVa seedsCnt
   inv_auto [sync, core]
 
 /-- Every syscall keeps `P`, the region table and the instruction, if the
 callee of an invocation keeps `P`. -/
 theorem table_inv (hP : CtxInv W P) (htop : Running P i0) {invoke : Invoker}
-    (hinv : InvokerKeeps P invoke) (hr : NoAcct r ∨ AnyStore P) :
+    (hinv : InvokerKeeps P invoke) :
     ∀ p ∈ table invoke, ∀ a b c d e, Inv (SyscallInv P r i0) (p.2 a b c d e) := by
   intro p hp a b c d e
   unfold table at hp
@@ -209,7 +204,7 @@ theorem table_inv (hP : CtxInv W P) (htop : Running P i0) {invoke : Invoker}
   repeat' rcases hp with hp | hp
   all_goals try subst hp
   all_goals first
-    | exact invokeSigned_inv hP htop hinv hr _ _ _ _ _ _
+    | exact invokeSigned_inv hP htop hinv _ _ _ _ _ _
     | exact Inv.and (by inv_leaf) (by inv_leaf)
 
 end Svm.Sys

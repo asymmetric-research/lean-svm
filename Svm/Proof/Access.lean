@@ -39,9 +39,9 @@ theorem commit_reserved (b : SlotBank) (tx : Txn) (a : Admitted) (k : Pubkey)
     (ha : admitTxn b.toBank tx = .ok a) (hk : k ∈ reservedKeys)
     (hpayer : a.keys[0]? ≠ some k)
     (hnonce : ∀ n, a.nonce = some n → a.keys[n.index]? ≠ some k)
-    {next : SlotBank} (hc : b.commit tx (executeTxn b.toBank tx) = .ok next) : next.account k = b.account k := by
+    {o : TxnOutcome} (ran : executeTxn b.toBank tx = .ok o) {next : SlotBank} (hc : b.commit tx o = .ok next) : next.account k = b.account k := by
   rw [commit_ok_accounts hc]
-  have inc := executeTxn_included ha rfl (commit_ok_not_rejected hc)
+  have inc := executeTxn_included ha ran (commit_ok_not_rejected hc)
   apply commit_unwritten
   intro i hi
   rw [inc.keys] at hi

@@ -1,0 +1,114 @@
+--- a/src/flamenco/runtime/tests/fd_dump_pb.c
++++ b/src/flamenco/runtime/tests/fd_dump_pb.c
+@@ -10,6 +10,8 @@
+ #include "../fd_alut.h"
+ #include "../../alpenglow/fd_alpenglow.h"
+ #include "../../rewards/fd_epoch_inflation_account.h"
++#include "../../rewards/fd_reward_epoch_delegated_stakes.h"
++#include "../program/vote/fd_vote_codec.h"
+ #include "../program/fd_precompiles.h"
+ #include "../fd_runtime_stack_tmpl.h"
+ #include "../sysvar/fd_sysvar_stake_history.h"
+@@ -647,6 +649,25 @@
+     k = fd_epoch_inflation_account_address(); add_account_to_dumped_accounts( dumped_accounts, &k );
+   }
+-
++
++  int epoch_state = getenv("FD_DUMP_EPOCH_STATE")!=NULL;
++  if( epoch_state ) {
++    for( fd_feature_id_t const * id=fd_feature_iter_init(); !fd_feature_iter_done(id); id=fd_feature_iter_next(id) )
++      add_account_to_dumped_accounts( dumped_accounts, &id->id );
++    fd_pubkey_t weights = fd_reward_epoch_stakes_account_address();
++    add_account_to_dumped_accounts( dumped_accounts, &weights );
++    add_account_to_dumped_accounts( dumped_accounts, &fd_solana_feature_program_buffer_address );
++    add_account_to_dumped_accounts( dumped_accounts, &fd_solana_slashing_program_buffer_address );
++    add_account_to_dumped_accounts( dumped_accounts, &fd_solana_pata_program_buffer_address );
++    add_account_to_dumped_accounts( dumped_accounts, &fd_sysvar_incinerator_id );
++    fd_pubkey_t const * targets[] = { &fd_solana_feature_program_id, &fd_solana_slashing_program_id, &fd_solana_spl_associated_token_account_id };
++    for( ulong i=0; i<3; i++ ) {
++      fd_pubkey_t pd; uchar bump; uint err=0; uchar const * seed=targets[i]->uc; ulong len=32;
++      FD_TEST( !fd_pubkey_find_program_address(&fd_solana_bpf_loader_upgradeable_program_id,1,&seed,&len,&pd,&bump,&err) );
++      add_account_to_dumped_accounts( dumped_accounts, targets[i] );
++      add_account_to_dumped_accounts( dumped_accounts, &pd );
++    }
++  }
++
+   /* Dump sysvars */
+   for( ulong i=0UL; i<num_sysvar_entries; i++ ) {
+     add_account_to_dumped_accounts( dumped_accounts, fd_dump_sysvar_ids[i] );
+@@ -663,7 +684,22 @@
+        !fd_stake_delegations_iter_done( iter );
+        fd_stake_delegations_iter_next( iter ) ) {
+     fd_stake_delegation_t const * stake_delegation = fd_stake_delegations_iter_ele( iter );
+-    if( getenv( "FD_DUMP_STAKE_ACCOUNTS" ) ) add_account_to_dumped_accounts( dumped_accounts, &stake_delegation->stake_account );
++    if( epoch_state || getenv( "FD_DUMP_STAKE_ACCOUNTS" ) ) add_account_to_dumped_accounts( dumped_accounts, &stake_delegation->stake_account );
++    if( epoch_state ) {
++      /* A newly eligible vote need not be in either saved vote set. Its
++         collector may already hold a balance that matters at rollover. */
++      fd_pubkey_t const * key = &stake_delegation->vote_account;
++      add_account_to_dumped_accounts( dumped_accounts, key );
++      fd_acc_t a = fd_accdb_read_one( accdb, parent_bank->accdb_fork_id, key->uc );
++      fd_pubkey_t node, inflation, block;
++      if( a.lamports && !memcmp(a.owner,fd_solana_vote_program_id.uc,32) &&
++          !fd_vote_account_node_pubkey(a.data,a.data_len,&node) &&
++          !fd_vote_account_collectors(a.data,a.data_len,key,&node,&inflation,&block) ) {
++        add_account_to_dumped_accounts( dumped_accounts, &inflation );
++        add_account_to_dumped_accounts( dumped_accounts, &block );
++      }
++      fd_accdb_unread_one( accdb, &a );
++    }
+   }
+   fd_stake_delegations_view_end( stake_delegations,
+                                  stake_delegations_history,
+@@ -754,7 +790,11 @@
+   for( uint i=0U; i<va_t1_cnt; i++ ) {
+     fd_pubkey_t va_pubkey = FD_LOAD( fd_pubkey_t, va_t1[i].address );
+     uint idx = (uint)fd_vote_rewards_map_idx_query( vote_ele_map, &va_pubkey, UINT_MAX, runtime_stack->stakes.vote_ele );
+-    if( idx==UINT_MAX ) continue;
++    if( epoch_state ) {
++      for( idx=0U; idx<epoch_credits_view->len; idx++ )
++        if( !memcmp(epoch_credits_view->credits[idx].pubkey,va_pubkey.uc,32UL) ) break;
++      if( idx>=epoch_credits_view->len ) continue;
++    } else if( idx==UINT_MAX ) continue;
+     fd_epoch_credits_t const * ec = &epoch_credits_view->credits[idx];
+     ulong cnt  = ec->cnt;
+     ulong base = ec->base_credits;
+@@ -1477,7 +1517,37 @@
+     snprintf( output_filepath, PATH_MAX, "%s/block-%lu.blockctx", dump_proto_ctx->dump_proto_output_dir, bank->f.slot );
+     FILE * file = fopen(output_filepath, "wb");
+     if( file ) {
+-      fwrite( out, 1, out_sz, file );
++      FD_TEST( fwrite( out, 1, out_sz, file )==out_sz );
++      if( getenv("FD_DUMP_EPOCH_STATE") ) {
++        /* Ignorable protobuf fields in BlockContext. Append the completeness
++           marker last; never infer completeness from the number of accounts. */
++        fd_bank_t * p = fd_banks_get_parent(banks,bank);
++        fd_vote_stakes_t * vs = fd_bank_vote_stakes(p);
++        for( int kind=1; kind<=5; kind++ ) {
++          uchar mem[FD_VOTE_STAKES_ITER_FOOTPRINT] __attribute__((aligned(FD_VOTE_STAKES_ITER_ALIGN)));
++          for( fd_vote_stakes_iter_t * it=fd_vote_stakes_iter_init(vs,p->vote_stakes_fork_id,kind,mem);
++               !fd_vote_stakes_iter_done(vs,p->vote_stakes_fork_id,kind,it);
++               fd_vote_stakes_iter_next(vs,p->vote_stakes_fork_id,kind,it) ) {
++            fd_vote_stakes_ele_t e[1];
++            fd_vote_stakes_iter_ele(vs,p->vote_stakes_fork_id,kind,it,e);
++            uchar row[127]={0xaa,0x06,124,(uchar)kind}; /* field 101, 124 bytes */
++            memcpy(row+4,e->pubkey.uc,32); memcpy(row+36,e->node_account.uc,32);
++            memcpy(row+68,&e->stake,8); memcpy(row+76,e->bls_key,48);
++            memcpy(row+124,&e->commission,2); row[126]=(uchar)(e->rank!=FD_VOTE_STAKES_ALPENGLOW_RANK_NULL);
++            FD_TEST(fwrite(row,1,sizeof(row),file)==sizeof(row));
++          }
++        }
++        for( fd_feature_id_t const * id=fd_feature_iter_init(); !fd_feature_iter_done(id); id=fd_feature_iter_next(id) ) {
++          uchar row[10]={0xb1,0x06}; /* field 102, fixed64 */
++          memcpy(row+2,&p->f.features.f[id->index],8);
++          FD_TEST(fwrite(row,1,sizeof(row),file)==sizeof(row));
++        }
++        uchar tail[23]={0xb9,0x06}; /* fields 103, 104: genesis timing */
++        memcpy(tail+2,&p->f.slot_params_default.ns_per_slot,8);
++        tail[10]=0xc1; tail[11]=0x06; memcpy(tail+12,&p->f.slot_params_default.slots_per_year,8);
++        tail[20]=0xa0; tail[21]=0x06; tail[22]=1; /* field 100: version */
++        FD_TEST(fwrite(tail,1,sizeof(tail),file)==sizeof(tail));
++      }
+       fclose( file );
+       /* svm-replay: exact signed packets in the same order as BlockContext.txns. */
+       snprintf( output_filepath, PATH_MAX, "%s/block-%lu.wire", dump_proto_ctx->dump_proto_output_dir, bank->f.slot );

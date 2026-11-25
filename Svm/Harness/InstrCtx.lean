@@ -1,5 +1,5 @@
 import Svm.Exec
-import Svm.Spec
+import Svm.Conformance.Observable
 import Svm.Harness.Protobuf
 
 /-!
@@ -28,6 +28,9 @@ structure AcctState where
   data : Option ByteArray
   deriving Inhabited
 
+def AcctState.toAccount (a : AcctState) : Account :=
+  { lamports := a.lamports, data := a.data.getD .empty, executable := a.executable, owner := a.owner }
+
 structure InstrFixtureCtx where
   programId : Pubkey
   accounts : Array AcctState
@@ -46,19 +49,24 @@ structure InstrEnv where
   /-- Every input account, including those outside the message (sysvars). -/
   allAccounts : Array AcctState
 
-def parseFeatures (m : Pb.Msg) : Except String FeatureSet := do
-  let ids := m.fixed64s 1
-  let feats ← ids.toList.mapM fun id =>
+def parseFeatureList (m : Pb.Msg) : Except String (List Feature) :=
+  (m.fixed64s 1).toList.mapM fun id =>
     match Feature.ofIdPrefix? (UInt64.ofNat id) with
-    | some f => pure f
+    | some f => .ok f
     | none => throw s!"unsupported feature id {id}"
-  pure (FeatureSet.ofList feats)
+
+def parseFeatures (m : Pb.Msg) : Except String FeatureSet :=
+  FeatureSet.ofList <$> parseFeatureList m
 
 def parseAcct (m : Pb.Msg) : Except String AcctState := do
   let some address := Pubkey.ofBytes? (m.bytes 1) | throw "bad account address"
   let some owner := Pubkey.ofBytes? (m.bytes 6) | throw "bad account owner"
   pure { address, lamports := m.nat 2, executable := m.bool 4, owner
          data := if m.has 8 then none else some (m.bytes 9) }
+
+/-- Fields reported for an account in both instruction and transaction effects. -/
+def accountEffects (m : Pb.Msg) : Conformance.AccountObservable :=
+  ⟨m.nat 2, m.nat 8, m.bool 4, m.bytes 6⟩
 
 def parseInstrCtx (m : Pb.Msg) : Except String InstrFixtureCtx := do
   let some programId := Pubkey.ofBytes? (m.bytes 1) | throw "bad program id"
@@ -89,9 +97,7 @@ def InstrFixtureCtx.toEnv (c : InstrFixtureCtx) : Except String InstrEnv := do
       txnIdx := txnIdx.set! i cnt
       cnt := cnt + 1
       keys := keys.push a.address
-      accounts := accounts.push
-        { lamports := a.lamports, data := a.data.getD ByteArray.empty, owner := a.owner,
-          executable := a.executable }
+      accounts := accounts.push a.toAccount
   let upgradeable := Pubkey.bpfLoaderUpgradeable
   let upgradeablePresent := c.programId = upgradeable ||
     c.instrAccounts.any fun (idx, _, _) => c.accounts[idx]!.address = upgradeable
@@ -148,18 +154,12 @@ def InstrFixtureCtx.execEnv (c : InstrFixtureCtx) : Except String ExecEnv := do
   -- The harness's blockhash queue: a zero placeholder, replaced by the last
   -- entry of the recent blockhashes sysvar when that is non-empty.
   let zeroHash := (ByteArray.mk (Array.replicate 32 0), 0)
-  let lastBlockhash := match sysvars.recentBlockhashes with
-    | some d =>
-      let n := loadLE d 0 8
-      if n = 0 then zeroHash
-      else
-        let off := 8 + (n - 1) * 40
-        (d.extract off (off + 32), loadLE d (off + 32) 8)
-    | none => zeroHash
+  let lastBlockhash := (sysvars.recentBlockhashes.bind (·.entries.back?)).getD zeroHash
   -- The instruction harness keeps the accounts in memory only, so the bank
   -- finds no Alpenglow genesis certificate: `alpenglowMigrationSlot` stays
   -- `none` whatever the fixture contains.
-  pure { features := c.features, sysvars, slot := loadLE clock 0 8, executables := c.executables
+  pure { features := c.features, sysvars, slot := clock.slot, executables := c.executables
+         epochStakes := .unavailable
          lastBlockhash }
 
 /-- Firedancer: the program account is owned by the deprecated loader. -/

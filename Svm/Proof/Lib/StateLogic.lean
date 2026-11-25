@@ -230,6 +230,27 @@ theorem forIn_array {γ : Type} (xs : Array γ) (init : β)
   rw [← Array.forIn_toList]
   exact forIn_list _ _ _ hf
 
+/-- A loop whose body may use that the element is in the list. -/
+theorem forIn'_list {γ : Type} (xs : List γ) (init : β)
+    (f : (x : γ) → x ∈ xs → β → ExceptT ε (StateM σ) (ForInStep β))
+    (hf : ∀ x h b, Inv P (f x h b)) : Inv P (forIn' xs init f) := by
+  induction xs generalizing init with
+  | nil => exact Inv.pure init
+  | cons x rest ih =>
+    rw [List.forIn'_cons]
+    apply bind (hf x _ init)
+    intro r
+    cases r with
+    | done b => exact Inv.pure b
+    | yield b => exact ih b _ (fun _ _ _ => hf _ _ _)
+
+/-- A loop over a range whose body uses the index's bound. -/
+theorem forIn'_range (r : Std.Legacy.Range) (init : β)
+    (f : (x : Nat) → x ∈ r → β → ExceptT ε (StateM σ) (ForInStep β))
+    (hf : ∀ x h b, Inv P (f x h b)) : Inv P (forIn' r init f) := by
+  rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
+  exact forIn'_list _ _ _ fun _ _ _ => hf _ _ _
+
 end Inv
 
 /-! ## `InvAt` -/

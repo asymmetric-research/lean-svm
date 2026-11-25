@@ -23,6 +23,12 @@ theorem middle (before bytes after : ByteArray) :
   · rw [← ByteArray.size_append, ByteArray.extract_append_size_left]
     exact ByteArray.extract_append_eq_right rfl ByteArray.size_append
 
+theorem left (a b : ByteArray) : BytesAt (a ++ b) 0 a := by
+  simpa using BytesAt.middle ByteArray.empty a b
+
+theorem right (a b : ByteArray) : BytesAt (a ++ b) a.size b := by
+  simpa using BytesAt.middle a b ByteArray.empty
+
 theorem append {buf bytes : ByteArray} {off : Nat} (h : BytesAt buf off bytes) (tail : ByteArray) :
     BytesAt (buf ++ tail) off bytes := by
   constructor
@@ -48,6 +54,11 @@ theorem nested {b data field : ByteArray} {start off : Nat} (outer : BytesAt b s
     simp only [ByteArray.extract_extract, Nat.min_eq_left inside, inner.extract] at read
     simpa only [Nat.add_assoc] using read
 
+/-- Both parts of a slice made of two parts. -/
+theorem split {buf a b : ByteArray} {off : Nat} (h : BytesAt buf off (a ++ b)) :
+    BytesAt buf off a ∧ BytesAt buf (off + a.size) b :=
+  ⟨by simpa using h.nested (left a b), h.nested (right a b)⟩
+
 end BytesAt
 
 /-- Read an eight-byte little-endian field as an sBPF register value. -/
@@ -67,13 +78,7 @@ theorem storeLE64_eq_storeLE (b : ByteArray) (off : Nat) (v : U64) (n : Nat) :
     storeLE64 b off v n = storeLE b off v.toNat n := by
   rfl
 
-@[simp] theorem storeLE_size (b : ByteArray) (off value n : Nat) :
-    (storeLE b off value n).size = b.size := by
-  induction n generalizing b off value with
-  | zero => rfl
-  | succ n ih => simp only [storeLE, ih, ByteArray.size_set!]
-
-private theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
+theorem getByte_eq (b : ByteArray) (i : Nat) : b.get! i = b[i]! := by
   obtain ⟨xs⟩ := b
   change xs[i]! = (ByteArray.mk xs)[i]!
   by_cases h : i < xs.size
@@ -192,6 +197,42 @@ theorem loadLE_storeLE_self (b : ByteArray) (off value n : Nat)
     (hb : off+n ≤ b.size) (hfit : value < 256^n) :
     loadLE (storeLE b off value n) off n = value := by
   rw [loadLE_storeLE _ _ _ _ hb, Nat.mod_eq_of_lt hfit]
+
+/-- A range that a write misses reads as before. -/
+theorem extract_storeLE_disjoint (b : ByteArray) (w value n i j : Nat) (h : j ≤ w ∨ w + n ≤ i) :
+    (storeLE b w value n).extract i j = b.extract i j := by
+  apply bytes_eq_of_loadLE (by simp only [ByteArray.size_extract, storeLE_size])
+  intro k hk
+  have hk' : k < (b.extract i j).size := by simpa only [ByteArray.size_extract, storeLE_size] using hk
+  simp only [loadLE, Nat.mul_zero, Nat.add_zero]
+  rw [getByte_extract _ _ _ _ hk, getByte_extract _ _ _ _ hk',
+    getByte_storeLE_outside _ _ _ _ _ (by simp only [ByteArray.size_extract] at hk'; omega)]
+
+/-- A byte that a `set!` misses reads as before. -/
+theorem getByte_set!_ne (b : ByteArray) (i j : Nat) (v : UInt8) (h : i ≠ j) : (b.set! i v).get! j = b.get! j := by
+  rw [getByte_eq, getByte_eq]
+  exact ByteArray.getElem!_set!_ne _ _ _ _ h
+
+theorem getByte_set!_self (b : ByteArray) (i : Nat) (v : UInt8) (h : i < b.size) : (b.set! i v).get! i = v := by
+  rw [getByte_eq]
+  exact ByteArray.getElem!_set!_self _ _ _ h
+
+theorem loadLE_set!_disjoint (b : ByteArray) (i : Nat) (v : UInt8) (r n : Nat) (h : r + n ≤ i ∨ i < r) :
+    loadLE (b.set! i v) r n = loadLE b r n := by
+  induction n generalizing r with
+  | zero => rfl
+  | succ n ih =>
+    simp only [loadLE]
+    rw [getByte_set!_ne _ _ _ _ (by omega), ih _ (by omega)]
+
+theorem extract_set!_disjoint (b : ByteArray) (w : Nat) (v : UInt8) (i j : Nat) (h : j ≤ w ∨ w < i) :
+    (b.set! w v).extract i j = b.extract i j := by
+  apply bytes_eq_of_loadLE (by simp only [ByteArray.size_extract, ByteArray.size_set!])
+  intro k hk
+  have hk' : k < (b.extract i j).size := by simpa only [ByteArray.size_extract, ByteArray.size_set!] using hk
+  simp only [loadLE, Nat.mul_zero, Nat.add_zero]
+  rw [getByte_extract _ _ _ _ hk, getByte_extract _ _ _ _ hk',
+    getByte_set!_ne _ _ _ _ (by simp only [ByteArray.size_extract] at hk'; omega)]
 
 namespace Memory
 

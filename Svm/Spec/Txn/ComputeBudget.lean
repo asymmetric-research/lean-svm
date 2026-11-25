@@ -1,5 +1,6 @@
 import Svm.Spec.Txn.Message
 import Svm.Spec.Txn.Error
+import Svm.Spec.Codec
 
 /-!
 # Compute budget and fees
@@ -13,7 +14,8 @@ Models: Firedancer `fd_executor_compute_budget_program_execute_instructions`,
 Agave: `compute-budget-instruction`, `solana-fee`.
 
 Legacy and v0 transactions set their limits with compute budget
-instructions; v1 transactions carry them in a header field.
+instructions; SIMD-0385 v1 transactions carry them in the message header
+and specify a priority fee in lamports, not a price per CU.
 -/
 
 namespace Svm
@@ -29,7 +31,7 @@ structure ComputeBudget where
   unitLimit : Nat := 200000
   /-- Micro-lamports per compute unit. -/
   unitPrice : Nat := 0
-  heapSize : Nat := 32 * 1024
+  heapSize : Nat := heapDefault
   loadedAccountsDataSizeLimit : Nat := maxLoadedAccountsDataSize
   /-- v1: the priority fee in lamports, given directly. -/
   priorityFeeLamports : Option Nat := none
@@ -44,20 +46,21 @@ inductive ComputeBudgetInstr where
   | setComputeUnitPrice (microLamports : Nat)
   | setLoadedAccountsDataSizeLimit (bytes : Nat)
 
-def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr :=
-  if d.size < 1 then none
-  else match (d.get! 0).toNat with
-    | 0 => if d.size < 9 then none else some .requestUnitsDeprecated
-    | 1 => if d.size < 5 then none else some (.requestHeapFrame (loadLE d 1 4))
-    | 2 => if d.size < 5 then none else some (.setComputeUnitLimit (loadLE d 1 4))
-    | 3 => if d.size < 9 then none else some (.setComputeUnitPrice (loadLE d 1 8))
-    | 4 => if d.size < 5 then none else some (.setLoadedAccountsDataSizeLimit (loadLE d 1 4))
-    | _ => none
+open Bincode Codec in
+/-- borsh `ComputeBudgetInstruction`: a one-byte tag, then the fields. -/
+def ComputeBudgetInstr.codec : Codec ComputeBudgetInstr := variants u8 [
+  variant 0 (skip 8) .requestUnitsDeprecated,
+  variant 1 u32 .requestHeapFrame bytes,
+  variant 2 u32 .setComputeUnitLimit units,
+  variant 3 u64 .setComputeUnitPrice microLamports,
+  variant 4 u32 .setLoadedAccountsDataSizeLimit bytes]
 
-/-- Programs whose instructions get the small default compute allowance
+def ComputeBudgetInstr.decode (d : ByteArray) : Option ComputeBudgetInstr := ComputeBudgetInstr.codec.decode d
+
+/-- SIMD-0170: programs whose instructions get the small default compute allowance
 (Firedancer `get_program_kind` = builtin): the builtins that will not move
-to BPF.  The vote program is deliberately not among them
-(`bls_pubkey_management_in_vote_account`). -/
+to BPF. The SIMD's list includes Vote; since SIMD-0387, `get_program_kind`
+budgets Vote like a migrated program even though it still executes natively. -/
 def cheapBuiltins : List Pubkey :=
   [ Pubkey.systemProgram, Pubkey.computeBudgetProgram, Pubkey.bpfLoaderUpgradeable,
     Pubkey.bpfLoaderDeprecated, Pubkey.bpfLoader, Pubkey.loaderV4, Pubkey.secp256k1Precompile,
@@ -74,8 +77,8 @@ structure BudgetRequest where
 every kind of request at most once, each well-formed. -/
 def Txn.budgetRequest (tx : Txn) : Except TxnError BudgetRequest := do
   let mut r : BudgetRequest := {}
-  for i in [0:tx.instrs.size] do
-    let ix := tx.instrs[i]!
+  for h : i in [0:tx.instrs.size] do
+    let ix := tx.instrs[i]
     if tx.staticKeys[ix.programIdx]? ≠ some Pubkey.computeBudgetProgram then continue
     match ComputeBudgetInstr.decode ix.data with
     | some (.requestHeapFrame n) =>
@@ -99,7 +102,7 @@ limit a transaction gets 3000 units per cheap builtin instruction and
 200000 per other instruction. -/
 def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError ComputeBudget := do
   if let some (i, n) := r.heap then
-    if n < 32 * 1024 || n > 256 * 1024 || n % 1024 ≠ 0 then
+    if !heapSizeValid n then
       throw (.instructionError i .invalidInstructionData)
   let cheap := (tx.instrs.filter fun ix =>
     (tx.staticKeys[ix.programIdx]?.map cheapBuiltins.contains).getD false).size
@@ -107,24 +110,30 @@ def BudgetRequest.sanitize (r : BudgetRequest) (tx : Txn) : Except TxnError Comp
   if r.loadedLimit = some 0 then throw .invalidLoadedAccountsDataSizeLimit
   return { unitLimit := min maxComputeUnitLimit limit
            unitPrice := r.unitPrice.getD 0
-           heapSize := (r.heap.map (·.2)).getD (32 * 1024)
+           heapSize := (r.heap.map (·.2)).getD heapDefault
            loadedAccountsDataSizeLimit :=
              min maxLoadedAccountsDataSize (r.loadedLimit.getD maxLoadedAccountsDataSize) }
 
-/-- Firedancer `fd_executor_verify_transaction` and
-`fd_sanitize_compute_unit_limits`, as two results because the second error
-is reported later than the first: the outer error makes the transaction
-invalid at once; the inner one is the budget or the error to report once
-the accounts are set up. -/
-def Txn.computeBudget (tx : Txn) : Except TxnError (Except TxnError ComputeBudget) := do
-  if tx.version = .v1 then
-    return .ok { unitLimit := min maxComputeUnitLimit (tx.v1.computeUnitLimit.getD 0)
-                 heapSize := tx.v1.heapSize.getD (32 * 1024)
-                 loadedAccountsDataSizeLimit :=
-                   min maxLoadedAccountsDataSize (tx.v1.loadedAccountsDataSizeLimit.getD 0)
-                 priorityFeeLamports := some (tx.v1.priorityFee.getD 0) }
-  let r ← tx.budgetRequest
-  return r.sanitize tx
+/-- The budget source is known before account checks; its limits are applied afterwards. -/
+inductive PendingBudget where
+  | instructions (request : BudgetRequest)
+  | header (config : V1Config)
+
+/-- Malformed or duplicate budget instructions reject immediately. A v1
+transaction takes its budget from the header instead of scanning instructions. -/
+def Txn.readBudget (tx : Txn) : Except TxnError PendingBudget := do
+  if tx.version = .v1 then return .header tx.v1
+  return .instructions (← tx.budgetRequest)
+
+/-- Only after account checks can an invalid heap or loaded-data limit reject. -/
+def PendingBudget.resolve (pending : PendingBudget) (tx : Txn) : Except TxnError ComputeBudget :=
+  match pending with
+  | .instructions r => r.sanitize tx
+  | .header cfg => .ok {
+      unitLimit := min maxComputeUnitLimit (cfg.computeUnitLimit.getD 0)
+      heapSize := cfg.heapSize.getD heapDefault
+      loadedAccountsDataSizeLimit := min maxLoadedAccountsDataSize (cfg.loadedAccountsDataSizeLimit.getD 0)
+      priorityFeeLamports := some (cfg.priorityFee.getD 0) }
 
 /-- Firedancer `fd_get_prioritization_fee`: price times limit, in
 micro-lamports, rounded up to lamports. -/

@@ -3,6 +3,7 @@ import Svm.Proof.Exec.Serialize
 import Svm.Proof.Exec.System
 import Svm.Proof.Exec.Vote
 import Svm.Proof.Exec.LoaderV3
+import Svm.Proof.Exec.ZkElGamal
 import Svm.Spec.Runtime.Executor
 
 /-!
@@ -27,12 +28,12 @@ variable {W : StoreRule} {nx : ByteArray} {P : TxnCtx → Prop}
 /-- The environment a syscall leaves. -/
 def SyscallResult.env {σ : Type} : SyscallResult σ → σ
   | .ok _ env => env
-  | .error _ _ env => env
+  | .error _ _ env | .gap _ _ env => env
 
 /-- The environment a run leaves. -/
 def Outcome.env {σ : Type} : Outcome σ → σ
   | .exit _ env => env
-  | .fault _ _ env => env
+  | .fault _ _ env | .gap _ _ env => env
 
 /-- The VM loop keeps a property of its environment that every syscall
 keeps. -/
@@ -55,7 +56,8 @@ theorem runFuel_env {σ : Type} {Q : σ → Prop} (p : Program) (h : SyscallHand
       · rename_i s'' env' he
         rw [he] at this
         exact ih _ _ this
-      · rename_i f s'' env' he
+      all_goals
+        rename_i f s'' env' he
         rw [he] at this
         exact this
 
@@ -67,7 +69,7 @@ abbrev InvokeInv (P : TxnCtx → Prop) (r : Array RegionDesc) (i0 : InstrInfo) :
 /-- A syscall keeps `P`, the region table and the instruction, if the
 instructions it invokes keep `P`. -/
 theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running P i0) {invoke : Invoker}
-    (hinv : InvokerKeeps P invoke) {r : Array RegionDesc} (hr : Sys.NoAcct r ∨ AnyStore P)
+    (hinv : InvokerKeeps P invoke) {r : Array RegionDesc}
     (f : FeatureSet) (memCfg : MemCfg) (key : U32) (s : VmState) (ctx : InvokeCtx)
     (h : InvokeInv P r i0 ctx) : InvokeInv P r i0 (syscallHandler f memCfg invoke key s ctx).env := by
   unfold syscallHandler
@@ -75,7 +77,7 @@ theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running 
   · exact h
   · rename_i name _
     split
-    · exact ⟨hP.frame ctx.txn _ rfl rfl rfl h.1, h.2⟩
+    · exact h
     · rename_i sc hsc
       have hmem : (name, sc) ∈ Sys.table invoke := by
         unfold Sys.byName? at hsc
@@ -85,7 +87,7 @@ theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running 
         have hname := List.find?_some hp
         simp only [beq_iff_eq] at hname
         rw [← hname]; exact this
-      have hk := Sys.table_inv hP htop hinv hr (name, sc) hmem
+      have hk := Sys.table_inv (r := r) hP htop hinv (name, sc) hmem
       have := (hk ((s.getReg 1).toNat) ((s.getReg 2).toNat) ((s.getReg 3).toNat)
         ((s.getReg 4).toNat) ((s.getReg 5).toNat)).keep { vm := s, ctx, memCfg } h
       split
@@ -95,26 +97,26 @@ theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running 
 
 /-- Running a program keeps `P`, if the instructions it invokes do. -/
 theorem run_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running P i0) {invoke : Invoker}
-    (hinv : InvokerKeeps P invoke) {r : Array RegionDesc} (hr : Sys.NoAcct r ∨ AnyStore P)
+    (hinv : InvokerKeeps P invoke) {r : Array RegionDesc}
     (p : Program) (f : FeatureSet) (memCfg : MemCfg) (s : VmState) (ctx : InvokeCtx)
     (h : InvokeInv P r i0 ctx) : InvokeInv P r i0 (run p (syscallHandler f memCfg invoke) s ctx).env := by
   unfold run
   exact runFuel_env (Q := InvokeInv P r i0) p _
-    (fun key s env hq => syscallHandler_keeps hP htop hinv hr f memCfg key s env hq) _ s ctx h
+    (fun key s env hq => syscallHandler_keeps hP htop hinv f memCfg key s env hq) _ s ctx h
 
 theorem run_exit_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
     {p : Program} {f : FeatureSet} {memCfg : MemCfg} {s s' : VmState} {ctx ctx' : InvokeCtx}
-    (htop : Running P ctx.instr) (hr : Sys.NoAcct ctx.regions ∨ AnyStore P)
+    (htop : Running P ctx.instr)
     (he : run p (syscallHandler f memCfg invoke) s ctx = .exit s' ctx') (h : P ctx.txn) : P ctx'.txn := by
-  have := run_keeps hP htop hinv hr p f memCfg s ctx ⟨h, rfl, rfl⟩
+  have := run_keeps hP htop hinv p f memCfg s ctx ⟨h, rfl, rfl⟩
   rw [he] at this; exact this.1
 
 theorem run_fault_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
     {p : Program} {f : FeatureSet} {memCfg : MemCfg} {s s' : VmState} {ctx ctx' : InvokeCtx} {flt : Fault}
-    (htop : Running P ctx.instr) (hr : Sys.NoAcct ctx.regions ∨ AnyStore P)
+    (htop : Running P ctx.instr)
     (he : run p (syscallHandler f memCfg invoke) s ctx = .fault flt s' ctx') (h : P ctx.txn) :
     P ctx'.txn := by
-  have := run_keeps hP htop hinv hr p f memCfg s ctx ⟨h, rfl, rfl⟩
+  have := run_keeps hP htop hinv p f memCfg s ctx ⟨h, rfl, rfl⟩
   rw [he] at this; exact this.1
 
 /-- Without `virtual_address_space_adjustments` a serialization has no
@@ -124,40 +126,30 @@ theorem serialize_noAcct {cfg : SerializeCfg} {t : TxnCtx} {instr : InstrInfo} {
     Sys.NoAcct sr.regions :=
   (Serialize.run_regions cfg t instr dep hv).out sr he
 
-/-- `P` may be relied on across what a program does to memory: the
-feature that lets memory writes reach accounts is off, or `P` survives any
-store. -/
-def MemSafe (P : TxnCtx → Prop) (f : FeatureSet) : Prop :=
-  f.active .virtual_address_space_adjustments = false ∨ AnyStore P
-
 /-- Running an sBPF program, from serialization to writing its output
 back, keeps `P`. -/
 theorem bpfExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
-    (env : ExecEnv) (hm : MemSafe P env.features) (t : TxnCtx) (instr : InstrInfo)
+    (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (htop : Running P instr) (cu : Nat) (rp : ReadyProgram) (isDeprecated : Bool) (h : P t) :
     P (bpfExecute invoke env t instr cu rp isDeprecated).txn := by
   unfold bpfExecute
   simp only [bpfReturn, Id.run, bind, pure]
   split
-  · rename_i sr hsr
-    have hr : Sys.NoAcct sr.regions ∨ AnyStore P := by
-      rcases hm with hv | hf
-      · exact Or.inl (serialize_noAcct hsr hv)
-      · exact Or.inr hf
+  · rename_i sr _
     repeat' split
     all_goals first
       | exact h
-      | exact pullAccounts_keep hP _ _ _ hr
-          (run_exit_keeps hP hinv htop hr ‹run _ _ _ _ = Outcome.exit _ _› h)
-      | exact pullAccounts_keep hP _ _ _ hr
-          (run_fault_keeps hP hinv htop hr ‹run _ _ _ _ = Outcome.fault _ _ _› h)
+      | exact pullAccounts_keep hP _ _ _ htop
+          (run_exit_keeps hP hinv htop ‹run _ _ _ _ = Outcome.exit _ _› h)
+      | exact pullAccounts_keep hP _ _ _ htop
+          (run_fault_keeps hP hinv htop ‹run _ _ _ _ = Outcome.fault _ _ _› h)
       | exact deserializeParameters_keep hP _ _ htop _ _ _
-          (pullAccounts_keep hP _ _ _ hr
-            (run_exit_keeps hP hinv htop hr ‹run _ _ _ _ = Outcome.exit _ _› h))
+          (pullAccounts_keep hP _ _ _ htop
+            (run_exit_keeps hP hinv htop ‹run _ _ _ _ = Outcome.exit _ _› h))
   · exact h
 
 theorem bpfLoaderExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
-    (env : ExecEnv) (hm : MemSafe P env.features) (t : TxnCtx) (instr : InstrInfo)
+    (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (htop : Running P instr) (cu : Nat) (h : P t) :
     P (bpfLoaderExecute invoke env t instr cu).txn := by
   unfold bpfLoaderExecute
@@ -165,9 +157,9 @@ theorem bpfLoaderExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : Invo
   repeat' split
   all_goals first
     | exact h
-    | exact bpfExecute_keeps hP hinv _ hm _ _ htop _ _ _ h
+    | exact bpfExecute_keeps hP hinv _ _ _ htop _ _ _ h
     | exact (LoaderV3.process_inv hP instr
-        { features := env.features, sysvars := env.sysvars, invoke } htop hinv).keep_of_eq
+        { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke } htop hinv).keep_of_eq
           (by assumption) h
 
 /-- The program ids that are not the system program's. -/
@@ -181,7 +173,7 @@ that runs for a key other than the system program's knows that it is not
 the system program. -/
 theorem dispatch_keeps (hP : CtxInv (SystemWrite nx) P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
     (env : ExecEnv) (hnx : nx = System.durableNonce env.lastBlockhash.1)
-    (hm : MemSafe P env.features) (t : TxnCtx) (instr : InstrInfo)
+    (t : TxnCtx) (instr : InstrInfo)
     (htop : InstrOnTop P instr) (cu : Nat) (h : P t) :
     P (dispatch invoke env t instr cu).txn := by
   have h' : P { t with returnData := {} } := hP.frame t _ rfl rfl rfl h
@@ -214,7 +206,7 @@ theorem dispatch_keeps (hP : CtxInv (SystemWrite nx) P) {invoke : Invoker} (hinv
             intro e
             rw [e, bpfLoaders_not_system] at hb
             exact Bool.false_ne_true hb
-          exact bpfLoaderExecute_keeps hP hinv _ hm _ _ ⟨htop, hns hne⟩ _ h'
+          exact bpfLoaderExecute_keeps hP hinv _ _ _ ⟨htop, hns hne⟩ _ h'
         · split
           · split <;> exact h'
           · split
@@ -230,18 +222,15 @@ theorem dispatch_keeps (hP : CtxInv (SystemWrite nx) P) {invoke : Invoker} (hinv
                 have hne : k ≠ Pubkey.systemProgram := hv ▸ vote_ne_system
                 repeat' split
                 all_goals exact (Vote.process_inv hP instr _ ⟨htop, hns hne⟩).keep_of_eq (by assumption) h'
-              · split <;> exact h
+              · split
+                · rename_i hkzk
+                  exact ZkElGamal.execute_keeps hP _ _ instr ⟨htop, hns (hkzk ▸ (by decide : Pubkey.zkElGamalProofProgram ≠ Pubkey.systemProgram))⟩ cu h'
+                · exact h
   · exact h
 
 /-! ## The instruction stack -/
 
 variable {G : TxnCtx → Prop}
-
-theorem MemSafe.framed {fs : FeatureSet} (hm : MemSafe G fs) (S : List InstrFrame) :
-    MemSafe (Framed G S) fs := by
-  rcases hm with hv | hf
-  · exact Or.inl hv
-  · exact Or.inr fun t idx a h => ⟨hf t idx a h.1, h.2⟩
 
 /-- An instruction that was pushed: its outcome is the dispatch's, with the
 instruction popped; it succeeds only if the dispatch did. -/
@@ -271,7 +260,7 @@ theorem executeInstrN_push_error (free : Nat) (env : ExecEnv) (t : TxnCtx) (inst
 /-- Executing an instruction, with everything it invokes, keeps `G` and
 leaves the instruction stack as it found it. -/
 theorem executeInstrN_keeps (env : ExecEnv)
-    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G) (hm : MemSafe G env.features) :
+    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G) :
     ∀ free S, InvokerKeeps (Framed G S) (executeInstrN free env) := by
   intro free
   induction free with
@@ -292,7 +281,7 @@ theorem executeInstrN_keeps (env : ExecEnv)
       have h1 : Framed G (f :: S) t1 := by
         rw [TxnCtx.push_ok hpush]
         exact TxnCtx.markCurrentInstr_keep (hG.framed (f :: S)) _ h0
-      have h2 := dispatch_keeps (hG.framed (f :: S)) (ih (f :: S)) env rfl (hm.framed _)
+      have h2 := dispatch_keeps (hG.framed (f :: S)) (ih (f :: S)) env rfl
         t1 instr (Framed.onTop f S) cu h1
       have h3 : Framed G S (dispatch (executeInstrN n env) env t1 instr cu).txn.pop.1 := by
         generalize (dispatch (executeInstrN n env) env t1 instr cu).txn = tt at h2
@@ -303,15 +292,15 @@ theorem executeInstrN_keeps (env : ExecEnv)
       split <;> exact h3
 
 theorem executeInstr_keeps (env : ExecEnv)
-    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G) (hm : MemSafe G env.features)
+    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G)
     (S : List InstrFrame) : InvokerKeeps (Framed G S) (executeInstr env) :=
-  fun t instr cu h => executeInstrN_keeps env hG hm _ S t instr cu h
+  fun t instr cu h => executeInstrN_keeps env hG _ S t instr cu h
 
 theorem executeTopLevel_keeps (env : ExecEnv)
-    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G) (hm : MemSafe G env.features)
+    (hG : AccountInv (SystemWrite (System.durableNonce env.lastBlockhash.1)) G)
     (S : List InstrFrame) (t : TxnCtx) (instr : InstrInfo) (cu index : Nat) (h : Framed G S t) :
     Framed G S (executeTopLevel env t instr cu index).txn :=
-  executeInstr_keeps env hG hm S _ instr cu
+  executeInstr_keeps env hG S _ instr cu
     (TxnCtx.beginTopLevel_keep (hG.framed S) instr index h)
 
 end Svm

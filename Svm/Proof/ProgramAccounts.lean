@@ -29,12 +29,11 @@ theorem Live.stored_get {b : SlotBank} (live : b.Live) (key : Pubkey) :
   | none => rfl
   | some a => simp [Account.stored?, live key a found]
 
-theorem Live.put {b : SlotBank} (live : b.Live) (key : Pubkey) (a : Account) : (b.put key a).Live := by
-  intro k acc found
-  by_cases same : k = key
-  · subst k
-    by_cases zero : a.lamports = 0 <;> simp_all [SlotBank.put]
-  · exact live _ _ ((put_account_ne b _ _ _ same) ▸ found)
+theorem live (b : SlotBank) : b.Live := by
+  intro k a found
+  rw [← lookup_accounts, AccountStore.lookup, Option.map_eq_some_iff] at found
+  obtain ⟨v, _, rfl⟩ := found
+  exact v.property
 
 end SlotBank
 

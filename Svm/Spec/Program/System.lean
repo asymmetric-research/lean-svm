@@ -1,7 +1,8 @@
-import Svm.Spec.Bincode
+import Svm.Spec.Codec
 import Svm.Spec.Runtime.Borrowed
 import Svm.Spec.Runtime.Sysvar
 import Svm.Spec.Crypto.Sha256
+import Svm.Spec.Txn.Message
 
 /-!
 # System program
@@ -23,14 +24,16 @@ namespace Svm
 def accountStorageOverhead : Nat := 128
 
 /-- Firedancer `fd_rent_exempt_minimum_balance` from the rent sysvar's bincode
-image (lamports per byte-year, exemption threshold as an IEEE double,
+(lamports per byte-year, exemption threshold as an IEEE double,
 burn percent).  Thresholds 1.0 and 2.0 are exact integer products; any
 other threshold goes through `f64` arithmetic and Rust's saturating cast,
-modelled with Lean's `Float` (opaque to proofs). -/
-def rentExemptMinimum (rent : ByteArray) (dataLen : Nat) : Nat :=
-  let lpb := loadLE rent 0 8
-  let bits := loadLE rent 8 8
+modelled with Lean's `Float` (opaque to proofs).  We could consider modelling
+the Float of pure UInt64/Nat, for now this is fine though. -/
+def rentExemptMinimum (rent : RentSysvar) (dataLen : Nat) : Nat :=
+  let lpb := rent.lamportsPerByteYear
+  let bits := rent.exemptionThresholdBits
   let bytes := dataLen + accountStorageOverhead
+  -- SIMD-0194 sets the threshold to 1.0: the first branch needs no float conversion.
   if bits == 0x3ff0000000000000 then (bytes * lpb) % 2 ^ 64
   else if bits == 0x4000000000000000 then (2 * bytes * lpb) % 2 ^ 64
   else
@@ -57,58 +60,30 @@ inductive Instruction where
   | upgradeNonceAccount
   | createAccountAllowPrefund (lamports space : Nat) (owner : Pubkey)
 
-/-- `PACKET_DATA_SIZE`: only this prefix of the data is decoded. -/
-def packetDataSize : Nat := 1232
+open Bincode Codec in
+/-- bincode `SystemInstruction`: a `u32` tag, then the fields of the variant. -/
+def Instruction.codec : Codec Instruction := variants u32 [
+  variant 0 (u64.prod (u64.prod key)) .createAccount lamports space owner,
+  variant 1 key .assign owner,
+  variant 2 u64 .transfer lamports,
+  variant 3 (key.prod (str.prod (u64.prod (u64.prod key)))) .createAccountWithSeed base seed lamports space owner,
+  variant 4 unit .advanceNonceAccount,
+  variant 5 u64 .withdrawNonceAccount lamports,
+  variant 6 key .initializeNonceAccount authority,
+  variant 7 key .authorizeNonceAccount authority,
+  variant 8 u64 .allocate space,
+  variant 9 (key.prod (str.prod (u64.prod key))) .allocateWithSeed base seed space owner,
+  variant 10 (key.prod (str.prod key)) .assignWithSeed base seed owner,
+  variant 11 (u64.prod (str.prod key)) .transferWithSeed lamports fromSeed fromOwner,
+  variant 12 unit .upgradeNonceAccount,
+  variant 13 (u64.prod (u64.prod key)) .createAccountAllowPrefund lamports space owner]
 
-/-- A System instruction is a little-endian `u32` tag followed by the fields
-of its variant. Only the first `packetDataSize` bytes are available to the
-decoder; bytes after the last field are ignored. -/
-def decode (data : ByteArray) : Option Instruction := do
-  let r : Bincode.Rd := { b := data.extract 0 packetDataSize }
-  let (tag, r) ← r.u32
-  match tag with
-  | 0 =>
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccount lamports space owner
-  | 1 => let (owner, _) ← r.key; return .assign owner
-  | 2 => let (l, _) ← r.u64; return .transfer l
-  | 3 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccountWithSeed base seed lamports space owner
-  | 4 => return .advanceNonceAccount
-  | 5 => let (l, _) ← r.u64; return .withdrawNonceAccount l
-  | 6 => let (k, _) ← r.key; return .initializeNonceAccount k
-  | 7 => let (k, _) ← r.key; return .authorizeNonceAccount k
-  | 8 => let (s, _) ← r.u64; return .allocate s
-  | 9 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .allocateWithSeed base seed space owner
-  | 10 =>
-    let (base, r) ← r.key
-    let (seed, r) ← r.str
-    let (owner, _) ← r.key
-    return .assignWithSeed base seed owner
-  | 11 =>
-    let (lamports, r) ← r.u64
-    let (seed, r) ← r.str
-    let (owner, _) ← r.key
-    return .transferWithSeed lamports seed owner
-  | 12 => return .upgradeNonceAccount
-  | 13 =>
-    let (lamports, r) ← r.u64
-    let (space, r) ← r.u64
-    let (owner, _) ← r.key
-    return .createAccountAllowPrefund lamports space owner
-  | _ => none
+/-- The instruction's bytes, as the loader's native CPI writes them. -/
+def Instruction.encode (ix : Instruction) : ByteArray := Instruction.codec.enc ix
+
+/-- Only the first `txnMtuV0` bytes are available to the decoder; bytes
+after the last field are ignored. -/
+def decode (data : ByteArray) : Option Instruction := Instruction.codec.decode (data.extract 0 txnMtuV0)
 
 /-- `SystemError` codes, returned as custom errors. -/
 def errAccountAlreadyInUse : U32 := 0
@@ -128,25 +103,19 @@ structure NonceState where
   uninitialized. -/
   data : Option (Pubkey × ByteArray × Nat)
 
-def NonceState.decode (d : ByteArray) : Option NonceState := do
-  let r : Bincode.Rd := { b := d }
-  let (version, r) ← r.u32
-  if version > 1 then none
-  let (kind, r) ← r.u32
-  match kind with
-  | 0 => return { version, data := none }
-  | 1 =>
-    let (auth, r) ← r.key
-    let (nonce, r) ← r.take 32
-    let (lps, _) ← r.u64
-    return { version, data := some (auth, nonce, lps) }
-  | _ => none
+open Bincode Codec in
+/-- The version, then `nonce::state::State`: uninitialized (0), or
+initialized (1) with the authority, the durable nonce and the lamports per
+signature. -/
+def NonceState.codec : Codec NonceState := record do
+  let version ← field (·.version) (u32.filter (· ≤ 1))
+  let data ← field (·.data) (optional u32 (key.prod ((bytes 32).prod u64)))
+  return { version, data }
 
-def NonceState.encode (s : NonceState) : ByteArray :=
-  let w (n v : Nat) : ByteArray := storeLE (ByteArray.mk (Array.replicate n 0)) 0 v n
-  match s.data with
-  | none => w 4 s.version ++ w 4 0
-  | some (auth, nonce, lps) => w 4 s.version ++ w 4 1 ++ auth.bytes ++ nonce ++ w 8 lps
+/-- Trailing bytes are ignored. -/
+def NonceState.decode (d : ByteArray) : Option NonceState := NonceState.codec.decode d
+
+def NonceState.encode (s : NonceState) : ByteArray := NonceState.codec.enc s
 
 /-- `DURABLE_NONCE` derived from a blockhash. -/
 def durableNonce (blockhash : ByteArray) : ByteArray :=
@@ -273,25 +242,20 @@ def requireRecentBlockhashes (i : Nat) (env : Env) : M Unit := do
   requireKey i Pubkey.sysvarRecentBlockhashes
   if env.sysvars.recentBlockhashes.isNone then throw .unsupportedSysvar
 
-def requireRent (i : Nat) (env : Env) : M ByteArray := do
+def requireRent (i : Nat) (env : Env) : M RentSysvar := do
   requireKey i Pubkey.sysvarRent
   let some r := env.sysvars.rent | throw .unsupportedSysvar
   return r
 
 def recentBlockhashesEmpty (env : Env) : Bool :=
   match env.sysvars.recentBlockhashes with
-  | some d => loadLE d 0 8 == 0
+  | some d => d.entries.isEmpty
   | none => true
 
 /-- Firedancer `fd_system_program_set_nonce_state`: overwrite the start of
 the account's data. -/
-def setNonceState (i : Nat) (s : NonceState) : M Unit := do
-  lift fun t ins => (t.canDataBeChanged ins i).map fun _ => t
-  let a ← acctAt i
-  let enc := s.encode
-  if enc.size > a.data.size then throw .accountDataTooSmall
-  let some (idx, _) := (← txn).instrAcct? (← instr) i | throw .missingAccount
-  setTxn ((← txn).setAccount idx { a with data := enc.copySlice 0 a.data 0 enc.size })
+def setNonceState (i : Nat) (s : NonceState) : M Unit :=
+  lift fun t ins => t.writeDataAt ins i 0 s.encode
 
 def decodeNonce (i : Nat) : M NonceState := do
   let some s := NonceState.decode (← acctAt i).data | throw .invalidAccountData
@@ -376,6 +340,8 @@ def execute (env : Env) (data : ByteArray) : M Unit := do
     requireAccts 2
     let authority ← keyAt 1
     createAccount 0 1 lamports space owner authority
+  -- SIMD-0312: the destination may already hold lamports; a funding
+  -- account is only needed when this instruction transfers lamports.
   | .createAccountAllowPrefund lamports space owner =>
     if !env.allowPrefund then throw .invalidInstructionData
     let fromIdx ← if lamports > 0 then do requireAccts 2; pure 1 else do requireAccts 1; pure 0

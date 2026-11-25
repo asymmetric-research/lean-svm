@@ -27,6 +27,25 @@ structure SupplyAccounted (lookup : AccountLookup) (program mint : Pubkey) (inve
   complete : ∀ key, key ∉ inventory → balanceAt lookup program mint key = 0
   issued : ∃ supply, issued? lookup program mint = some supply ∧ circulating lookup program mint inventory = supply.toNat
 
+/-- Mint accounting over the bank itself, with no caller-supplied holder list. -/
+def bankCirculating (b : SlotBank) (program mint : Pubkey) : Nat :=
+  circulating (b.programAccounts program) program mint b.accounts.keys.toArray
+
+private theorem bankComplete (b : SlotBank) (program mint k : Pubkey) (missing : k ∉ b.accounts.keys.toArray) :
+    balanceAt (b.programAccounts program) program mint k = 0 := by
+  have absent : b.account k = none := by
+    cases h : b.account k with
+    | none => rfl
+    | some a =>
+      exact False.elim (missing (by simpa using (b.accounts.mem_keys k).mpr (by simp [h])))
+  simp [balanceAt, SlotBank.programAccounts, absent]
+
+theorem bankSupplyAccounted_iff (b : SlotBank) (program mint : Pubkey) :
+    SupplyAccounted (b.programAccounts program) program mint b.accounts.keys.toArray ↔
+      ∃ supply, issued? (b.programAccounts program) program mint = some supply ∧
+        bankCirculating b program mint = supply.toNat := by
+  exact ⟨(·.issued), fun issued => ⟨by simpa using b.accounts.nodup_keys, bankComplete b program mint, issued⟩⟩
+
 theorem SupplyAccounted.bounded {lookup : AccountLookup} {program mint : Pubkey} {inventory : Array Pubkey}
     (h : SupplyAccounted lookup program mint inventory) : circulating lookup program mint inventory < 2^64 := by
   obtain ⟨supply, _, total⟩ := h.issued
@@ -64,20 +83,36 @@ def AccountedMints (lookup : AccountLookup) (quantities : Pubkey → Option U64)
 abbrev BalancesAccounted (b : SlotBank) (quantities : Pubkey → Option U64) : Prop :=
   AccountedMints (b.programAccounts Pubkey.tokenProgram) quantities
 
+/-- The invariant used by the transaction-history proofs can equivalently
+be checked directly on the finite bank, without existential inventories. -/
+theorem balancesAccounted_iff (b : SlotBank) (quantities : Pubkey → Option U64) :
+    BalancesAccounted b quantities ↔ ∀ mint n, quantities mint = some n →
+      issued? (b.programAccounts Pubkey.tokenProgram) Pubkey.tokenProgram mint = some n ∧
+      bankCirculating b Pubkey.tokenProgram mint = n.toNat := by
+  constructor
+  · intro h mint n named
+    obtain ⟨issued, keys, acct⟩ := h mint n named
+    refine ⟨issued, Eq.trans ?_ (acct.circulating_of_issued issued)⟩
+    exact AccountTable.total_eq_of_support _ _ keys (by simpa using b.accounts.nodup_keys) acct.unique
+      (bankComplete b Pubkey.tokenProgram mint) acct.complete
+  · intro h mint n named
+    obtain ⟨issued, sum⟩ := h mint n named
+    exact ⟨issued, _, (bankSupplyAccounted_iff ..).mpr ⟨n, issued, sum⟩⟩
+
 /-- Covers all failing transactions, regardless of instruction type, account
 aliases, CPI, mapping mode or how far a program ran before failure. -/
 theorem failed_txn_accounts (bank : SlotBank) (tx : Txn)
-    (failed : (executeTxn bank.toBank tx).error.isNone = false) :
-    (bank.commitAccounts tx.numSignatures (executeTxn bank.toBank tx)).programAccounts Pubkey.tokenProgram =
+    {o} (ran : executeTxn bank.toBank tx = .ok o) (failed : o.error.isNone = false) :
+    (bank.commitAccounts tx.numSignatures o).programAccounts Pubkey.tokenProgram =
       bank.programAccounts Pubkey.tokenProgram :=
-  bank.failed_txn_preserves_program tx Pubkey.tokenProgram (by decide) failed
+  bank.failed_txn_preserves_program tx Pubkey.tokenProgram ran (by decide) failed
 
 theorem failed_txn_supply (bank : SlotBank) (tx : Txn) (mint : Pubkey) (inventory : Array Pubkey)
-    (failed : (executeTxn bank.toBank tx).error.isNone = false)
-    {next : SlotBank} (hc : bank.commit tx (executeTxn bank.toBank tx) = .ok next) :
+    {o} (ran : executeTxn bank.toBank tx = .ok o) (failed : o.error.isNone = false)
+    {next : SlotBank} (hc : bank.commit tx o = .ok next) :
     SupplyAccounted (next.programAccounts Pubkey.tokenProgram)
         Pubkey.tokenProgram mint inventory ↔
       SupplyAccounted (bank.programAccounts Pubkey.tokenProgram) Pubkey.tokenProgram mint inventory := by
-  rw [SlotBank.commit_ok_programAccounts hc, failed_txn_accounts bank tx failed]
+  rw [SlotBank.commit_ok_programAccounts hc, failed_txn_accounts bank tx ran failed]
 
 end Svm.Examples.PToken.Ledger

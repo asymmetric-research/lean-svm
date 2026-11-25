@@ -6,7 +6,8 @@ fail=0
 check() { # check <dir> <allowed import regex>
   while IFS= read -r line; do
     echo "layering violation: $line"; fail=1
-  done < <(grep -rnE '^import ' "$1" | grep -vE "import ($2)(\.|$| )" || true)
+  done < <(grep -rnE '^import ' "$1" | grep -vE "import ($2)(\.|$| )" |
+    grep -vE '^Svm/Spec/Runtime/AccountStore\.lean:[0-9]+:import Std\.Data\.ExtTreeMap$' || true)
 }
 check Svm/Spec  'Svm\.Spec'
 check Svm/Exec  'Svm\.Spec|Svm\.Exec|Std|Lean'
@@ -18,7 +19,7 @@ if grep -rnE --include='*.lean' '@\[[^]]*(implemented_by|extern)|^\s*(private )?
 # The spec must stay unfoldable by proofs: no partial definitions or
 # while loops (both compile to opaque fixpoints).
 if grep -rnE --include='*.lean' '^\s*(private\s+)?partial def|\bwhile\b' Svm/Spec Svm/Proof; then fail=1; fi
-# No sorry anywhere, and axioms only in the crypto interface.
-if grep -rnw --include='*.lean' 'sorry' Svm Main.lean; then fail=1; fi
-if grep -rnE --include='*.lean' '^\s*axiom ' Svm | grep -v 'Svm/Spec/Crypto/Iface.lean'; then fail=1; fi
+# No sorry and no axioms anywhere.
+if grep -rnw --include='*.lean' 'sorry' Svm Main.lean TestMain.lean; then fail=1; fi
+if grep -rnE --include='*.lean' '^\s*axiom ' Svm; then fail=1; fi
 exit $fail

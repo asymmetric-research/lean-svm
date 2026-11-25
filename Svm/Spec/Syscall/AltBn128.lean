@@ -13,8 +13,9 @@ Agave: `syscalls/src/lib.rs` (`SyscallAltBn128`,
 
 Addition and scalar multiplication in `G1` and `G2`, the pairing check,
 and point compression, in the encodings of EIP-196/197 (big endian) and of
-arkworks (little endian, selected by bit 7 of the operation).  Invalid
-input is reported in `r0` (1), not as an error.
+arkworks (SIMD-0284 little endian, selected by bit 7 of the operation).
+SIMD-0129 reports invalid curve input in `r0` (1); a bad memory address
+still faults the syscall.
 
 Mainnet baseline: `alt_bn128_little_endian` and
 `enable_alt_bn128_g2_syscalls` are assumed active.
@@ -31,7 +32,7 @@ def flagInf : Nat := 0x40
 def flagNeg : Nat := 0x80
 
 def toNat (b : ByteArray) (be : Bool) : Nat :=
-  if be then b.foldl (fun acc x => acc * 256 + x.toNat) 0 else loadLE b 0 b.size
+  if be then beNat b else loadLE b 0 b.size
 
 def ofNat (n : Nat) (be : Bool) : ByteArray :=
   let le := ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (n / 256 ^ i % 256))
@@ -124,16 +125,16 @@ def g1Add (input : ByteArray) (be : Bool) : Option ByteArray := do
   let b ← g1 (buf.extract 64 128) be
   return g1Bytes (Crypto.Bn254.g1Add a b) be
 
-/-- Firedancer `fd_bn254_g1_scalar_mul_syscall`: the scalar is any 256-bit
-number. -/
+/-- SIMD-0222: the G1 multiplication input is at most 96 bytes (not 128).
+The SIMD-0284 little-endian encoding requires all 96 bytes. -/
 def g1Mul (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size > 96 || (!be && input.size ≠ 96) then none
   let buf := pad input 96
   let a ← g1 (buf.extract 0 64) be
   return g1Bytes (Crypto.Bn254.g1Mul (toNat (buf.extract 64 96) be) a) be
 
-/-- Firedancer `fd_bn254_g2_add_syscall`: the points need only be on the
-twist. -/
+/-- SIMD-0302: G2 addition only checks the twist equation; scalar
+multiplication below also checks subgroup membership. -/
 def g2Add (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 256 then none
   let a ← g2OnCurveOnly (input.extract 0 128) be
@@ -146,7 +147,8 @@ def g2Mul (input : ByteArray) (be : Bool) : Option ByteArray := do
   let a ← g2 (input.extract 0 128) be
   return g2Bytes (Crypto.Bn254.g2Mul (toNat (input.extract 128 160) be) a) be
 
-/-- Firedancer `fd_bn254_pairing_is_one_syscall`: 1 if the product of the
+/-- SIMD-0334: only whole 192-byte pairs may be passed.
+`fd_bn254_pairing_is_one_syscall`: 1 if the product of the
 pairings of the (G1, G2) pairs is one, else 0, as a 256-bit number. -/
 def pairing (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size % 192 ≠ 0 then none
@@ -162,7 +164,7 @@ def g1Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 64 then none
   match ← g1Raw input be with
   | none => return withFlag (zeros 32) be (topByte (input.extract 32 64) be &&& flagInf)
-  | some (x, y) => return if fIsNeg y then withFlag (ofNat x be) be flagNeg else ofNat x be
+  | some (x, y) => return if fIsLargest y then withFlag (ofNat x be) be flagNeg else ofNat x be
 
 /-- Firedancer `fd_bn254_g1_decompress`. -/
 def g1Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
@@ -171,7 +173,7 @@ def g1Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
   let (x, isInf, isNeg) ← fp input be true
   if isInf then return zeros 64
   let y ← fsqrt (fadd (fmul (fmul x x) x) g1B)
-  let y := if isNeg != fIsNeg y then fneg y else y
+  let y := if isNeg != fIsLargest y then fneg y else y
   return ofNat x be ++ ofNat y be
 
 /-- Firedancer `fd_bn254_g2_compress`. -/
@@ -179,7 +181,7 @@ def g2Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
   if input.size ≠ 128 then none
   match ← g2Raw input be with
   | none => return withFlag (zeros 64) be (topByte (input.extract 64 128) be &&& flagInf)
-  | some (x, y) => return if y.isNeg then withFlag (fp2Bytes x be) be flagNeg else fp2Bytes x be
+  | some (x, y) => return if y.isLargest then withFlag (fp2Bytes x be) be flagNeg else fp2Bytes x be
 
 /-- Firedancer `fd_bn254_g2_decompress`. -/
 def g2Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
@@ -188,7 +190,7 @@ def g2Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
   let (x, isInf, isNeg) ← fp2 input be true
   if isInf then return zeros 128
   let y ← (((x.mul x).mul x).add g2B).sqrt
-  let y := if isNeg != y.isNeg then y.neg else y
+  let y := if isNeg != y.isLargest then y.neg else y
   return fp2Bytes x be ++ fp2Bytes y be
 
 end Bn
@@ -199,7 +201,7 @@ def bnSyscall (cost outSz : Nat) (f : ByteArray → Option ByteArray) (inputAddr
     SysM Unit := do
   charge cost
   let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := outSz, isSlice := true }]
-    | throw .syscall
+    | fail .syscall
   let input ← readSlice (← sliceLd inputAddr 1 inputSz) inputSz
   match f input with
   | some bytes =>
@@ -211,7 +213,7 @@ def bnSyscall (cost outSz : Nat) (f : ByteArray → Option ByteArray) (inputAddr
 3 pairing check, 4 add and 6 multiply in `G2`; bit 7 selects little
 endian. -/
 def altBn128GroupOp : Syscall := fun op inputAddr inputSz resultAddr _ => do
-  if op ≥ 256 then throw .syscall
+  if op ≥ 256 then fail .syscall
   let be := op < 128
   match op % 128 with
   | 0 => bnSyscall 334 64 (Bn.g1Add · be) inputAddr inputSz resultAddr
@@ -221,7 +223,7 @@ def altBn128GroupOp : Syscall := fun op inputAddr inputSz resultAddr _ => do
   | 3 =>
     let cost := satAdd (satAdd (36364 + hashBaseCostBn + 32) (satMul 12121 (inputSz / 192 - 1))) inputSz
     bnSyscall cost 32 (Bn.pairing · be) inputAddr inputSz resultAddr
-  | _ => throw .syscall
+  | _ => fail .syscall
 where
   /-- `FD_VM_SHA256_BASE_COST`, part of the pairing cost. -/
   hashBaseCostBn : Nat := 85
@@ -229,13 +231,13 @@ where
 /-- `sol_alt_bn128_compression`.  Operations: 0 compress and 1 decompress
 in `G1`, 2 and 3 in `G2`; bit 7 selects little endian. -/
 def altBn128Compression : Syscall := fun op inputAddr inputSz resultAddr _ => do
-  if op ≥ 256 then throw .syscall
+  if op ≥ 256 then fail .syscall
   let be := op < 128
   match op % 128 with
   | 0 => bnSyscall (30 + syscallBaseCost) 32 (Bn.g1Compress · be) inputAddr inputSz resultAddr
   | 1 => bnSyscall (398 + syscallBaseCost) 64 (Bn.g1Decompress · be) inputAddr inputSz resultAddr
   | 2 => bnSyscall (86 + syscallBaseCost) 64 (Bn.g2Compress · be) inputAddr inputSz resultAddr
   | 3 => bnSyscall (13610 + syscallBaseCost) 128 (Bn.g2Decompress · be) inputAddr inputSz resultAddr
-  | _ => throw .syscall
+  | _ => fail .syscall
 
 end Svm.Sys
