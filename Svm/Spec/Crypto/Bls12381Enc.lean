@@ -32,7 +32,9 @@ def restZero (b : ByteArray) : Bool :=
   (b.get! 0).toNat &&& 0x3f == 0 && (b.extract 1 b.size).data.all (· == 0)
 
 /-- An uncompressed `G1` point on the curve (not necessarily in the
-subgroup); the compressed and sign flags must be clear. -/
+subgroup); the compressed and sign flags must be clear.  The two curve
+points with `x = 0`, `(0, ±2)`, are rejected: `blst_p1_deserialize` reports
+them as not in the group even when the caller skips the subgroup check. -/
 def g1Parse (b : ByteArray) : Option G1 :=
   let b0 := (b.get! 0).toNat
   if b0 &&& 0xa0 ≠ 0 then none
@@ -40,7 +42,7 @@ def g1Parse (b : ByteArray) : Option G1 :=
   else
     let x := beNat (b.extract 0 48)
     let y := beNat (b.extract 48 96)
-    if x ≥ p || y ≥ p || !g1OnCurve x y then none else some (some (x, y))
+    if x ≥ p || y ≥ p || !g1OnCurve x y || x = 0 then none else some (some (x, y))
 
 def g1Ser (pt : G1) : ByteArray :=
   match pt with

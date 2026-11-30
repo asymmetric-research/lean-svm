@@ -26,5 +26,21 @@ def run : IO Unit := do
   unless empty.vm.getReg 0 == 0 && empty.vm.cu == 7727 &&
       empty.vm.mem.heap == Bytes.le 32 1 ++ heap.extract 32 64 do
     throw (IO.userError "incorrect empty MSM identity, cost or output width")
+  -- BLS12-381 G1 addition and subtraction skip the subgroup check, but still
+  -- reject (0, 2): it is on the curve, and `blst` refuses to decode x = 0.
+  let g := Crypto.Bls12381.be48 0x17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb
+    ++ Crypto.Bls12381.be48 0x08b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3edd03cc744a2888ae40caa232946c5e7e1
+  let onHeap (left : ByteArray) : SysState :=
+    let blsHeap := left ++ g ++ ByteArray.mk (Array.replicate 96 0xee)
+    { s with vm := { s.vm with toMachine := s.vm.toMachine.setMem ⟨.empty, .empty, blsHeap, #[], 0⟩ } }
+  for op in [0, 1] do
+    let (.ok (), sum) := (Sys.curveGroupOp 0x85 op addr (addr + 96) (addr + 192)).run.run (onHeap g)
+      | throw (IO.userError "G1 addition of the generator failed")
+    unless sum.vm.getReg 0 == 0 do throw (IO.userError "G1 addition rejected the generator")
+    let x0 := onHeap (Crypto.Bls12381.be48 0 ++ Crypto.Bls12381.be48 2)
+    let (.ok (), out) := (Sys.curveGroupOp 0x85 op addr (addr + 96) (addr + 192)).run.run x0
+      | throw (IO.userError "G1 addition with x = 0 failed hard")
+    unless out.vm.getReg 0 == 1 && out.vm.mem.heap == x0.vm.mem.heap do
+      throw (IO.userError "G1 addition accepted an operand with x = 0")
 
 end Svm.Test.CurveSyscalls
