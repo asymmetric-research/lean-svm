@@ -1,5 +1,6 @@
 import Svm.Exec.Blake3
 import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Block
 
 /-!

@@ -1,4 +1,5 @@
 import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Runtime.Serialize
 
 namespace Svm.Exec.Serialize

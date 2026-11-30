@@ -1,5 +1,5 @@
 import Svm.Exec.PubkeyMap
-import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Block
 
 namespace Svm.Exec.EpochRewards

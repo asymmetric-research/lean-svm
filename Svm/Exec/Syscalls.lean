@@ -1,4 +1,5 @@
 import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Exec.Syscall
 import Svm.Exec.Ed25519
 import Svm.Spec.Runtime.Executor

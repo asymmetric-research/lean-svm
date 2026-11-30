@@ -1,5 +1,5 @@
 import Svm.Spec.Sbpf.Memory
-import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 
 namespace Svm
 

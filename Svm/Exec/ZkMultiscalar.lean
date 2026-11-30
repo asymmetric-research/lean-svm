@@ -1,4 +1,5 @@
 import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Program.ZkElGamal
 
 /-! Materialize the positive digit sums once per scalar column. The

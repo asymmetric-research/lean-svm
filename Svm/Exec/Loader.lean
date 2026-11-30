@@ -1,4 +1,5 @@
 import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Exec.Elf
 import Svm.Spec.Runtime.ProgramLoad
 

@@ -1,3 +1,5 @@
+import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Txn.Wire
 import Svm.Exec.Memory
 import Svm.Exec.Field25519

@@ -1,5 +1,5 @@
 import Svm.Exec.Par
-import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Hash.LtHash
 
 /-!

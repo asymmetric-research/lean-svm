@@ -1,5 +1,5 @@
 import Std.Data.HashMap.Lemmas
-import Svm.Exec.Specialize
+import Svm.Exec.CompileForExec
 import Svm.Spec.Chain
 
 namespace Svm.Exec.Alpenglow
