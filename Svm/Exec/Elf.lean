@@ -66,12 +66,29 @@ private theorem readAt_pad [Inhabited α] (c : Bincode.Codec α) (width : Nat) (
     · rfl
     · exact Bytes.loadLE_append_zeros ..
 
+section
+open Bincode Codec
+/-- A field read in bounds, then the rest of the record. -/
+private theorem uint_step (get : s → Nat) (n : Nat) (f : Nat → Fields s β) (b : ByteArray) (pos : Nat)
+    (h : pos + n ≤ b.size) :
+    (field get (uint n) >>= f).dec { b, pos } = (f (loadLE b pos n)).dec { b, pos := pos + n } := by
+  simp only [bind_dec, field_dec, uint_at, ite_none_neg (Nat.not_lt.mpr h), Option.bind_some]
+
+private theorem skip_step (get : s → Unit) (n : Nat) (f : Unit → Fields s β) (b : ByteArray) (pos : Nat)
+    (h : pos + n ≤ b.size) :
+    (field get (skip n) >>= f).dec { b, pos } = (f ()).dec { b, pos := pos + n } := by
+  simp only [bind_dec, field_dec, skip_at, ite_none_neg (Nat.not_lt.mpr h), Option.bind_some]
+end
+
 /-- Unfold a header codec into its reads, then read the fields in turn: each
-read is in bounds and finds the bytes of the original buffer. -/
-macro "read_fields" codec:ident hl:ident : tactic => `(tactic|
-  simp (disch := omega) only [$codec:ident, record_dec, bind_dec, field_dec, pure_dec, Bincode.Codec.u8,
-    Bincode.Codec.u16, Bincode.Codec.u32, Bincode.Codec.u64, uint_at, skip_at, ite_none_neg, Option.bind_some,
-    $hl:ident, Nat.add_assoc, Nat.reduceAdd, Nat.zero_add])
+read is in bounds and finds the bytes of the original buffer.
+
+Each step consumes one field, so `omega` only sees one bound at a time.
+Unfolding every read before discharging the bounds took 15 GB on `Ehdr`. -/
+macro "read_fields" codec:ident hl:ident : tactic => `(tactic| (
+  simp (disch := omega) only [$codec:ident, record_dec, Bincode.Codec.u8, Bincode.Codec.u16,
+    Bincode.Codec.u32, Bincode.Codec.u64, uint_step, skip_step, pure_dec]
+  simp only [$hl:ident, Nat.add_assoc, Nat.reduceAdd, Nat.zero_add]))
 
 def Ehdr.readFast (b : ByteArray) (off : Nat) : Ehdr :=
   { magic := loadLE b off 4, elfClass := loadLE b (off + 4) 1, dataEncoding := loadLE b (off + 5) 1
