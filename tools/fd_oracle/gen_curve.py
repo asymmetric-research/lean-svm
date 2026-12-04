@@ -8,7 +8,8 @@ point encodings.  This generator calls `sol_alt_bn128_group_op`,
 `sol_alt_bn128_compression`, `sol_curve_validate_point`,
 `sol_curve_group_op`, `sol_curve_decompress` and
 `sol_curve_multiscalar_mul` with inputs built for those edges: points that
-are on a curve but outside the prime-order subgroup, coordinates of `p` or
+are on a curve but outside the prime-order subgroup, the BLS12-381 G1 points
+with `x = 0` (which `blst` refuses to decode), coordinates of `p` or
 more, every combination of the encoding's flag bits, encodings of the point
 at infinity with stray bits, scalars at and above the group order, inputs
 one byte too short or too long, both byte orders.
@@ -148,6 +149,7 @@ def flag_bits(rng, b, be, size):
 def pick_point(rng, curve, h, n):
     r = rng.random()
     if r < 0.08: return None
+    if r < 0.12 and curve is BLS1: return (0, rng.choice([2, curve.p - 2]))   # on the curve, x = 0
     if r < 0.3 and h != 1: return curve.rand_point(rng)          # on the curve, outside the subgroup
     if r < 0.38:
         x = (rng.randrange(curve.p), rng.randrange(curve.p)) if curve.ext else rng.randrange(curve.p)
