@@ -136,7 +136,7 @@ theorem aluEval_v2_w32_upper_zero (op : AluOp) (isImm : Bool) (d s x : U64)
     | exact absurd rfl hmul
     | exact absurd rfl hmov
     | (cases isImm <;>
-        simp only [aluEval, he, hs, pure, Except.pure, ↓reduceIte, Bool.false_eq_true] at h <;>
+        simp only [aluEval, he, hs, pure, Except.pure, ↓reduceIte] at h <;>
         (try split at h) <;> cases h <;> clear he hs hmul hmov <;>
         simp only [zx32, lo32] <;> bv_decide)
 

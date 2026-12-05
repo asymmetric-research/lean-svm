@@ -62,5 +62,12 @@ def callxUsesDstReg (v : SbpfVersion) : Bool := v.geV3
 theorem pqr_jmp32_exclusive (v : SbpfVersion) : ¬ (v.enablePqr ∧ v.enableJmp32) := by
   cases v <;> decide
 
+/-- Every version that swaps the operands of `sub imm` also zero-extends
+32-bit results (Firedancer has one `0x14`/`0x14depr` pair for both);
+`aluEval`'s 32-bit `sub` relies on it. -/
+theorem swapSub_eq_explicitSignExtension (v : SbpfVersion) :
+    v.swapSubRegImmOperands = v.explicitSignExtensionOfResults := by
+  cases v <;> rfl
+
 end SbpfVersion
 end Svm

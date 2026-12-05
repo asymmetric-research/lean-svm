@@ -68,8 +68,8 @@ attribute [sbpf] SbpfVersion.manualStackFrameBump SbpfVersion.stackFrameGaps Sbp
   SbpfVersion.moveMemoryIxClasses SbpfVersion.staticSyscalls SbpfVersion.stricterElfHeaders
   SbpfVersion.lowerRodataVaddr SbpfVersion.enableJmp32 SbpfVersion.callxUsesDstReg SbpfVersion.geV3
 
-attribute [sbpf] exec aluEval negEval pqrEval endianEval Cond.eval Cond.eval32 Operand.sx Operand.zx
-  Operand.isImm jumpTarget lo32 pure Except.pure bind Except.bind
+attribute [sbpf] exec aluEval negEval pqrEval signedDiv endianEval Cond.eval Cond.eval32 Cond.evalBy
+  Operand.sx Operand.zx Operand.isImm jumpTarget lo32 pure Except.pure bind Except.bind
 
 /-! Immediates and offsets are literals in a concrete program; their
 extensions to 64 bits are evaluated, not unfolded. -/

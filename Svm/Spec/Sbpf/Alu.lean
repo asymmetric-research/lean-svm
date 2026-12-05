@@ -45,9 +45,7 @@ def aluEval (v : SbpfVersion) (w : Width) (op : AluOp) (isImm : Bool) (d s : U64
     match op with
     | .add  => pure (ext (a + b))                                   -- 0x04 0x0c
     | .sub  =>                                                      -- 0x14 0x1c
-      if isImm then
-        pure (if v.swapSubRegImmOperands then zx32 (b - a) else sx32 (a - b))
-      else pure (ext (a - b))
+      pure (ext (if isImm && v.swapSubRegImmOperands then b - a else a - b))
     | .mul  => pure (sx32 (a * b))                                  -- 0x24 0x2cdepr
     | .div  => if b == 0 then throw .divideByZero else pure (zx32 (a / b)) -- 0x34 0x3cdepr
     | .or   => pure (zx32 (a ||| b))                                -- 0x44 0x4c
@@ -66,6 +64,14 @@ def negEval (w : Width) (d : U64) : U64 :=
   | .w32 => zx32 (-(lo32 d))
   | .w64 => -d
 
+/-- A signed quotient or remainder `op a b`: faults on a zero divisor and on
+`min / -1`, whose quotient does not fit. -/
+@[inline] def signedDiv [BEq I] [OfNat I 0] [OfNat I 1] [Neg I] (min : I) (op : I → I → I) (a b : I) :
+    Except Fault I :=
+  if b == 0 then throw .divideByZero
+  else if a == min && b == -1 then throw .divideOverflow
+  else pure (op a b)
+
 /-- PQR class.  `ss` is the second operand with a sign-extended immediate,
 `sz` with a zero-extended immediate (they coincide for a register operand).
 Unsigned 64-bit forms use `sz`, everything else `ss`. -/
@@ -78,14 +84,8 @@ def pqrEval (w : Width) (op : PqrOp) (d ss sz : U64) : Except Fault U64 :=
     | .udiv  => if sz == 0 then throw .divideByZero else pure (d / sz) -- 0x56 0x5e
     | .urem  => if sz == 0 then throw .divideByZero else pure (d % sz) -- 0x76 0x7e
     | .shmul => pure (smulHi d ss)                                     -- 0xb6 0xbe
-    | .sdiv  =>                                                        -- 0xd6 0xde
-      if ss == 0 then throw .divideByZero
-      else if d == 0x8000000000000000 && ss == 0xFFFFFFFFFFFFFFFF then throw .divideOverflow
-      else pure (d.toInt64 / ss.toInt64).toUInt64
-    | .srem  =>                                                        -- 0xf6 0xfe
-      if ss == 0 then throw .divideByZero
-      else if d == 0x8000000000000000 && ss == 0xFFFFFFFFFFFFFFFF then throw .divideOverflow
-      else pure (d.toInt64 % ss.toInt64).toUInt64
+    | .sdiv  => return (← signedDiv Int64.minValue (· / ·) d.toInt64 ss.toInt64).toUInt64 -- 0xd6 0xde
+    | .srem  => return (← signedDiv Int64.minValue (· % ·) d.toInt64 ss.toInt64).toUInt64 -- 0xf6 0xfe
   | .w32 =>
     let a := lo32 d
     let b := lo32 ss
@@ -93,14 +93,8 @@ def pqrEval (w : Width) (op : PqrOp) (d ss sz : U64) : Except Fault U64 :=
     | .lmul  => pure (zx32 (a * b))                                          -- 0x86 0x8e
     | .udiv  => if b == 0 then throw .divideByZero else pure (zx32 (a / b))  -- 0x46 0x4e
     | .urem  => if b == 0 then throw .divideByZero else pure (zx32 (a % b))  -- 0x66 0x6e
-    | .sdiv  =>                                                              -- 0xc6 0xce
-      if b == 0 then throw .divideByZero
-      else if a == 0x80000000 && b == 0xFFFFFFFF then throw .divideOverflow
-      else pure (zx32 (a.toInt32 / b.toInt32).toUInt32)
-    | .srem  =>                                                              -- 0xe6 0xee
-      if b == 0 then throw .divideByZero
-      else if a == 0x80000000 && b == 0xFFFFFFFF then throw .divideOverflow
-      else pure (zx32 (a.toInt32 % b.toInt32).toUInt32)
+    | .sdiv  => return zx32 (← signedDiv Int32.minValue (· / ·) a.toInt32 b.toInt32).toUInt32 -- 0xc6 0xce
+    | .srem  => return zx32 (← signedDiv Int32.minValue (· % ·) a.toInt32 b.toInt32).toUInt32 -- 0xe6 0xee
     -- No 32-bit high-multiply opcodes exist; `decode` never produces these.
     | .uhmul | .shmul => throw .unsupportedInstruction
 
@@ -112,34 +106,27 @@ def endianEval (big : Bool) (bits : U32) (d : U64) : Except Fault U64 :=
   | 64 => pure (if big then bswap64 d else d)
   | _  => throw .invalidInstruction
 
-/-- Jump conditions on 64-bit operands. -/
-def Cond.eval (c : Cond) (a b : U64) : Bool :=
+/-- Jump conditions on operands of type `W`; signed conditions compare them
+as `signed` reads them. -/
+@[inline] def Cond.evalBy [BEq W] [LT W] [LE W] [DecidableLT W] [DecidableLE W] [AndOp W] [OfNat W 0]
+    [LT S] [LE S] [DecidableLT S] [DecidableLE S] (signed : W → S) (c : Cond) (a b : W) : Bool :=
   match c with
   | .eq  => a == b
   | .gt  => b < a
   | .ge  => b ≤ a
   | .set => (a &&& b) != 0
   | .ne  => a != b
-  | .sgt => b.toInt64 < a.toInt64
-  | .sge => b.toInt64 ≤ a.toInt64
+  | .sgt => signed b < signed a
+  | .sge => signed b ≤ signed a
   | .lt  => a < b
   | .le  => a ≤ b
-  | .slt => a.toInt64 < b.toInt64
-  | .sle => a.toInt64 ≤ b.toInt64
+  | .slt => signed a < signed b
+  | .sle => signed a ≤ signed b
+
+/-- Jump conditions on 64-bit operands. -/
+def Cond.eval (c : Cond) (a b : U64) : Bool := c.evalBy UInt64.toInt64 a b
 
 /-- Jump conditions on 32-bit operands. -/
-def Cond.eval32 (c : Cond) (a b : U32) : Bool :=
-  match c with
-  | .eq  => a == b
-  | .gt  => b < a
-  | .ge  => b ≤ a
-  | .set => (a &&& b) != 0
-  | .ne  => a != b
-  | .sgt => b.toInt32 < a.toInt32
-  | .sge => b.toInt32 ≤ a.toInt32
-  | .lt  => a < b
-  | .le  => a ≤ b
-  | .slt => a.toInt32 < b.toInt32
-  | .sle => a.toInt32 ≤ b.toInt32
+def Cond.eval32 (c : Cond) (a b : U32) : Bool := c.evalBy UInt32.toInt32 a b
 
 end Svm
