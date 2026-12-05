@@ -144,26 +144,13 @@ theorem many_local {f : Rd → Option (α × Rd)} (hf : Local f) : ∀ n, Local 
   | n + 1 => (many_local hf n).bind fun xs => hf.bind fun x => pure_local (xs.push x)
 
 theorem vec_local {c : Codec α} (hc : Local c.dec) (max : Nat) : Local (vec max c).dec := by
-  have e : (vec max c).dec = fun r => (Rd.u64 r).bind fun w => if w.1 > max then none else Rd.many c.dec w.1 w.2 := by
-    funext r
-    show Rd.vec max c.dec r = _
-    unfold Rd.vec
-    simp only [Option.bind_eq_bind, Option.bind_none]
-  rw [e]
   refine (uint_local 8).bind fun n => ?_
   by_cases h : n > max
-  · simpa only [h, ite_true] using none_local
-  · simpa only [h, ite_false] using many_local hc n
+  · simpa [h] using none_local
+  · simpa [h] using many_local hc n
 
 theorem option_local {c : Codec α} (hc : Local c.dec) : Local (option c).dec := by
-  have e : (option c).dec = fun r => ((uint 1).dec r).bind fun w =>
-      match w.1 with
-      | 0 => some (none, w.2)
-      | 1 => (c.dec w.2).bind fun w' => some (some w'.1, w'.2)
-      | _ => none := by
-    funext r
-    exact optional_dec _ c r
-  rw [e]
+  rw [option, funext (optional_dec u8 c)]
   refine (uint_local 1).bind fun t => ?_
   rcases t with _ | _ | t
   · exact pure_local none
