@@ -144,7 +144,7 @@ private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Exc
   let byStake := validators.toList.mergeSort fun left right => left.stake ≥ right.stake
   if let some cut := byStake[maxValidators]? then
     validators := validators.filter (·.stake > cut.stake)
-  return (validators.toList.mergeSort fun left right => !Leaders.keyLt right.vote left.vote).toArray
+  return (validators.toList.mergeSort fun left right => !(right.vote < left.vote)).toArray
 
 /-- Encode the vote-address-ordered snapshot from `readVotes`. -/
 private def writeDelegatedWeights (bank : SlotBank) (rewarded : Nat) (validators : Array Validator)

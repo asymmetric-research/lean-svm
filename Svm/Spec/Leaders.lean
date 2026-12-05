@@ -40,19 +40,12 @@ namespace Leaders
 /-- `NUM_CONSECUTIVE_LEADER_SLOTS`. -/
 def slotsPerRotation : Nat := 4
 
-/-- Lexicographic order on addresses. -/
-def keyLt (a b : Pubkey) : Bool :=
-  (List.range 32).findSome? (fun i =>
-    let x := a.bytes.get! i
-    let y := b.bytes.get! i
-    if x < y then some true else if x > y then some false else none) == some true
-
 /-- Insertion into a list ordered by stake, then vote address, both
 descending. -/
 def insertSorted (s : VoteStake) : List VoteStake → List VoteStake
   | [] => [s]
   | x :: rest =>
-    if s.stake > x.stake || (s.stake = x.stake && keyLt x.vote s.vote) then s :: x :: rest
+    if s.stake > x.stake || (s.stake = x.stake && x.vote < s.vote) then s :: x :: rest
     else x :: insertSorted s rest
 
 /-- The staked vote accounts in the order the draw uses. -/

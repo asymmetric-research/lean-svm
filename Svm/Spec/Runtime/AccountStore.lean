@@ -3,15 +3,7 @@ import Std.Data.ExtTreeMap
 
 namespace Svm
 
-instance : Std.LawfulEqCmp (compareOn Pubkey.bytes) where
-  eq_of_compare := by
-    intro a b h
-    obtain ⟨a, _⟩ := a
-    obtain ⟨b, _⟩ := b
-    obtain rfl : a = b := Std.LawfulEqOrd.compare_eq_iff_eq.mp h
-    rfl
-
-abbrev AddressMap (α : Type) := Std.ExtTreeMap Pubkey α (compareOn Pubkey.bytes)
+abbrev AddressMap (α : Type) := Std.ExtTreeMap Pubkey α
 abbrev LiveAccount := { a : Account // a.lamports ≠ 0 }
 
 def Account.live? (a : Account) : Option LiveAccount :=

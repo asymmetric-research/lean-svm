@@ -27,5 +27,23 @@ def zero : Pubkey := default
 def ofBytes? (b : ByteArray) : Option Pubkey :=
   if h : b.size = 32 then some ⟨b, h⟩ else none
 
+/-! Addresses are ordered lexicographically by their bytes: the order of an
+`AddressMap`'s keys, of the vote snapshot and of the leader schedule's
+stake ties. -/
+
+instance : Ord Pubkey := ⟨compareOn Pubkey.bytes⟩
+instance : LT Pubkey := ⟨fun a b => a.bytes < b.bytes⟩
+instance (a b : Pubkey) : Decidable (a < b) := ByteArray.decidableLT a.bytes b.bytes
+
+instance : Std.TransOrd Pubkey := inferInstanceAs (Std.TransCmp (compareOn Pubkey.bytes))
+
+instance : Std.LawfulEqOrd Pubkey where
+  eq_of_compare := by
+    intro a b h
+    obtain ⟨a, _⟩ := a
+    obtain ⟨b, _⟩ := b
+    obtain rfl : a = b := Std.LawfulEqOrd.compare_eq_iff_eq.mp h
+    rfl
+
 end Pubkey
 end Svm

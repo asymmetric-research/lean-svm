@@ -247,13 +247,6 @@ def slotTime (b : SlotBank) (slot : Nat) (producerTimeNanos : Nat) : Int :=
     acc + (SlotParams.atSlot b.slotParamsDefault b.features b.epochSchedule (slot + 1 + i)).nsPerSlot
   (producerTimeNanos : Int) - (min dur u64Max : Nat)
 
-/-- Lexicographic order on byte strings of equal length. -/
-def bytesLt (a b : ByteArray) : Bool :=
-  ((List.range (min a.size b.size)).findSome? fun i =>
-    let x := a.get! i
-    let y := b.get! i
-    if x < y then some true else if x > y then some false else none).getD false
-
 /-- Reject every participant in a duplicate BLS key or node identity.
 Both uniqueness tests are over the same candidate set. -/
 def uniqueRankCandidates (cands : List VoteStake) : List VoteStake :=
@@ -264,12 +257,13 @@ def uniqueRankCandidates (cands : List VoteStake) : List VoteStake :=
 /-- Firedancer `fd_vote_stakes_finalize`: the validators of an epoch in rank
 order.  A validator takes part if it has stake and a valid BLS key, and
 shares neither that key nor its identity with another such validator.  They
-are ranked by stake, the larger first, then by BLS key. -/
+are ranked by stake, the larger first, then by BLS key (`memcmp` order: the
+keys are all 48 bytes). -/
 def ranked (stakes : Array VoteStake) : Array VoteStake :=
   let cands := stakes.toList.filter fun v => v.stake ≠ 0 && v.blsPubkey.isSome
   ((uniqueRankCandidates cands).mergeSort fun a b =>
     a.stake > b.stake || (a.stake = b.stake &&
-      !bytesLt (b.blsPubkey.getD .empty) (a.blsPubkey.getD .empty))).toArray
+      !(b.blsPubkey.getD .empty < a.blsPubkey.getD .empty))).toArray
 
 /-- The vote accounts and stakes of the validators at the given ranks. -/
 def signersOf (validators : Array VoteStake) (ranks : List Nat) : List (Pubkey × Nat) :=
