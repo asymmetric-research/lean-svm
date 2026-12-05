@@ -176,7 +176,7 @@ theorem pure_local (x : a) : Local (pure x : Fields s a).dec := Codec.pure_local
 
 theorem bind_local {p : Fields s a} {f : a → Fields s β} (hp : Local p.dec) (hf : ∀ x, Local (f x).dec) :
     Local (p >>= f).dec :=
-  Local.bind hp fun x => hf x
+  Local.bind hp hf
 
 theorem field_local {get : s → a} {c : Codec a} (hc : Local c.dec) : Local (field get c).dec := hc
 
