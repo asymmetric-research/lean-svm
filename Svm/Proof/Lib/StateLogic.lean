@@ -69,21 +69,9 @@ theorem tryCatch {h : ε → ExceptT ε (StateM σ) α} :
     Wp (MonadExcept.tryCatch m h) s Φ ↔ Wp m s (fun r s' => match r with
       | .ok a => Φ (.ok a) s'
       | .error e => Wp (h e) s' Φ) := by
-  unfold Wp
-  have e : (MonadExcept.tryCatch m h : ExceptT ε (StateM σ) α).run.run s =
-      match m.run.run s with
-      | (.ok a, s') => (.ok a, s')
-      | (.error e, s') => (h e).run.run s' := by
-    simp only [MonadExcept.tryCatch, tryCatchThe, MonadExceptOf.tryCatch, ExceptT.tryCatch, ExceptT.run,
-      ExceptT.mk, StateT.run]
-    have hb : ∀ (x : StateM σ (Except ε α)) (k : Except ε α → StateM σ (Except ε α)) (s : σ),
-        (x >>= k) s = k (x s).1 (x s).2 := fun _ _ _ => rfl
-    rw [hb]
-    rcases m s with ⟨r, s'⟩
-    cases r <;> rfl
-  rw [e]
+  simp only [Wp, ExceptT.run_tryCatch, StateT.run_bind]
   rcases m.run.run s with ⟨r, s'⟩
-  cases r <;> exact Iff.rfl
+  cases r <;> rfl
 
 theorem reads {g : σ → Except ε α} (hr : Reads m g) : Wp m s Φ ↔ Φ (g s) s := by
   unfold Wp; rw [hr s]
