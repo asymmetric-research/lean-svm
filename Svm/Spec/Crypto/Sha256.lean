@@ -1,3 +1,5 @@
+import Svm.Spec.Crypto.Sha2
+
 /-!
 # SHA-256 (FIPS 180-4)
 
@@ -21,61 +23,10 @@ def k : Array UInt32 := #[
 def h0 : Array UInt32 := #[
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
 
-@[inline] def rotr (x : UInt32) (n : UInt32) : UInt32 := (x >>> n) ||| (x <<< (32 - n))
+/-- `sig0`, `sig1`, `Sig0`, `Sig1` of FIPS 180-4 section 4.1.2. -/
+@[inline] def params : Sha2.Params UInt32 :=
+  { k, h0, sig0 := (7, 18, 3), sig1 := (17, 19, 10), Sig0 := (2, 13, 22), Sig1 := (6, 11, 25) }
 
-/-- Big-endian 32-bit word at byte offset `p`. -/
-@[inline] def be32 (b : ByteArray) (p : Nat) : UInt32 :=
-  ((b.get! p).toUInt32 <<< 24) ||| ((b.get! (p + 1)).toUInt32 <<< 16) |||
-  ((b.get! (p + 2)).toUInt32 <<< 8) ||| (b.get! (p + 3)).toUInt32
-
-/-- Compress the 64-byte block at offset `off` into the state. -/
-def compress (st : Array UInt32) (b : ByteArray) (off : Nat) : Array UInt32 := Id.run do
-  let mut w : Array UInt32 := Array.replicate 64 0
-  for i in [0:16] do
-    w := w.set! i (be32 b (off + 4 * i))
-  for i in [16:64] do
-    let x := w[i - 15]!
-    let y := w[i - 2]!
-    let s0 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
-    let s1 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
-    w := w.set! i (w[i - 16]! + s0 + w[i - 7]! + s1)
-  let mut a := st[0]!
-  let mut b' := st[1]!
-  let mut c := st[2]!
-  let mut d := st[3]!
-  let mut e := st[4]!
-  let mut f := st[5]!
-  let mut g := st[6]!
-  let mut h := st[7]!
-  for i in [0:64] do
-    let s1 := rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25
-    let ch := (e &&& f) ^^^ ((~~~e) &&& g)
-    let t1 := h + s1 + ch + k[i]! + w[i]!
-    let s0 := rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22
-    let maj := (a &&& b') ^^^ (a &&& c) ^^^ (b' &&& c)
-    let t2 := s0 + maj
-    h := g; g := f; f := e; e := d + t1
-    d := c; c := b'; b' := a; a := t1 + t2
-  return #[st[0]! + a, st[1]! + b', st[2]! + c, st[3]! + d, st[4]! + e, st[5]! + f,
-           st[6]! + g, st[7]! + h]
-
-/-- Message padding: 0x80, zeros up to 56 mod 64, then the 64-bit
-big-endian bit length. -/
-def pad (msg : ByteArray) : ByteArray :=
-  let bits := msg.size * 8
-  let zeros := (119 - msg.size % 64) % 64
-  (msg.push 0x80) ++ ByteArray.mk (Array.replicate zeros 0)
-    ++ ByteArray.mk ((Array.range 8).map fun i => UInt8.ofNat (bits >>> (8 * (7 - i))))
-
-def hash (msg : ByteArray) : ByteArray := Id.run do
-  let b := pad msg
-  let mut st := h0
-  for i in [0:b.size / 64] do
-    st := compress st b (64 * i)
-  let mut out := ByteArray.empty
-  for x in st do
-    out := (((out.push (x >>> 24).toUInt8).push (x >>> 16).toUInt8).push (x >>> 8).toUInt8).push
-      x.toUInt8
-  return out
+def hash (msg : ByteArray) : ByteArray := Sha2.hash params msg
 
 end Svm.Crypto.Sha256
