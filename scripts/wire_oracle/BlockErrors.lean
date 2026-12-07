@@ -27,6 +27,6 @@ def main (args : List String) : IO Unit := do
   let scheduled := {bank with epochSchedule := { slotsPerEpoch := 32 }}
   check [first] (.gap .newEpoch) {scheduled with slot := 32, parentSlot := 31}
   check [first] (.gap .epochActivation) {scheduled with slot := 31, parentSlot := 30}
-  let active := (SlotBank.le 8 1 ++ SlotBank.le 8 1 ++ SlotBank.zeros 64).push 1
+  let active := (Bytes.le 8 1 ++ Bytes.le 8 1 ++ Bytes.zeros 64).push 1
   check [first] (.gap .partitionedRewards) (bank.setSysvar Pubkey.sysvarEpochRewards active)
   IO.println "Wire block: indexed admission failures, execution errors and all four coverage gaps checked"
