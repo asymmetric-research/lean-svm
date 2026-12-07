@@ -7,28 +7,6 @@ open Crypto.Ed25519 (p)
 
 open Limbs (Fe mul)
 
-private theorem pow_mul_mod (b e a : Nat) : (b%p)^e*a%p = b^e*a%p := by
-  rw [← Nat.mod_mul_mod ((b%p)^e) a p, ← Nat.pow_mod, Nat.mod_mul_mod]
-
-private theorem go_eq (e b acc : Nat) :
-    Crypto.powMod.go p b e (acc%p) = (b^e * acc) % p := by
-  induction e using Nat.strongRecOn generalizing b acc with
-  | ind e ih =>
-    rw [Crypto.powMod.go]
-    split
-    · subst e; simp
-    · have lt : e/2 < e := by omega
-      split
-      · rename_i odd
-        rw [Nat.mod_mul_mod, ih _ lt, pow_mul_mod, ← Nat.pow_two,
-            ← Nat.pow_mul, Nat.mul_comm acc b, ← Nat.mul_assoc, ← Nat.pow_succ,
-            show (2*(e/2)).succ = e by omega]
-      · rw [ih _ lt, pow_mul_mod, ← Nat.pow_two, ← Nat.pow_mul,
-            show 2*(e/2)=e by omega]
-
-theorem powMod_val (x e : Nat) : Crypto.powMod x e p = x^e % p := by
-  rw [Crypto.powMod, go_eq, Nat.mul_one, ← Nat.pow_mod]
-
 private def squares : Nat → Fe → Fe
   | 0, a => a
   | n+1, a => squares n (mul a a)

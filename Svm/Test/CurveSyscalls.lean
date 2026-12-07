@@ -1,4 +1,5 @@
 import Svm.Spec.Syscall.Curve
+import Svm.Spec.Syscall.AltBn128
 
 namespace Svm.Test.CurveSyscalls
 
@@ -26,6 +27,18 @@ def run : IO Unit := do
   unless empty.vm.getReg 0 == 0 && empty.vm.cu == 7727 &&
       empty.vm.mem.heap == Bytes.le 32 1 ++ heap.extract 32 64 do
     throw (IO.userError "incorrect empty MSM identity, cost or output width")
+  for be in [true, false] do
+    let coord := fun n => Sys.Bn.ofNat n be
+    let xy := coord 1 ++ coord 2
+    let minusY := Sys.Bn.withFlag (coord 1) be Sys.Bn.flagNeg
+    unless Sys.Bn.g1Compress xy be == some (coord 1) &&
+        Sys.Bn.g1Decompress minusY be == some (coord 1 ++ coord (Crypto.Bn254.p - 2)) do
+      throw (IO.userError "BN254 compressed sign or byte order")
+    -- Check the coefficient before accepting the infinity flag in either group.
+    let bad := Sys.Bn.withFlag (coord Crypto.Bn254.p) be Sys.Bn.flagInf
+    let badTwist := if be then bad ++ coord 0 else coord 0 ++ bad
+    unless (Sys.Bn.g1Decompress bad be).isNone && (Sys.Bn.g2Decompress badTwist be).isNone do
+      throw (IO.userError "BN254 accepted an out-of-range flagged coordinate")
   -- BLS12-381 G1 addition and subtraction skip the subgroup check, but still
   -- reject (0, 2): it is on the curve, and `blst` refuses to decode x = 0.
   let g := Crypto.Bls12381.be48 0x17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb

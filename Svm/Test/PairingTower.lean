@@ -5,6 +5,23 @@ namespace Svm.Test.PairingTower
 open Crypto
 
 def run : IO Unit := do
+  unless Fp.ofCanonical? 7 6 == some 6 && (Fp.ofCanonical? 7 7).isNone &&
+      Fp.reduce 7 20 == 6 do
+    throw (IO.userError "canonical and reducing field constructors")
+
+  let u : Crypto.PairingTower.Fp2 7 := ⟨1, 2⟩
+  let v : Crypto.PairingTower.Fp2 7 := ⟨4, 6⟩
+  unless u - v == ⟨4, 3⟩ && u * u⁻¹ == 1 && u ^ 2 == u * u && u ^ 0 == 1 do
+    throw (IO.userError "quadratic field arithmetic")
+
+  -- Reducing a flagged x = p to zero would decode the G1 point (0, ±2).
+  let wide := Bls12381.be48 Bls12381.p
+  let compressed := wide.set! 0 (wide.get! 0 ||| 0x80)
+  unless (Bls12381.g1Uncompress compressed).isNone &&
+      (Bls12381.fp2Parse (compressed ++ Bytes.zeros 48) true).isNone &&
+      (Bls12381.fp2Parse (Bytes.zeros 48 ++ wide) false).isNone do
+    throw (IO.userError "accepted an out-of-range BLS coordinate")
+
   -- (0,2) on BLS G1 has order three: its tangent is horizontal. The
   -- scalar 2^256 is 1 mod 3, but would be zero in a 256-step ladder.
   let pt : Bls12381.G1 := some (0, 2)
@@ -12,14 +29,14 @@ def run : IO Unit := do
     throw (IO.userError "wide G1 scalar or identity")
 
   -- w^6 reduces to a different non-residue in each tower.
-  let w (p : Nat) : Crypto.PairingTower.Fp12 p := #[.zero, .one, .zero, .zero, .zero, .zero]
-  unless Bn254.fp12Pow (w Bn254.p) 6 == #[⟨9, 1⟩, .zero, .zero, .zero, .zero, .zero] &&
-      Bls12381.fp12Pow (w Bls12381.p) 6 == #[⟨1, 1⟩, .zero, .zero, .zero, .zero, .zero] do
+  let w (p : Nat) [NeZero p] : Crypto.PairingTower.Fp12 p := #[0, 1, 0, 0, 0, 0]
+  unless Bn254.fp12Pow (w Bn254.p) 6 == #[⟨9, 1⟩, 0, 0, 0, 0, 0] &&
+      Bls12381.fp12Pow (w Bls12381.p) 6 == #[⟨1, 1⟩, 0, 0, 0, 0, 0] do
     throw (IO.userError "wrong Fp12 reduction")
 
   -- 2 has order three mod 7. The top bit above both former final-power
   -- bounds contributes even when the low bits alone would give one.
-  let base : Crypto.PairingTower.Fp12 7 := #[⟨2, 0⟩, .zero, .zero, .zero, .zero, .zero]
+  let base : Crypto.PairingTower.Fp12 7 := #[⟨2, 0⟩, 0, 0, 0, 0, 0]
   unless Crypto.PairingTower.fp12Pow ⟨1, 1⟩ base (2^4320) == base do
     throw (IO.userError "wide Fp12 exponent truncated")
 

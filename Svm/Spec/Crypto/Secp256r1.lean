@@ -23,7 +23,7 @@ Every function returns `none` for an input that is not a valid encoding.
 
 namespace Svm.Crypto.Secp256r1
 
-open Curve
+abbrev Pt := secp256r1.Pt
 
 /-- A 32-byte integer. -/
 def natIn (b : ByteArray) (be : Bool) : Nat := Bytes.decodeNat be b
@@ -33,26 +33,25 @@ def natOut (n : Nat) (be : Bool) : ByteArray :=
   Bytes.encodeNat be 32 n
 
 /-- Firedancer `fd_secp256r1_affine_frombytes`. -/
-def pointIn (b : ByteArray) (be : Bool) : Option Pt :=
-  let x := natIn (b.extract 0 32) be
-  let y := natIn (b.extract 32 64) be
-  if x = 0 ∧ y = 0 then some none
-  else if x ≥ secp256r1.p ∨ y ≥ secp256r1.p then none
-  else if secp256r1.onCurve x y then some (some (x, y))
-  else none
+def pointIn (b : ByteArray) (be : Bool) : Option Pt := do
+  let x ← Fp.ofCanonical? secp256r1.p (natIn (b.extract 0 32) be)
+  let y ← Fp.ofCanonical? secp256r1.p (natIn (b.extract 32 64) be)
+  if x == 0 && y == 0 then return none
+  guard (secp256r1.equation.onCurve x y)
+  return some (x, y)
 
 /-- Firedancer `fd_secp256r1_affine_tobytes`: infinity is 64 zero bytes. -/
 def pointOut (P : Pt) (be : Bool) : ByteArray :=
   match P with
   | none => Bytes.zeros 64
-  | some (x, y) => natOut x be ++ natOut y be
+  | some (x, y) => natOut x.val be ++ natOut y.val be
 
 /-- Firedancer `fd_secp256r1_scalar_frombytes_syscall`. -/
 def scalarIn (b : ByteArray) (be : Bool) : Option Nat :=
   let k := natIn b be
   if k < secp256r1.n then some k else none
 
-def neg (P : Pt) : Pt := P.map fun (x, y) => (x, (secp256r1.p - y) % secp256r1.p)
+def neg (P : Pt) : Pt := P.map fun (x, y) => (x, -y)
 
 def validate (a : ByteArray) (be : Bool) : Bool := (pointIn a be).isSome
 
@@ -60,8 +59,7 @@ def validate (a : ByteArray) (be : Bool) : Bool := (pointIn a be).isSome
 def decompress (a : ByteArray) (be : Bool) : Option ByteArray := do
   let tag := (a.get! 0).toNat
   if tag ≠ 2 ∧ tag ≠ 3 then none
-  let x := natIn (a.extract 1 33) be
-  if x ≥ secp256r1.p then none
+  let x ← Fp.ofCanonical? secp256r1.p (natIn (a.extract 1 33) be)
   let y ← secp256r1.liftX x (tag = 3)
   pure (pointOut (some (x, y)) be)
 

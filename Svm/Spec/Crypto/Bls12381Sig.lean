@@ -30,44 +30,41 @@ def expandMessageXmd (msg dst : ByteArray) (len : Nat) : ByteArray :=
 /-- RFC 9380 `hash_to_field` for two elements of `Fp2`. -/
 def hashToField (msg dst : ByteArray) : Fp2 × Fp2 :=
   let u := expandMessageXmd msg dst 256
-  let e (i : Nat) : Nat := beNat (u.extract (64 * i) (64 * i + 64)) % p
+  let e (i : Nat) := Fp.reduce p (beNat (u.extract (64 * i) (64 * i + 64)))
   (⟨e 0, e 1⟩, ⟨e 2, e 3⟩)
 
 /-- The curve `E2'`, isogenous to the twist: `y² = x³ + 240i·x + 1012(1+i)`. -/
-def isoA : Fp2 := ⟨0, 240⟩
-def isoB : Fp2 := ⟨1012, 1012⟩
+def isoCurve : Weierstrass Fp2 := ⟨⟨0, 240⟩, ⟨1012, 1012⟩⟩
 /-- The constant `Z = -(2 + i)` of the simplified SWU map. -/
-def sswuZ : Fp2 := (Fp2.mk 2 1).neg
+def sswuZ : Fp2 := -(⟨2, 1⟩ : Fp2)
 
 /-- RFC 9380 `sgn0` for `Fp2`. -/
-def sgn0 (a : Fp2) : Bool := a.c0 % 2 = 1 || (a.c0 = 0 && a.c1 % 2 = 1)
+def sgn0 (a : Fp2) : Bool := a.c0.val % 2 = 1 || (a.c0 == 0 && a.c1.val % 2 = 1)
 
 /-- The simplified SWU map to `E2'`. -/
 def sswu (u : Fp2) : Fp2 × Fp2 :=
-  let g (x : Fp2) : Fp2 := (((x.mul x).mul x).add (isoA.mul x)).add isoB
-  let zu2 := sswuZ.mul (u.mul u)
-  let tv1 := (zu2.mul zu2).add zu2
-  let x1 := if tv1.isZero then isoB.mul (sswuZ.mul isoA).inv
-    else (isoB.neg.mul isoA.inv).mul (Fp2.one.add tv1.inv)
-  let x2 := zu2.mul x1
-  let (x, y) := match (g x1).sqrt with
+  let zu2 := sswuZ * (u * u)
+  let tv1 := zu2 * zu2 + zu2
+  let x1 := if tv1 == 0 then isoCurve.b * (sswuZ * isoCurve.a)⁻¹
+    else -isoCurve.b * isoCurve.a⁻¹ * (1 + tv1⁻¹)
+  let x2 := zu2 * x1
+  let (x, y) := match (isoCurve.rhs x1).sqrt with
     | some y => (x1, y)
-    | none => (x2, ((g x2).sqrt).getD Fp2.zero)
-  (x, if sgn0 u != sgn0 y then y.neg else y)
+    | none => (x2, ((isoCurve.rhs x2).sqrt).getD 0)
+  (x, if sgn0 u != sgn0 y then -y else y)
 
 /-- Value at `x` of the polynomial with the given coefficients, lowest
 degree first, and an optional leading 1. -/
 def polyEval (coeffs : List Fp2) (monic : Bool) (x : Fp2) : Fp2 :=
-  coeffs.foldr (fun c acc => (acc.mul x).add c) (if monic then Fp2.one else Fp2.zero)
+  coeffs.foldr (fun c acc => acc * x + c) (if monic then 1 else 0)
 
 /-- The 3-isogeny from `E2'` to the twist. -/
 def isoMap (pt : Fp2 × Fp2) : G2 :=
   let (x, y) := pt
   let xDen := polyEval Iso.xDen true x
   let yDen := polyEval Iso.yDen true x
-  if xDen.isZero || yDen.isZero then none
-  else some ((polyEval Iso.xNum false x).mul xDen.inv,
-             (y.mul (polyEval Iso.yNum false x)).mul yDen.inv)
+  if xDen == 0 || yDen == 0 then none
+  else some (polyEval Iso.xNum false x * xDen⁻¹, y * polyEval Iso.yNum false x * yDen⁻¹)
 
 /-- The effective cofactor of `G2`: `h₂ · (3z² - 3)` for the curve
 parameter `z = -|x|`. -/
@@ -82,7 +79,7 @@ def hashToG2 (msg dst : ByteArray) : G2 :=
   g2Mul hEff (g2Add (isoMap (sswu u0)) (isoMap (sswu u1)))
 
 /-- The generator of `G1`. -/
-def g1Generator : Nat × Nat :=
+def g1Generator : Fp p × Fp p :=
   (0x17f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb,
    0x08b3f481e3aaa0f1a09e30ed741d8ae4fcf5e095d5d00af600db18cb2c04b3edd03cc744a2888ae40caa232946c5e7e1)
 
@@ -97,7 +94,7 @@ def coreVerify (msg signature publicKey dst : ByteArray) : Bool :=
     g1InSubgroup (some pk) && g2InSubgroup sig &&
       (match hashToG2 msg dst, sig with
        | some h, some s =>
-         fp12IsOne (pairingProduct [(pk, h), ((g1Generator.1, fneg g1Generator.2), s)])
+         fp12IsOne (pairingProduct [(pk, h), ((g1Generator.1, -g1Generator.2), s)])
        | _, _ => false)
   | _, _ => false
 

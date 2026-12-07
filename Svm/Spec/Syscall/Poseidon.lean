@@ -34,11 +34,12 @@ def poseidon : Syscall := fun params endianness valsAddr valsLen resultAddr => d
       let len := u64At vecs (16 * i + 8)
       vals := vals.push (← readSlice (← sliceLd (u64At vecs (16 * i)) 1 len) len)
     let be := endianness = 0
-    let elems := vals.filterMap fun v =>
-      if v.size = 32 && Bn.toNat v be < Crypto.Poseidon.q then some (Bn.toNat v be) else none
-    match if elems.size = vals.size then Crypto.Poseidon.hash elems else none with
+    let elems := vals.mapM fun v => do
+      guard (v.size = 32)
+      Crypto.Fp.ofCanonical? Crypto.Poseidon.q (Bn.toNat v be)
+    match elems.bind Crypto.Poseidon.hash with
     | some h =>
-      writeSlice out (Bn.ofNat h be)
+      writeSlice out (Bn.ofNat h.val be)
       setR0 0
     | none => setR0 1
 

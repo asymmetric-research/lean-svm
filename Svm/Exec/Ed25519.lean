@@ -16,13 +16,23 @@ private structure Packed where
   z : Limbs.Fe
   t : Limbs.Fe
 
-private def pack (a : Point) : Packed := ⟨Limbs.encode a.x, Limbs.encode a.y, Limbs.encode a.z, Limbs.encode a.t⟩
-private def point (a : Packed) : Point := ⟨Limbs.repr a.x, Limbs.repr a.y, Limbs.repr a.z, Limbs.repr a.t⟩
+private def field (a : Limbs.Fe) : Fe := ⟨⟨Limbs.repr a, Limbs.repr_lt a⟩⟩
+
+private def pack (a : Point) : Packed :=
+  ⟨Limbs.encode a.x.val, Limbs.encode a.y.val, Limbs.encode a.z.val, Limbs.encode a.t.val⟩
+
+private def point (a : Packed) : Point := ⟨field a.x, field a.y, field a.z, field a.t⟩
+
+private theorem field_encode (x : Fe) : field (Limbs.encode x.val) = x :=
+  Crypto.Fp.ext ((Limbs.repr_encode _).trans (Nat.mod_eq_of_lt x.isLt))
+
+private theorem point_pack (a : Point) : point (pack a) = a := by
+  simp only [point, pack, field_encode]
 
 private def add (a b : Packed) : Packed :=
   let A := Limbs.mul (Limbs.sub a.y a.x) (Limbs.sub b.y b.x)
   let B := Limbs.mul (Limbs.add a.y a.x) (Limbs.add b.y b.x)
-  let C := Limbs.mul (Limbs.mul (Limbs.encode (2*d%p)) a.t) b.t
+  let C := Limbs.mul (Limbs.mul (Limbs.encode (2 * d).val) a.t) b.t
   let D := Limbs.mul (Limbs.add a.z a.z) b.z
   let E := Limbs.sub B A
   let G := Limbs.add D C
@@ -31,15 +41,13 @@ private def add (a b : Packed) : Packed :=
   ⟨Limbs.mul E diff, Limbs.mul G H, Limbs.mul diff G, Limbs.mul E H⟩
 
 private theorem point_add (a b : Packed) : point (add a b) = (point a).add (point b) := by
-  simp only [point, add, Point.add, Limbs.repr_add, Limbs.repr_mul, Limbs.repr_sub, Limbs.repr_encode,
-    Nat.mod_mul_mod, Nat.mul_mod_mod, Nat.mod_mod, Nat.two_mul]
-
-private theorem pack_add (a b : Point) : point (pack (a.add b)) = a.add b := by
-  simp only [point, pack, Point.add, Limbs.repr_encode, Nat.mod_mod]
-
-private theorem pack_id : point (pack Point.identity) = Point.identity := by
-  simp only [point, pack, Point.identity, Limbs.repr_encode]
-  rfl
+  have mul (x y : Limbs.Fe) : field (Limbs.mul x y) = field x * field y :=
+    Crypto.Fp.ext (Limbs.repr_mul x y)
+  have plus (x y : Limbs.Fe) : field (Limbs.add x y) = field x + field y :=
+    Crypto.Fp.ext (Limbs.repr_add x y)
+  have sub (x y : Limbs.Fe) : field (Limbs.sub x y) = field x - field y :=
+    Crypto.Fp.ext ((Limbs.repr_sub x y).trans (Crypto.Fp.val_sub (field x) (field y)).symm)
+  simp only [point, add, Point.add, mul, plus, sub, field_encode]
 
 private def mulLoop : Nat → Nat → Packed → Packed → Packed
   | 0, _, _, acc => acc
@@ -51,46 +59,35 @@ private theorem mulLoop_eq (n k : Nat) (a acc : Packed) :
   | zero => rfl
   | succ n ih => rw [mulLoop, ih, Point.mul.go, point_add]; split <;> simp only [point_add]
 
-/-- The first specified addition canonicalizes even a Point with arbitrary
-Nat coordinates (where `y+p-x` can truncate). Subsequent steps stay packed. -/
-private def firstAcc (k : Nat) (a : Point) :=
-  if k%2=1 then pack (Point.identity.add a) else pack Point.identity
+def mul (k : Nat) (a : Point) (bits : Nat) : Point :=
+  point (mulLoop bits k (pack a) (pack Point.identity))
 
-private theorem point_firstAcc (k : Nat) (a : Point) :
-    point (firstAcc k a) = (if k%2=1 then Point.identity.add a else Point.identity) := by
-  unfold firstAcc; split <;> simp only [pack_add, pack_id]
-
-def mul (k : Nat) (a : Point) : Nat → Point
-  | 0 => Point.identity
-  | n+1 => point (mulLoop n (k/2) (pack (a.add a)) (firstAcc k a))
 @[csimp] theorem mul_eq : @Point.mul = @mul := by
-  funext k a n; cases n with
-  | zero => rfl
-  | succ n => simp only [mul, mulLoop_eq, pack_add, point_firstAcc, Point.mul, Point.mul.go]
+  funext k a n
+  simp only [mul, mulLoop_eq, point_pack, Point.mul]
 
 compile_for_exec Point.isSmallOrder as isSmallOrder
 
-private theorem inv_eq (x : Nat) : Crypto.powMod x (p-2) p = Limbs.repr (Field25519.invPower x).val :=
-  (Field25519.powMod_val ..).trans (Field25519.invPower x).property.symm
+private theorem pow_eq (x : Fe) (power : Field25519.Power x.val e) :
+    x ^ e = field power.val :=
+  Crypto.Fp.ext ((Nat.powMod_def ..).trans power.property.symm)
 
-private theorem sqrt_eq (x : Nat) : Crypto.powMod x ((p+3)/8) p = Limbs.repr (Field25519.sqrtPower x).val :=
-  (Field25519.powMod_val ..).trans (Field25519.sqrtPower x).property.symm
+private theorem inv_eq (x : Fe) : x⁻¹ = field (Field25519.invPower x.val).val :=
+  pow_eq x (Field25519.invPower x.val)
 
 private def decoder : Refinement Crypto.Ed25519.decompress :=
-  ⟨_, by delta Crypto.Ed25519.decompress; simp only [inv_eq, sqrt_eq]; rfl⟩
+  ⟨_, by
+    delta Crypto.Ed25519.decompress
+    simp only [inv_eq, fun x => pow_eq x (Field25519.sqrtPower x.val)]
+    rfl⟩
 def decompress := decoder.val
 @[csimp] theorem decompress_eq : Crypto.Ed25519.decompress = decompress := decoder.property.symm
 
-private def squareTest (x : Nat) :=
-  x%p == 0 || Limbs.repr (Field25519.legendrePower x).val == 1
-
-private theorem squareTest_eq : Crypto.Ed25519.isSquare = squareTest := by
-  funext x
-  simp only [Crypto.Ed25519.isSquare, squareTest, Field25519.powMod_val,
-    (Field25519.legendrePower x).property]
-
 private def curveTest : Refinement Crypto.Ed25519.isOnCurve :=
-  ⟨_, by delta Crypto.Ed25519.isOnCurve; rw [squareTest_eq]⟩
+  ⟨_, by
+    delta Crypto.Ed25519.isOnCurve Crypto.Ed25519.isSquare
+    simp only [fun x => pow_eq x (Field25519.legendrePower x.val)]
+    rfl⟩
 def isOnCurve := curveTest.val
 @[csimp] theorem isOnCurve_eq : Crypto.Ed25519.isOnCurve = isOnCurve := curveTest.property.symm
 
@@ -108,8 +105,8 @@ private theorem addSelected_doublings (n k : Nat) (a acc : Packed) :
   | zero => rfl
   | succ n ih => exact ih ..
 
-private def baseTable := doublings 255 (pack (base.add base))
-def mulBase (k : Nat) : Point := point (addSelected baseTable (k/2) (firstAcc k base))
+private def baseTable := doublings 256 (pack base)
+def mulBase (k : Nat) : Point := point (addSelected baseTable k (pack Point.identity))
 
 theorem mulBase_eq (k : Nat) : mulBase k = Point.mul k base := by
   rw [mul_eq]; exact congrArg point (addSelected_doublings ..)

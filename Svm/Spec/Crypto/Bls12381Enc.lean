@@ -29,79 +29,77 @@ def swapChunks (b : ByteArray) (chunk : Nat) : ByteArray :=
 def restZero (b : ByteArray) : Bool :=
   (b.get! 0).toNat &&& 0x3f == 0 && (b.extract 1 b.size).data.all (· == 0)
 
-/-- An uncompressed `G1` point on the curve (not necessarily in the
-subgroup); the compressed and sign flags must be clear.  The two curve
-points with `x = 0`, `(0, ±2)`, are rejected: `blst_p1_deserialize` reports
-them as not in the group even when the caller skips the subgroup check. -/
-def g1Parse (b : ByteArray) : Option G1 :=
-  let b0 := (b.get! 0).toNat
-  if b0 &&& 0xa0 ≠ 0 then none
-  else if b0 &&& 0x40 ≠ 0 then (if restZero b then some none else none)
-  else
-    let x := beNat (b.extract 0 48)
-    let y := beNat (b.extract 48 96)
-    if x ≥ p || y ≥ p || !g1OnCurve x y || x = 0 then none else some (some (x, y))
+private def fpParse (b : ByteArray) (mask : Bool) : Option (Fp p) :=
+  let n := beNat b
+  Fp.ofCanonical? p (if mask then n % 2 ^ 381 else n)
 
-def g1Ser (pt : G1) : ByteArray :=
-  match pt with
-  | none => ByteArray.mk #[0x40] ++ Bytes.zeros 95
-  | some (x, y) => be48 x ++ be48 y
+def fp2Parse (b : ByteArray) (mask : Bool) : Option Fp2 := do
+  let c1 ← fpParse (b.extract 0 48) mask
+  let c0 ← fpParse (b.extract 48 96) false
+  return ⟨c0, c1⟩
 
-def fp2Parse (b : ByteArray) (mask : Bool) : Option Fp2 :=
-  let c1 := beNat (b.extract 0 48)
-  let c1 := if mask then c1 % 2 ^ 381 else c1
-  let c0 := beNat (b.extract 48 96)
-  if c0 ≥ p || c1 ≥ p then none else some ⟨c0, c1⟩
+def fp2Ser (a : Fp2) : ByteArray := be48 a.c1.val ++ be48 a.c0.val
 
-def fp2Ser (a : Fp2) : ByteArray := be48 a.c1 ++ be48 a.c0
+private def g1Encoding : Weierstrass.Encoding (Fp p) :=
+  ⟨48, fpParse, fun x => be48 x.val, g1Curve, Fp.sqrt3Mod4, Fp.isLargest⟩
 
-def g2Parse (b : ByteArray) : Option G2 :=
-  let b0 := (b.get! 0).toNat
-  if b0 &&& 0xa0 ≠ 0 then none
-  else if b0 &&& 0x40 ≠ 0 then (if restZero b then some none else none)
-  else do
-    let x ← fp2Parse (b.extract 0 96) false
-    let y ← fp2Parse (b.extract 96 192) false
-    if g2OnCurve x y then some (some (x, y)) else none
+private def g2Encoding : Weierstrass.Encoding Fp2 :=
+  ⟨96, fp2Parse, fp2Ser, g2Curve, PairingTower.Fp2.sqrt, PairingTower.Fp2.isLargest⟩
 
-def g2Ser (pt : G2) : ByteArray :=
-  match pt with
-  | none => ByteArray.mk #[0x40] ++ Bytes.zeros 191
-  | some (x, y) => fp2Ser x ++ fp2Ser y
+private def parse [Add F] [Mul F] [BEq F] (enc : Weierstrass.Encoding F)
+    (b : ByteArray) : Option (Weierstrass.Point F) := do
+  let flags := (b.get! 0).toNat
+  if flags &&& 0xa0 ≠ 0 then none
+  if flags &&& 0x40 ≠ 0 then
+    guard (restZero b)
+    return none
+  let x ← enc.read (b.extract 0 enc.width) false
+  let y ← enc.read (b.extract enc.width (2 * enc.width)) false
+  guard (enc.curve.onCurve x y)
+  return some (x, y)
 
-/-- A compressed `G1` point: `x` and the choice of root. -/
-def g1Uncompress (b : ByteArray) : Option G1 :=
-  let b0 := (b.get! 0).toNat
-  if b0 &&& 0x80 = 0 then none
-  else if b0 &&& 0x40 ≠ 0 then (if restZero b then some none else none)
-  else do
-    let x := beNat b % 2 ^ 381
-    if x ≥ p then none
-    let y ← fsqrt (fadd (fmul (fmul x x) x) g1B)
-    let y := if fIsLargest y != (b0 &&& 0x20 ≠ 0) then fneg y else y
-    some (some (x, y))
+/-- `blst_p1_deserialize` rejects the two affine G1 points with x = 0
+even when the caller skips the subgroup check. -/
+def g1Parse (b : ByteArray) : Option G1 := do
+  let pt ← parse g1Encoding b
+  guard (!pt.any fun (x, _) => x == 0)
+  return pt
 
-def g2Uncompress (b : ByteArray) : Option G2 :=
-  let b0 := (b.get! 0).toNat
-  if b0 &&& 0x80 = 0 then none
-  else if b0 &&& 0x40 ≠ 0 then (if restZero b then some none else none)
-  else do
-    let x ← fp2Parse b true
-    let y ← (((x.mul x).mul x).add g2B).sqrt
-    let y := if y.isLargest != (b0 &&& 0x20 ≠ 0) then y.neg else y
-    some (some (x, y))
+def g2Parse := parse g2Encoding
 
-/-- A point in the encoding of the given endianness. -/
-def g1In (b : ByteArray) (be : Bool) : Option G1 := g1Parse (if be then b else swapChunks b 48)
-def g2In (b : ByteArray) (be : Bool) : Option G2 := g2Parse (if be then b else swapChunks b 96)
-def g1Out (pt : G1) (be : Bool) : ByteArray := if be then g1Ser pt else swapChunks (g1Ser pt) 48
-def g2Out (pt : G2) (be : Bool) : ByteArray := if be then g2Ser pt else swapChunks (g2Ser pt) 96
+private def serialize (enc : Weierstrass.Encoding F) : Weierstrass.Point F → ByteArray
+  | none => ByteArray.mk #[0x40] ++ Bytes.zeros (2 * enc.width - 1)
+  | some (x, y) => enc.write x ++ enc.write y
+
+def g1Ser := serialize g1Encoding
+def g2Ser := serialize g2Encoding
+
+private def uncompress [Add F] [Mul F] [Neg F] (enc : Weierstrass.Encoding F)
+    (b : ByteArray) : Option (Weierstrass.Point F) := do
+  let flags := (b.get! 0).toNat
+  if flags &&& 0x80 = 0 then none
+  if flags &&& 0x40 ≠ 0 then
+    guard (restZero b)
+    return none
+  let x ← enc.read b true
+  let y ← enc.liftX x (flags &&& 0x20 ≠ 0)
+  return some (x, y)
+
+def g1Uncompress := uncompress g1Encoding
+def g2Uncompress := uncompress g2Encoding
+
+/-- The same coordinate reversal converts in both directions. -/
+private def byteOrder (enc : Weierstrass.Encoding F) (b : ByteArray) (be : Bool) : ByteArray :=
+  if be then b else swapChunks b enc.width
+
+def g1In (b : ByteArray) (be : Bool) : Option G1 := g1Parse (byteOrder g1Encoding b be)
+def g2In (b : ByteArray) (be : Bool) : Option G2 := g2Parse (byteOrder g2Encoding b be)
+def g1Out (pt : G1) (be : Bool) : ByteArray := byteOrder g1Encoding (g1Ser pt) be
+def g2Out (pt : G2) (be : Bool) : ByteArray := byteOrder g2Encoding (g2Ser pt) be
 
 /-- A point of the prime-order subgroup. -/
-def g1InChecked (b : ByteArray) (be : Bool) : Option G1 :=
-  (g1In b be).bind fun pt => if g1InSubgroup pt then some pt else none
-def g2InChecked (b : ByteArray) (be : Bool) : Option G2 :=
-  (g2In b be).bind fun pt => if g2InSubgroup pt then some pt else none
+def g1InChecked (b : ByteArray) (be : Bool) : Option G1 := (g1In b be).filter g1InSubgroup
+def g2InChecked (b : ByteArray) (be : Bool) : Option G2 := (g2In b be).filter g2InSubgroup
 
 /-- A scalar below the group order. -/
 def scalarIn (b : ByteArray) (be : Bool) : Option Nat :=
@@ -109,15 +107,14 @@ def scalarIn (b : ByteArray) (be : Bool) : Option Nat :=
   if n < r then some n else none
 
 /-- Firedancer `fd_bls12_381_g{1,2}_decompress_syscall`. -/
-def g1Decompress (b : ByteArray) (be : Bool) : Option ByteArray := do
-  let pt ← g1Uncompress (if be then b else swapChunks b 48)
-  if !g1InSubgroup pt then none
-  return g1Out pt be
+private def decompress [Add F] [Mul F] [Neg F] (enc : Weierstrass.Encoding F)
+    (inSubgroup : Weierstrass.Point F → Bool) (b : ByteArray) (be : Bool) : Option ByteArray := do
+  let pt ← uncompress enc (byteOrder enc b be)
+  guard (inSubgroup pt)
+  return byteOrder enc (serialize enc pt) be
 
-def g2Decompress (b : ByteArray) (be : Bool) : Option ByteArray := do
-  let pt ← g2Uncompress (if be then b else swapChunks b 96)
-  if !g2InSubgroup pt then none
-  return g2Out pt be
+def g1Decompress := decompress g1Encoding g1InSubgroup
+def g2Decompress := decompress g2Encoding g2InSubgroup
 
 /-- Most pairs one pairing call takes. -/
 def pairingBatchMax : Nat := 8
@@ -134,10 +131,10 @@ def pairingMap (g1s g2s : ByteArray) (n : Nat) (be : Bool) : Option ByteArray :=
     pure (a, b)
   let live := pairs.filterMap fun (a, b) => do pure (← a, ← b)
   let f := pairingProduct live
-  let coeff (j : Nat) : Nat :=
+  let coeff (j : Nat) : Fp p :=
     let c := f[2 * (j / 2 % 3) + j / 6]!
     if j % 2 = 0 then c.c0 else c.c1
-  let parts := (List.range 12).map fun j => be48 (coeff j)
+  let parts := (List.range 12).map fun j => be48 (coeff j).val
   return if be then parts.reverse.foldl (· ++ ·) ByteArray.empty
     else parts.foldl (fun acc x => acc ++ ByteArray.mk x.data.reverse) ByteArray.empty
 

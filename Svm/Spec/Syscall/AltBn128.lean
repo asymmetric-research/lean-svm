@@ -23,6 +23,7 @@ Mainnet baseline: `alt_bn128_little_endian` and
 
 namespace Svm.Sys
 
+open Crypto (Weierstrass Fp)
 open Crypto.Bn254
 
 namespace Bn
@@ -37,74 +38,69 @@ def ofNat (n : Nat) (be : Bool) : ByteArray := Bytes.encodeNat be 32 n
 
 def topByte (b : ByteArray) (be : Bool) : Nat := (b.get! (if be then 0 else b.size - 1)).toNat
 
-/-- Firedancer `fd_bn254_fp_frombytes_nm`: a field element below `p`, with
-the infinity and sign flags if the encoding carries them (not both). -/
-def fp (b : ByteArray) (be flags : Bool) : Option (Nat × Bool × Bool) :=
-  let top := topByte b be
-  let isInf := flags && top &&& flagInf ≠ 0
-  let isNeg := flags && top &&& flagNeg ≠ 0
-  if isInf && isNeg then none
-  else
-    let n := if flags then toNat b be % 2 ^ 254 else toNat b be
-    if n ≥ p then none else some (n, isInf, isNeg)
+/-- A canonical field element after optionally masking the two flag bits. -/
+private def fp (b : ByteArray) (be mask : Bool) : Option (Fp p) :=
+  let n := toNat b be
+  Fp.ofCanonical? p (if mask then n % 2 ^ 254 else n)
 
-/-- Firedancer `fd_bn254_fp2_frombytes_nm`: the flags are on the imaginary
-part, which comes first in big endian. -/
-def fp2 (b : ByteArray) (be flags : Bool) : Option (Fp2 × Bool × Bool) := do
+/-- The flags are on the imaginary part, which comes first in big endian. -/
+private def fp2 (b : ByteArray) (be mask : Bool) : Option Fp2 := do
   let lo := b.extract 0 32
   let hi := b.extract 32 64
-  let (c0, _, _) ← fp (if be then hi else lo) be false
-  let (c1, isInf, isNeg) ← fp (if be then lo else hi) be flags
-  return (⟨c0, c1⟩, isInf, isNeg)
+  let c0 ← fp (if be then hi else lo) be false
+  let c1 ← fp (if be then lo else hi) be mask
+  return ⟨c0, c1⟩
 
 def fp2Bytes (a : Fp2) (be : Bool) : ByteArray :=
-  if be then ofNat a.c1 be ++ ofNat a.c0 be else ofNat a.c0 be ++ ofNat a.c1 be
+  let re := ofNat a.c0.val be
+  let im := ofNat a.c1.val be
+  if be then im ++ re else re ++ im
+
+private def g1Encoding (be : Bool) : Weierstrass.Encoding (Fp p) :=
+  ⟨32, (fp · be ·), fun x => ofNat x.val be, g1Curve, Fp.sqrt3Mod4, Fp.isLargest⟩
+
+private def g2Encoding (be : Bool) : Weierstrass.Encoding Fp2 :=
+  ⟨64, (fp2 · be ·), (fp2Bytes · be), g2Curve, Crypto.PairingTower.Fp2.sqrt,
+    Crypto.PairingTower.Fp2.isLargest⟩
 
 def allZero (b : ByteArray) : Bool := b.data.all (· == 0)
 
-/-- Firedancer `fd_bn254_g1_frombytes_internal`: coordinates below `p`;
-all zeros or the infinity flag give the point at infinity.  The curve
-equation is not checked. -/
-def g1Raw (b : ByteArray) (be : Bool) : Option G1 :=
-  if allZero b then some none
-  else do
-    let (x, _, _) ← fp (b.extract 0 32) be false
-    let (y, isInf, _) ← fp (b.extract 32 64) be true
-    return if isInf then none else some (x, y)
+private def flagged (enc : Weierstrass.Encoding F) (b : ByteArray) (be : Bool) : Option (F × Bool × Bool) := do
+  let top := topByte b be
+  let isInf := top &&& flagInf ≠ 0
+  let isNeg := top &&& flagNeg ≠ 0
+  guard (!(isInf && isNeg))
+  return (← enc.read b true, isInf, isNeg)
 
-/-- Firedancer `fd_bn254_g1_frombytes_check_subgroup`. -/
-def g1 (b : ByteArray) (be : Bool) : Option G1 := do
-  match ← g1Raw b be with
-  | none => some none
-  | some (x, y) => if g1OnCurve x y then some (some (x, y)) else none
+/-- All zeros or the infinity flag give the point at infinity. Compression
+accepts raw coordinates before the curve-equation check. -/
+private def raw (enc : Weierstrass.Encoding F) (b : ByteArray) (be : Bool) : Option (Weierstrass.Point F) := do
+  if allZero b then return none
+  let x ← enc.read (b.extract 0 enc.width) false
+  let (y, isInf, _) ← flagged enc (b.extract enc.width (2 * enc.width)) be
+  return if isInf then none else some (x, y)
 
-def g1Bytes (pt : G1) (be : Bool) : ByteArray :=
-  match pt with
-  | none => zeros 64
-  | some (x, y) => ofNat x be ++ ofNat y be
+private def onCurve [Add F] [Mul F] [BEq F] (enc : Weierstrass.Encoding F)
+    (b : ByteArray) (be : Bool) : Option (Weierstrass.Point F) := do
+  let pt ← raw enc b be
+  guard (pt.all fun (x, y) => enc.curve.onCurve x y)
+  return pt
 
-def g2Raw (b : ByteArray) (be : Bool) : Option G2 :=
-  if allZero b then some none
-  else do
-    let (x, _, _) ← fp2 (b.extract 0 64) be false
-    let (y, isInf, _) ← fp2 (b.extract 64 128) be true
-    return if isInf then none else some (x, y)
-
-/-- Firedancer `fd_bn254_g2_frombytes_check_eq_only`. -/
-def g2OnCurveOnly (b : ByteArray) (be : Bool) : Option G2 := do
-  match ← g2Raw b be with
-  | none => some none
-  | some (x, y) => if g2OnCurve x y then some (some (x, y)) else none
+def g1 (b : ByteArray) (be : Bool) : Option G1 := onCurve (g1Encoding be) b be
+def g2OnCurveOnly (b : ByteArray) (be : Bool) : Option G2 := onCurve (g2Encoding be) b be
 
 /-- Firedancer `fd_bn254_g2_frombytes_check_subgroup`. -/
 def g2 (b : ByteArray) (be : Bool) : Option G2 := do
   let pt ← g2OnCurveOnly b be
-  if g2InSubgroup pt then some pt else none
+  guard (g2InSubgroup pt)
+  return pt
 
-def g2Bytes (pt : G2) (be : Bool) : ByteArray :=
-  match pt with
-  | none => zeros 128
-  | some (x, y) => fp2Bytes x be ++ fp2Bytes y be
+private def serialize (enc : Weierstrass.Encoding F) : Weierstrass.Point F → ByteArray
+  | none => zeros (2 * enc.width)
+  | some (x, y) => enc.write x ++ enc.write y
+
+def g1Bytes (pt : G1) (be : Bool) := serialize (g1Encoding be) pt
+def g2Bytes (pt : G2) (be : Bool) := serialize (g2Encoding be) pt
 
 /-- Bytes with a flag set in the top byte. -/
 def withFlag (b : ByteArray) (be : Bool) (flag : Nat) : ByteArray :=
@@ -155,40 +151,30 @@ def pairing (input : ByteArray) (be : Bool) : Option ByteArray := do
     pure (a, b)
   return ofNat (if pairingProductIsOne pairs then 1 else 0) be
 
-/-- Firedancer `fd_bn254_g1_compress`: the x coordinate with the sign of y
-as a flag.  The point is not checked to be on the curve. -/
-def g1Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
-  if input.size ≠ 64 then none
-  match ← g1Raw input be with
-  | none => return withFlag (zeros 32) be (topByte (input.extract 32 64) be &&& flagInf)
-  | some (x, y) => return if fIsLargest y then withFlag (ofNat x be) be flagNeg else ofNat x be
+/-- Compression keeps the infinity flag of the uncompressed input. -/
+private def compress (enc : Weierstrass.Encoding F) (input : ByteArray) (be : Bool) : Option ByteArray := do
+  if input.size ≠ 2 * enc.width then none
+  match ← raw enc input be with
+  | none =>
+    let flag := topByte (input.extract enc.width input.size) be &&& flagInf
+    return withFlag (zeros enc.width) be flag
+  | some (x, y) =>
+    let bytes := enc.write x
+    return if enc.sign y then withFlag bytes be flagNeg else bytes
 
-/-- Firedancer `fd_bn254_g1_decompress`. -/
-def g1Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
-  if input.size ≠ 32 then none
-  if allZero input then return zeros 64
-  let (x, isInf, isNeg) ← fp input be true
-  if isInf then return zeros 64
-  let y ← fsqrt (fadd (fmul (fmul x x) x) g1B)
-  let y := if isNeg != fIsLargest y then fneg y else y
-  return ofNat x be ++ ofNat y be
+private def decompress [Add F] [Mul F] [Neg F] (enc : Weierstrass.Encoding F)
+    (input : ByteArray) (be : Bool) : Option ByteArray := do
+  if input.size ≠ enc.width then none
+  if allZero input then return zeros (2 * enc.width)
+  let (x, isInf, isNeg) ← flagged enc input be
+  if isInf then return zeros (2 * enc.width)
+  let y ← enc.liftX x isNeg
+  return enc.write x ++ enc.write y
 
-/-- Firedancer `fd_bn254_g2_compress`. -/
-def g2Compress (input : ByteArray) (be : Bool) : Option ByteArray := do
-  if input.size ≠ 128 then none
-  match ← g2Raw input be with
-  | none => return withFlag (zeros 64) be (topByte (input.extract 64 128) be &&& flagInf)
-  | some (x, y) => return if y.isLargest then withFlag (fp2Bytes x be) be flagNeg else fp2Bytes x be
-
-/-- Firedancer `fd_bn254_g2_decompress`. -/
-def g2Decompress (input : ByteArray) (be : Bool) : Option ByteArray := do
-  if input.size ≠ 64 then none
-  if allZero input then return zeros 128
-  let (x, isInf, isNeg) ← fp2 input be true
-  if isInf then return zeros 128
-  let y ← (((x.mul x).mul x).add g2B).sqrt
-  let y := if isNeg != y.isLargest then y.neg else y
-  return fp2Bytes x be ++ fp2Bytes y be
+def g1Compress (input : ByteArray) (be : Bool) := compress (g1Encoding be) input be
+def g1Decompress (input : ByteArray) (be : Bool) := decompress (g1Encoding be) input be
+def g2Compress (input : ByteArray) (be : Bool) := compress (g2Encoding be) input be
+def g2Decompress (input : ByteArray) (be : Bool) := decompress (g2Encoding be) input be
 
 end Bn
 

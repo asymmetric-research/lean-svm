@@ -1,5 +1,5 @@
 import Svm.Spec.Syscall.Ctx
-import Svm.Spec.Crypto.Ed25519
+import Svm.Spec.Crypto.Fp
 
 /-!
 # `sol_big_mod_exp` (SIMD-0529)

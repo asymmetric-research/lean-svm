@@ -58,10 +58,11 @@ from fixtures outside the feature baseline or without usable effects.
 
 The elliptic curve arithmetic is written out in Lean (`Svm/Spec/Crypto`):
 Ed25519 and Ristretto, secp256k1 and secp256r1, BN254 and BLS12-381 with
-their pairings, Poseidon, and hashing to the BLS12-381 `G2` group.  It
-favours clarity over speed (affine coordinates, natural numbers).  The
-BLS12-381 pairing is `blst`'s, which is the cube of the textbook reduced
-pairing; hash-to-curve was checked against `blst` directly.
+their pairings, Poseidon, and hashing to the BLS12-381 `G2` group.
+Base-field coordinates are canonical residues in `Fp p`. A value of `Fp2 p`
+stores two such coefficients. The BLS12-381 pairing computes the cube of
+the textbook reduced pairing, as `blst` does. The hash-to-curve test
+checks a vector computed by `blst`.
 
 The block model takes the stakes the leader schedule is drawn from as an
 input.  Address lookup tables are read from the state the parent slot

@@ -27,30 +27,30 @@ namespace Svm.Crypto.Ed25519
 def L : Nat := 2 ^ 252 + 27742317777372353535851937790883648493
 
 structure Point where
-  x : Nat
-  y : Nat
-  z : Nat
-  t : Nat
+  x : Fe
+  y : Fe
+  z : Fe
+  t : Fe
 
 def Point.identity : Point := ⟨0, 1, 1, 0⟩
 
 /-- Unified addition on the twisted Edwards curve −x² + y² = 1 + d·x²·y². -/
 def Point.add (a b : Point) : Point :=
-  let A := (a.y + p - a.x) * (b.y + p - b.x) % p
-  let B := (a.y + a.x) * (b.y + b.x) % p
-  let C := 2 * d % p * a.t % p * b.t % p
-  let D := 2 * a.z * b.z % p
-  let E := (B + p - A) % p
-  let F := (D + p - C) % p
-  let G := (D + C) % p
-  let H := (B + A) % p
-  ⟨E * F % p, G * H % p, F * G % p, E * H % p⟩
+  let A := (a.y - a.x) * (b.y - b.x)
+  let B := (a.y + a.x) * (b.y + b.x)
+  let C := 2 * d * a.t * b.t
+  let D := (a.z + a.z) * b.z
+  let E := B - A
+  let F := D - C
+  let G := D + C
+  let H := B + A
+  ⟨E * F, G * H, F * G, E * H⟩
 
-def Point.neg (a : Point) : Point := ⟨(p - a.x) % p, a.y, a.z, (p - a.t) % p⟩
+def Point.neg (a : Point) : Point := ⟨-a.x, a.y, a.z, -a.t⟩
 
 /-- Same point (projective equality). -/
 def Point.eq (a b : Point) : Bool :=
-  a.x * b.z % p == b.x * a.z % p && a.y * b.z % p == b.y * a.z % p
+  a.x * b.z == b.x * a.z && a.y * b.z == b.y * a.z
 
 /-- `[k]P` by double-and-add over the low `bits` bits of `k`. -/
 def Point.mul (k : Nat) (P : Point) (bits : Nat := 256) : Point :=
@@ -61,28 +61,28 @@ where
     | n + 1, k, P, acc => go n (k / 2) (P.add P) (if k % 2 = 1 then acc.add P else acc)
 
 /-- A square root of −1 mod p. -/
-def sqrtM1 : Nat := powMod 2 ((p - 1) / 4) p
+def sqrtM1 : Fe := 2 ^ ((p - 1) / 4)
 
 /-- Decode a compressed point: y in the low 255 bits (taken mod p), the
 sign of x in the top bit.  `none` if no x exists. -/
 def decompress (b : ByteArray) : Option Point :=
   let n := loadLE b 0 32
-  let y := n % 2 ^ 255 % p
+  let y := Fp.reduce p (n % 2 ^ 255)
   let sign := n / 2 ^ 255
-  let y2 := y * y % p
-  let u := (y2 + p - 1) % p
-  let v := (d * y2 + 1) % p
-  let x2 := u * powMod v (p - 2) p % p
-  let x := powMod x2 ((p + 3) / 8) p
-  let x := if x * x % p = x2 then x else x * sqrtM1 % p
-  if x * x % p ≠ x2 then none
+  let y2 := y * y
+  let u := y2 - 1
+  let v := d * y2 + 1
+  let x2 := u * v⁻¹
+  let x := x2 ^ ((p + 3) / 8)
+  let x := if x * x = x2 then x else x * sqrtM1
+  if x * x ≠ x2 then none
   else
-    let x := if x % 2 = sign then x else (p - x) % p
-    some ⟨x, y, 1, x * y % p⟩
+    let x := if x.val % 2 = sign then x else -x
+    some ⟨x, y, 1, x * y⟩
 
 /-- The base point: y = 4/5, x even. -/
 def base : Point :=
-  (decompress (Bytes.le 32 (4 * powMod 5 (p - 2) p % p))).getD Point.identity
+  (decompress (Bytes.le 32 (4 * (5 : Fe)⁻¹).val)).getD Point.identity
 
 /-- The point's order divides 8. -/
 def Point.isSmallOrder (a : Point) : Bool := (Point.mul 8 a 4).eq Point.identity
