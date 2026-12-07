@@ -3,6 +3,15 @@ import Svm.Spec.Crypto.Fp
 /-! Affine arithmetic on a short Weierstrass curve over either coordinate field. -/
 namespace Svm.Crypto
 
+/-- Binary powering (double-and-add for points). Consume all the bits of `e`. -/
+def ladder (op : α → α → α) (identity base : α) (e : Nat) : α := go base e identity
+where
+  go (b : α) (e : Nat) (acc : α) : α :=
+    if e = 0 then acc
+    else go (op b b) (e / 2) (if e % 2 = 1 then op acc b else acc)
+  termination_by e
+  decreasing_by omega
+
 /-- The coefficients of `y² = x³ + a·x + b`. -/
 structure Weierstrass (F : Type) where
   a : F
@@ -47,14 +56,18 @@ def nextPoint (x y u slope : F) : F × F :=
   let x' := slope * slope - x - u
   (x', slope * (x - x') - y)
 
-/-- At equal x, the caller's vertical-line test also specifies how its
-arithmetic treats coordinate pairs supplied off the curve. -/
-def add [BEq F] (vertical : F → F → Bool) : Point F → Point F → Point F
+variable [BEq F] [Neg F]
+
+/-- Add two points on the curve. A vertical line meets it at infinity. -/
+def add : Point F → Point F → Point F
   | none, q | q, none => q
   | some (x, y), some (u, v) =>
     if x == u then
-      if vertical y v then none else some (nextPoint x y u (c.tangent x y))
+      if y == -v then none else some (nextPoint x y u (c.tangent x y))
     else some (nextPoint x y u (chord x y u v))
+
+/-- Scalar multiplication by double-and-add over all bits of `k`. -/
+def mul (k : Nat) (pt : Point F) : Point F := ladder c.add none pt k
 
 end Weierstrass
 end Svm.Crypto

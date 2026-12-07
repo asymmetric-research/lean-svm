@@ -28,15 +28,8 @@ namespace Curve
 
 abbrev Pt (c : Curve) := Weierstrass.Point (Fp c.p)
 
-def add (c : Curve) : c.Pt → c.Pt → c.Pt :=
-  c.equation.add fun y v => y == -v
-
-/-- `[k]P` by double-and-add over 256 bits. -/
-def mul (c : Curve) (k : Nat) (P : c.Pt) : c.Pt := go 256 k P none
-where
-  go : Nat → Nat → c.Pt → c.Pt → c.Pt
-    | 0, _, _, acc => acc
-    | i + 1, k, P, acc => go i (k / 2) (c.add P P) (if k % 2 = 1 then c.add acc P else acc)
+abbrev add (c : Curve) := c.equation.add
+abbrev mul (c : Curve) (k : Nat) (P : c.Pt) := c.equation.mul k P
 
 /-- The y coordinate for x with the given parity, if x is on the curve
 (p ≡ 3 mod 4 for both curves here). -/

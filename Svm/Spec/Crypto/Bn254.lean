@@ -36,10 +36,10 @@ def xi : Fp2 := ⟨9, 1⟩
 def g1Curve : Weierstrass (Fp p) := ⟨0, 3⟩
 def g2Curve : Weierstrass Fp2 := ⟨0, (xi⁻¹).scale g1Curve.b⟩
 
-abbrev g1Add := PairingTower.add g1Curve
-abbrev g2Add := PairingTower.add g2Curve
-abbrev g1Mul := PairingTower.mul g1Curve
-abbrev g2Mul := PairingTower.mul g2Curve
+abbrev g1Add := g1Curve.add
+abbrev g2Add := g2Curve.add
+abbrev g1Mul := g1Curve.mul
+abbrev g2Mul := g2Curve.mul
 def g2InSubgroup (pt : G2) : Bool := (g2Mul r pt).isNone
 
 abbrev fp12One : Fp12 := PairingTower.fp12One

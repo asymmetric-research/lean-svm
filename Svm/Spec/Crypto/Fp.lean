@@ -5,7 +5,7 @@ namespace Svm.Crypto
 abbrev powMod := Nat.powMod
 
 /-- A residue modulo `p`, represented by its unique value below `p`. -/
-structure Fp (p : Nat) extends Fin p deriving DecidableEq, BEq
+structure Fp (p : Nat) extends Fin p deriving DecidableEq
 
 namespace Fp
 

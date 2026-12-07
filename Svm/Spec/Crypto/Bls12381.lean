@@ -35,10 +35,10 @@ def xi : Fp2 := ⟨1, 1⟩
 def g1Curve : Weierstrass (Fp p) := ⟨0, 4⟩
 def g2Curve : Weierstrass Fp2 := ⟨0, xi.scale g1Curve.b⟩
 
-abbrev g1Add := PairingTower.add g1Curve
-abbrev g2Add := PairingTower.add g2Curve
-abbrev g1Mul := PairingTower.mul g1Curve
-abbrev g2Mul := PairingTower.mul g2Curve
+abbrev g1Add := g1Curve.add
+abbrev g2Add := g2Curve.add
+abbrev g1Mul := g1Curve.mul
+abbrev g2Mul := g2Curve.mul
 def g1Neg (a : G1) : G1 := a.map fun (x, y) => (x, -y)
 def g2Neg (a : G2) : G2 := a.map fun (x, y) => (x, -y)
 def g1InSubgroup (pt : G1) : Bool := (g1Mul r pt).isNone

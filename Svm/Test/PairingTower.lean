@@ -4,6 +4,9 @@ import Svm.Spec.Crypto.Bls12381Sig
 namespace Svm.Test.PairingTower
 open Crypto
 
+example (x y : Fp p) : (x == y) = true ↔ x = y := by simp
+example (x y : Crypto.PairingTower.Fp2 p) : (x == y) = true ↔ x = y := by simp
+
 def run : IO Unit := do
   unless Fp.ofCanonical? 7 6 == some 6 && (Fp.ofCanonical? 7 7).isNone &&
       Fp.reduce 7 20 == 6 do

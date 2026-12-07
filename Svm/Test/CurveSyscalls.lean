@@ -4,6 +4,11 @@ import Svm.Spec.Syscall.AltBn128
 namespace Svm.Test.CurveSyscalls
 
 def run : IO Unit := do
+  -- The generator has order n, so [2n+1]G = G even though 2n+1 needs 257 bits.
+  let c := Crypto.secp256r1
+  let generator := some (c.gx, c.gy)
+  unless c.mul (2 * c.n + 1) generator == generator do
+    throw (IO.userError "P256 scalar multiplication truncated a high bit")
   let heap := ByteArray.mk (Array.replicate 64 255)
   let s : SysState := {
     vm := {reg := Vector.replicate 16 7, pc := 0, frames := [], cu := 10000, mem := ⟨.empty, .empty, heap, #[], 0⟩}

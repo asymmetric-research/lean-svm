@@ -4,20 +4,11 @@ import Svm.Spec.Crypto.Weierstrass
 `Fp12 = Fp2[w]/(w⁶-ξ)`. Both primes are 3 mod 4. -/
 namespace Svm.Crypto.PairingTower
 
-/-- Binary powering (double-and-add for points). Consume all the bits of `e`. -/
-def ladder (op : α → α → α) (identity base : α) (e : Nat) : α := go base e identity
-where
-  go (b : α) (e : Nat) (acc : α) : α :=
-    if e = 0 then acc
-    else go (op b b) (e / 2) (if e % 2 = 1 then op acc b else acc)
-  termination_by e
-  decreasing_by omega
-
 /-- The real and imaginary coefficients of `c0 + c1·i`. -/
 structure Fp2 (p : Nat) where
   c0 : Fp p
   c1 : Fp p
-  deriving BEq, DecidableEq
+  deriving DecidableEq
 
 namespace Fp2
 
@@ -70,12 +61,7 @@ def fp12Mul (xi : Fp2 p) (a b : Fp12 p) : Fp12 p :=
   (Array.range 6).map fun k => if k < 5 then prod[k]! + prod[k + 6]! * xi else prod[k]!
 def fp12Pow (xi : Fp2 p) (base : Fp12 p) (e : Nat) : Fp12 p := ladder (fp12Mul xi) fp12One base e
 
-variable [BEq F] [OfNat F 0] [Add F] [Sub F] [Mul F] [Inv F] (curve : Weierstrass F)
-
-def add : Weierstrass.Point F → Weierstrass.Point F → Weierstrass.Point F :=
-  curve.add fun y v => y != v || y == 0
-
-def mul (k : Nat) (pt : Weierstrass.Point F) := ladder (add curve) none pt k
+variable [BEq F] [OfNat F 0] [Add F] [Sub F] [Neg F] [Mul F] [Inv F] (curve : Weierstrass F)
 
 /-- Miller starts with the point at the leading one of the positive scalar.
 BN254 steps on G1 and BLS12-381 on the twist. Vertical line denominators
@@ -94,7 +80,7 @@ def miller (xi : Fp2 p) (n : Nat) (pt : F × F) (line : F → F → F → Fp12 p
     else match t with
       | none => (f, some pt)
       | some (x, y) =>
-        if x == pt.1 then (f, add curve t (some pt))
+        if x == pt.1 then (f, curve.add t (some pt))
         else
           let l := Weierstrass.chord x y pt.1 pt.2
           (product f (line l x y), some (Weierstrass.nextPoint x y pt.1 l))
