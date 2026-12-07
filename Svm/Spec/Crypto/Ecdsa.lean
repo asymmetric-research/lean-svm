@@ -81,24 +81,21 @@ def secp256r1 : Curve :=
 /-- Firedancer `fd_secp256k1_recover`: the public key (x ‖ y, big-endian)
 that signed the 32-byte `hash` with the 64-byte signature (r ‖ s) and
 recovery id. -/
-def secp256k1Recover (hash sig : ByteArray) (recoveryId : Nat) : Option ByteArray :=
+def secp256k1Recover (hash sig : ByteArray) (recoveryId : Nat) : Option ByteArray := do
   let c := secp256k1
   let r := beNat (sig.extract 0 32)
   let s := beNat (sig.extract 32 64)
   if recoveryId > 3 || r = 0 || r ≥ c.n || s = 0 || s ≥ c.n then none
-  else if recoveryId ≥ 2 && r ≥ c.p - c.n then none
-  else
-    let x := if recoveryId ≥ 2 then r + c.n else r
-    match c.liftX x (recoveryId % 2 = 1) with
-    | none => none
-    | some y =>
-      let z := beNat hash % c.n
-      let rInv := powMod r (c.n - 2) c.n
-      let u1 := (c.n - z * rInv % c.n) % c.n
-      let u2 := s * rInv % c.n
-      match c.add (c.mul u1 (some (c.gx, c.gy))) (c.mul u2 (some (x, y))) with
-      | none => none
-      | some (qx, qy) => some (Bytes.be 32 qx ++ Bytes.be 32 qy)
+  if recoveryId ≥ 2 && r ≥ c.p - c.n then none
+  let x := if recoveryId ≥ 2 then r + c.n else r
+  let y ← c.liftX x (recoveryId % 2 = 1)
+  let z := beNat hash % c.n
+  let rInv := powMod r (c.n - 2) c.n
+  let u1 := (c.n - z * rInv % c.n) % c.n
+  let u2 := s * rInv % c.n
+  -- The point at infinity is not a public key.
+  let (qx, qy) ← c.add (c.mul u1 (some (c.gx, c.gy))) (c.mul u2 (some (x, y)))
+  return Bytes.be 32 qx ++ Bytes.be 32 qy
 
 /-- Firedancer `fd_secp256r1_verify`: ECDSA over SHA-256 with a compressed
 public key, rejecting high-S signatures. -/

@@ -101,16 +101,10 @@ def programError (status : Nat) : InstrError :=
 /-- Firedancer `fd_runtime_get_executable_account`: an account of the
 transaction (if funded), else a loaded program-data account. -/
 def ExecEnv.executableAccount (env : ExecEnv) (t : TxnCtx) (k : Pubkey) : Option Account :=
-  let fromTxn : Option Account := do
-    let i ← t.keys.findIdx? (· = k)
-    let a ← t.accounts[i]?
-    if a.lamports ≠ 0 then some a else none
-  match fromTxn with
-  | some a => some a
-  | none =>
-    match env.executables.find? (·.1 = k) with
-    | some (_, a) => if a.lamports = 0 then none else some a
-    | none => none
+  let funded (a : Account) : Bool := a.lamports ≠ 0
+  let fromTxn := (t.keys.findIdx? (· = k)).bind (t.accounts[·]?)
+  let loaded := (env.executables.find? (·.1 = k)).map (·.2)
+  fromTxn.filter funded <|> loaded.filter funded
 
 /-! ## Running a BPF program -/
 
@@ -225,19 +219,14 @@ def computeBudgetUnits : Nat := 150
 
 /-- Select the account containing a BPF program's ELF. An upgradeable program
 uses its program-data account and cannot execute an image deployed in this slot. -/
-def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Account :=
-  if prog.owner = Pubkey.bpfLoaderUpgradeable then
-    match LoaderState.decode prog.data with
-    | some (.program pd) =>
-      match env.executableAccount t pd with
-      | none => none
-      | some pda =>
-        if pda.data.size < programdataMetadataSize then none
-        else match LoaderState.decode pda.data with
-          | some (.programData slot _) => if slot ≥ env.slot then none else some pda
-          | _ => none
-    | _ => none
-  else some prog
+def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Account := do
+  if prog.owner ≠ Pubkey.bpfLoaderUpgradeable then return prog
+  let some (.program pd) := LoaderState.decode prog.data | none
+  let pda ← env.executableAccount t pd
+  if pda.data.size < programdataMetadataSize then none
+  let some (.programData slot _) := LoaderState.decode pda.data | none
+  if slot ≥ env.slot then none
+  return pda
 
 /-- Load the selected image under the execution features, then run it. -/
 def executeImage (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
