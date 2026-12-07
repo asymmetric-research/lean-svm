@@ -51,8 +51,7 @@ def bigModExp : Syscall := fun paramsAddr resultAddr _ _ _ => do
   if m ≤ 1 || m % 2 = 0 then fail .syscall
   let out ← st resultAddr 1 modLen
   let result := Crypto.powMod (loadLE base 0 baseLen) (loadLE exp 0 expLen) m
-  writeBytes out (ByteArray.mk ((Array.range modLen).map fun i =>
-    UInt8.ofNat (result / 256 ^ i % 256)))
+  writeBytes out (Bytes.le modLen result)
   setR0 0
 
 end Svm.Sys

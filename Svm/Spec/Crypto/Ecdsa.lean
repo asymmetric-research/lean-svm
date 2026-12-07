@@ -64,10 +64,6 @@ def liftX (c : Curve) (x : Nat) (odd : Bool) : Option Nat :=
 
 end Curve
 
-/-- 32-byte big-endian encoding. -/
-def beBytes32 (n : Nat) : ByteArray :=
-  ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (n / 256 ^ (31 - i) % 256))
-
 def secp256k1 : Curve :=
   { p := 2 ^ 256 - 2 ^ 32 - 977, a := 0, b := 7
     n := 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -102,7 +98,7 @@ def secp256k1Recover (hash sig : ByteArray) (recoveryId : Nat) : Option ByteArra
       let u2 := s * rInv % c.n
       match c.add (c.mul u1 (some (c.gx, c.gy))) (c.mul u2 (some (x, y))) with
       | none => none
-      | some (qx, qy) => some (beBytes32 qx ++ beBytes32 qy)
+      | some (qx, qy) => some (Bytes.be 32 qx ++ Bytes.be 32 qy)
 
 /-- Firedancer `fd_secp256r1_verify`: ECDSA over SHA-256 with a compressed
 public key, rejecting high-S signatures. -/

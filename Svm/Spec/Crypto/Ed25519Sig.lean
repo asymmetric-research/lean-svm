@@ -82,8 +82,7 @@ def decompress (b : ByteArray) : Option Point :=
 
 /-- The base point: y = 4/5, x even. -/
 def base : Point :=
-  (decompress (storeLE (ByteArray.mk (Array.replicate 32 0)) 0
-    (4 * powMod 5 (p - 2) p % p) 32)).getD Point.identity
+  (decompress (Bytes.le 32 (4 * powMod 5 (p - 2) p % p))).getD Point.identity
 
 /-- The point's order divides 8. -/
 def Point.isSmallOrder (a : Point) : Bool := (Point.mul 8 a 4).eq Point.identity

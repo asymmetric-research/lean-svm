@@ -22,7 +22,7 @@ def size : Nat := 2048
 
 /-- The hash of the empty account set; also the hash of an account without
 lamports, which does not exist. -/
-def zero : ByteArray := ByteArray.mk (Array.replicate size 0)
+def zero : ByteArray := Bytes.zeros size
 
 /-- Lane-wise combination of two hashes. -/
 def lanes (f : Nat → Nat → Nat) (a b : ByteArray) : ByteArray :=
@@ -38,10 +38,8 @@ def sub (a b : ByteArray) : ByteArray := lanes (fun x y => x + 65536 - y) a b
 def ofAccount (key : Pubkey) (a : Account) : ByteArray :=
   if a.lamports = 0 then zero
   else
-    let lamports := (List.range 8).foldl (init := ByteArray.empty) fun acc i =>
-      acc.push (UInt8.ofNat (a.lamports / 256 ^ i % 256))
     Crypto.Blake3.hashXof
-      (lamports ++ a.data ++ ByteArray.mk #[if a.executable then 1 else 0] ++ a.owner.bytes ++ key.bytes)
+      (Bytes.le 8 a.lamports ++ a.data ++ ByteArray.mk #[if a.executable then 1 else 0] ++ a.owner.bytes ++ key.bytes)
       size
 
 /-- The hash after an account changed from `old` to `new`. -/

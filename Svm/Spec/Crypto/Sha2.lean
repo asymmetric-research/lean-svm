@@ -1,3 +1,5 @@
+import Svm.Spec.Bytes
+
 /-!
 # SHA-2 (FIPS 180-4)
 
@@ -89,7 +91,7 @@ def pad (bytes : Nat) (msg : ByteArray) : ByteArray :=
   let bits := msg.size * 8
   let zeros := (2 * block - lenSize - 1 - msg.size % block) % block
   (msg.push 0x80) ++ ByteArray.mk (Array.replicate zeros 0)
-    ++ ByteArray.mk ((Array.range lenSize).map fun i => UInt8.ofNat (bits >>> (8 * (lenSize - 1 - i))))
+    ++ Bytes.be lenSize bits
 
 /-- Inlined, like `compress` and each member's `params`, so that the word
 operations and rotation amounts compile to constants: `@[specialize]` alone

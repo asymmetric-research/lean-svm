@@ -117,7 +117,7 @@ def memcmp : Syscall := fun m0 m1 sz out _ => do
       match (List.range sz).find? fun i => b0.get! i ≠ b1.get! i with
       | some i => ((b0.get! i).toNat : Int) - ((b1.get! i).toNat : Int)
       | none => 0
-  writeBytes o (storeLE (ByteArray.mk (Array.replicate 4 0)) 0 (diff % 2 ^ 32).toNat 4)
+  writeBytes o (Bytes.le 4 (diff % 2 ^ 32).toNat)
 
 /-- `sol_memset_`. -/
 def memset : Syscall := fun dst c sz _ _ => do

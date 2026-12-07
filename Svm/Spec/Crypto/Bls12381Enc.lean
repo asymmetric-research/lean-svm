@@ -17,8 +17,8 @@ bytes in `G1`, 96 in `G2`), flags included.
 
 namespace Svm.Crypto.Bls12381
 
-def be48 (n : Nat) : ByteArray :=
-  ByteArray.mk ((Array.range 48).map fun i => UInt8.ofNat (n / 256 ^ (47 - i) % 256))
+/-- A field element: 48 bytes, big-endian. -/
+def be48 : Nat → ByteArray := Bytes.be 48
 
 abbrev zeroBytes := Bytes.zeros
 
@@ -107,7 +107,7 @@ def g2InChecked (b : ByteArray) (be : Bool) : Option G2 :=
 
 /-- A scalar below the group order. -/
 def scalarIn (b : ByteArray) (be : Bool) : Option Nat :=
-  let n := if be then beNat b else loadLE b 0 32
+  let n := Bytes.decodeNat be b
   if n < r then some n else none
 
 /-- Firedancer `fd_bls12_381_g{1,2}_decompress_syscall`. -/

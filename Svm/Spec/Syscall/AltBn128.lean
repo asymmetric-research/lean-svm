@@ -31,12 +31,9 @@ namespace Bn
 def flagInf : Nat := 0x40
 def flagNeg : Nat := 0x80
 
-def toNat (b : ByteArray) (be : Bool) : Nat :=
-  if be then beNat b else loadLE b 0 b.size
-
-def ofNat (n : Nat) (be : Bool) : ByteArray :=
-  let le := ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (n / 256 ^ i % 256))
-  if be then ByteArray.mk le.data.reverse else le
+/-- A field element or scalar: 32 bytes in the given endianness. -/
+def toNat (b : ByteArray) (be : Bool) : Nat := Bytes.decodeNat be b
+def ofNat (n : Nat) (be : Bool) : ByteArray := Bytes.encodeNat be 32 n
 
 def topByte (b : ByteArray) (be : Bool) : Nat := (b.get! (if be then 0 else b.size - 1)).toNat
 

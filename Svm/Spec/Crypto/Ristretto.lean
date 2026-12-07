@@ -25,7 +25,7 @@ def compress (a : Point) : ByteArray :=
   let x := a.x * zi % p
   let y := a.y * zi % p
   let n := y + (x % 2) * 2 ^ 255
-  ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (n / 256 ^ i % 256))
+  Bytes.le 32 n
 
 /-- A scalar is canonical if it is below the group order. -/
 def scalarCanonical (b : ByteArray) : Bool := loadLE b 0 32 < L
@@ -90,7 +90,7 @@ def encode (a : Point) : ByteArray :=
   let denInv := if rotate then enchanted else den2
   let y := if isNegative (x * zInv % p) then negP y else y
   let s := absP (denInv * ((a.z + p - y) % p) % p)
-  ByteArray.mk ((Array.range 32).map fun i => UInt8.ofNat (s / 256 ^ i % 256))
+  Bytes.le 32 s
 
 end Ristretto
 end Svm.Crypto.Ed25519

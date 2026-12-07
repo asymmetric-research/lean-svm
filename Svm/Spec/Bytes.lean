@@ -66,7 +66,19 @@ theorem loadLE_append_zeros (b : ByteArray) (k p n : Nat) : loadLE (b ++ zeros k
 /-- Round a byte count up to a multiple of the (positive) alignment. -/
 def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 
+/-- `value` in `width` bytes, least significant first; higher bytes are dropped. -/
 def le (width value : Nat) : ByteArray := storeLE (zeros width) 0 value width
+
+/-- `value` in `width` bytes, most significant first; higher bytes are dropped. -/
+def be (width value : Nat) : ByteArray := ⟨(le width value).data.reverse⟩
+
+/-- `value` in `width` bytes, big-endian if `big`, else little-endian. -/
+def encodeNat (big : Bool) (width value : Nat) : ByteArray :=
+  if big then be width value else le width value
+
+/-- All of `b` as an integer, big-endian if `big`, else little-endian. -/
+def decodeNat (big : Bool) (b : ByteArray) : Nat :=
+  if big then beNat b else loadLE b 0 b.size
 
 abbrev u64le := le 8
 

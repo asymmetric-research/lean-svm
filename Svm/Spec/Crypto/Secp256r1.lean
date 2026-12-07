@@ -26,11 +26,11 @@ namespace Svm.Crypto.Secp256r1
 open Curve
 
 /-- A 32-byte integer. -/
-def natIn (b : ByteArray) (be : Bool) : Nat := if be then beNat b else loadLE b 0 32
+def natIn (b : ByteArray) (be : Bool) : Nat := Bytes.decodeNat be b
 
 /-- The 32-byte encoding of an integer below 2²⁵⁶. -/
 def natOut (n : Nat) (be : Bool) : ByteArray :=
-  if be then beBytes32 n else storeLE (ByteArray.mk (Array.replicate 32 0)) 0 n 32
+  Bytes.encodeNat be 32 n
 
 /-- Firedancer `fd_secp256r1_affine_frombytes`. -/
 def pointIn (b : ByteArray) (be : Bool) : Option Pt :=
@@ -44,7 +44,7 @@ def pointIn (b : ByteArray) (be : Bool) : Option Pt :=
 /-- Firedancer `fd_secp256r1_affine_tobytes`: infinity is 64 zero bytes. -/
 def pointOut (P : Pt) (be : Bool) : ByteArray :=
   match P with
-  | none => ByteArray.mk (Array.replicate 64 0)
+  | none => Bytes.zeros 64
   | some (x, y) => natOut x be ++ natOut y be
 
 /-- Firedancer `fd_secp256r1_scalar_frombytes_syscall`. -/

@@ -19,7 +19,7 @@ def expandMessageXmd (msg dst : ByteArray) (len : Nat) : ByteArray :=
   let dstPrime := dst ++ ByteArray.mk #[UInt8.ofNat dst.size]
   let ell := (len + 31) / 32
   let b0 := Sha256.hash (zeroBytes 64 ++ msg
-    ++ ByteArray.mk #[UInt8.ofNat (len / 256), UInt8.ofNat (len % 256), 0] ++ dstPrime)
+    ++ Bytes.be 2 len ++ Bytes.be 1 0 ++ dstPrime)
   let b1 := Sha256.hash (b0 ++ ByteArray.mk #[1] ++ dstPrime)
   let (out, _) := (List.range (ell - 1)).foldl (init := (b1, b1)) fun (out, prev) i =>
     let x := ByteArray.mk ((Array.range 32).map fun k => b0.get! k ^^^ prev.get! k)
