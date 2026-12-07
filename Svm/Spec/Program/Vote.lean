@@ -635,7 +635,7 @@ def withdraw (lamports : Nat) : M Unit := do
     let active := (s.epochCredits.back?.map fun c => decide (clock.epoch - c.epoch < 2)).getD false
     if active then fail (.custom errActiveVoteAccountClose)
     -- Deinitialize: zero the whole account.
-    upd (·.writeDataAt instr 0 0 (ByteArray.mk (Array.replicate a.data.size 0)))
+    upd (·.writeDataAt instr 0 0 (Bytes.zeros a.data.size))
   else
     let minBalance := rentExemptMinimum rent a.data.size + s.pendingDelegatorRewards
     if minBalance ≥ 2 ^ 64 then fail .arithmeticOverflow

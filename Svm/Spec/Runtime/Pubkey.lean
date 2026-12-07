@@ -1,4 +1,4 @@
-import Svm.Spec.Basic
+import Svm.Spec.Bytes
 
 /-!
 # Account addresses
@@ -19,7 +19,7 @@ instance : DecidableEq Pubkey := fun a b =>
   if h : a.bytes = b.bytes then isTrue (by cases a; cases b; simp_all)
   else isFalse (fun e => h (e ▸ rfl))
 
-instance : Inhabited Pubkey := ⟨⟨ByteArray.mk (Array.replicate 32 0), rfl⟩⟩
+instance : Inhabited Pubkey := ⟨⟨Bytes.zeros 32, rfl⟩⟩
 
 /-- The all-zero address (the system program). -/
 def zero : Pubkey := default

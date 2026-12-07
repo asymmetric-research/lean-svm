@@ -75,7 +75,7 @@ def updateClock (b : SlotBank) : Option SlotBank := do
 newest first.  `none` if the sysvar is malformed. -/
 def updateSlotHashes (b : SlotBank) : Option SlotBank := do
   let b := if (b.account Pubkey.sysvarSlotHashes).isNone then
-      b.setSysvar Pubkey.sysvarSlotHashes (zeros SlotHashesSysvar.byteSize)
+      b.setSysvar Pubkey.sysvarSlotHashes (Bytes.zeros SlotHashesSysvar.byteSize)
     else b
   let acc ← b.account Pubkey.sysvarSlotHashes
   guard (acc.owner == Pubkey.sysvarOwner && acc.data.size ≥ SlotHashesSysvar.byteSize)
@@ -300,10 +300,10 @@ slot that crosses hard forks (parent slot < fork slot ≤ slot) also hashes in
 how many restarts it crosses. -/
 def bankHash (b : SlotBank) (blockhash : ByteArray) : ByteArray :=
   let h := Crypto.Sha256.hash
-    (Crypto.Sha256.hash (b.parentBankHash ++ le 8 b.signatureCount ++ blockhash) ++ b.lthash)
+    (Crypto.Sha256.hash (b.parentBankHash ++ Bytes.le 8 b.signatureCount ++ blockhash) ++ b.lthash)
   let crossed := (b.hardForks.foldl (init := 0) fun n (s, c) =>
     if b.parentSlot < s && s ≤ b.slot then n + c else n) % 2 ^ 64
-  if crossed = 0 then h else Crypto.Sha256.hash (h ++ le 8 crossed)
+  if crossed = 0 then h else Crypto.Sha256.hash (h ++ Bytes.le 8 crossed)
 
 /-- Firedancer `fd_runtime_block_execute_finalize` without a block footer.
 Under SIMD-0175 there is no partitioned rent sweep at freeze, hence no

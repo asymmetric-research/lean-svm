@@ -89,8 +89,8 @@ def pad (bytes : Nat) (msg : ByteArray) : ByteArray :=
   let block := 16 * bytes
   let lenSize := 2 * bytes
   let bits := msg.size * 8
-  let zeros := (2 * block - lenSize - 1 - msg.size % block) % block
-  (msg.push 0x80) ++ ByteArray.mk (Array.replicate zeros 0)
+  let padLen := (2 * block - lenSize - 1 - msg.size % block) % block
+  (msg.push 0x80) ++ Bytes.zeros padLen
     ++ Bytes.be lenSize bits
 
 /-- Inlined, like `compress` and each member's `params`, so that the word

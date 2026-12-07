@@ -144,7 +144,7 @@ def openVote (b : SlotBank) (key : Pubkey) : Opened :=
 /-- Firedancer `vote_account_store`. -/
 def storeVote (b : SlotBank) (key : Pubkey) (a : Account) (s : VoteState) : SlotBank :=
   let enc := s.encode
-  let data := enc ++ ByteArray.mk (Array.replicate (a.data.size - enc.size) 0)
+  let data := enc ++ Bytes.zeros (a.data.size - enc.size)
   b.put key { a with data, executable := false }
 
 /-- Firedancer `signer_reward`: a signer's reward for the slot, split
@@ -172,7 +172,7 @@ def applyClock (b : SlotBank) (f : Footer) : Option SlotBank := do
     ⟨b.slot, epochStart, b.epoch, b.epochSchedule.leaderScheduleEpochOf b.slot, unix⟩)
   let key ← clockAddress
   return b.putTracked key
-    { lamports := clockLamports, data := SlotBank.le 8 f.producerTimeNanos
+    { lamports := clockLamports, data := Bytes.le 8 f.producerTimeNanos
       owner := Pubkey.systemProgram, executable := false }
 
 /-- Firedancer `fd_alpenglow_rewards_apply`: every signer's vote account

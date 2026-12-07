@@ -48,7 +48,7 @@ structure ExecEnv where
   /-- Requested heap size (compute budget). -/
   heapSize : Nat := heapDefault
   /-- Newest entry of the blockhash queue: hash and lamports per signature. -/
-  lastBlockhash : ByteArray × Nat := (ByteArray.mk (Array.replicate 32 0), 0)
+  lastBlockhash : ByteArray × Nat := (Bytes.zeros 32, 0)
   /-- Slot of the migration to Alpenglow, once its genesis certificate
   account exists (Firedancer `fd_alpenglow_migration_slot`). -/
   alpenglowMigrationSlot : Option Nat := none
@@ -183,8 +183,8 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   let p := rp.program
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz
-      stack := ByteArray.mk (Array.replicate stackMax 0)
-      heap := ByteArray.mk (Array.replicate env.heapSize 0)
+      stack := Bytes.zeros stackMax
+      heap := Bytes.zeros env.heapSize
       input := sr.inputRegions t instr
       resizeDelta := t.resizeDelta }
   -- SIMD-0321: point r2 at the instruction bytes, past their length prefix.

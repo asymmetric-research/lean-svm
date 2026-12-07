@@ -12,8 +12,8 @@ def start (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (rp : ReadyProgram) (
     (cu : Nat) : VmState :=
   let mem : Memory :=
     { rodata := rp.loaded.image.extract 0 rp.loaded.rodataSz
-      stack := ByteArray.mk (Array.replicate stackMax 0)
-      heap := ByteArray.mk (Array.replicate env.heapSize 0)
+      stack := Bytes.zeros stackMax
+      heap := Bytes.zeros env.heapSize
       input := sr.inputRegions t instr, resizeDelta := t.resizeDelta }
   let r2 := if env.features.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0
   rp.program.initState (cu - heapCost env.heapSize) mem (UInt64.ofNat r2)

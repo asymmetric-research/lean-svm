@@ -87,7 +87,7 @@ def syncMappedData (t : TxnCtx) (instr : InstrInfo) (i : Nat) (direct : Bool) (r
     | some (idx, a) =>
       if direct then t.setAccount idx {a with data := r.data}
       else if r.data.size > a.data.size then
-        t.setAccount idx {a with data := a.data ++ ByteArray.mk (Array.replicate (r.data.size - a.data.size) 0)}
+        t.setAccount idx {a with data := a.data ++ Bytes.zeros (r.data.size - a.data.size)}
       else t
     | none => t
   else t
@@ -127,7 +127,7 @@ def setDataLength (t : TxnCtx) (instr : InstrInfo) (i : Nat) (newLen : Nat) :
   let some (idx, a) := t.instrAcct? instr i | throw .missingAccount
   if a.data.size = newLen then return t
   let t := { t with resizeDelta := t.resizeDelta + ((newLen : Int) - a.data.size) }
-  let data := a.data.extract 0 newLen ++ ByteArray.mk (Array.replicate (newLen - a.data.size) 0)
+  let data := a.data.extract 0 newLen ++ Bytes.zeros (newLen - a.data.size)
   return t.setAccount idx { a with data }
 
 /-- Firedancer `fd_borrowed_account_set_owner`. -/

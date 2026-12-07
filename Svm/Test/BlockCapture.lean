@@ -10,7 +10,7 @@ namespace Svm.Test.BlockCapture
 private def checkRecordedAbsence (ctx : ByteArray) (setup : BlockSetup) : IO Unit := do
   let bank := setup.bank
   let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes? | throw (IO.userError "missing migration PDA")
-  let side := "FDFOOT01".toUTF8 ++ SlotBank.le 8 bank.slot ++ SlotBank.zeros (32 + LtHash.size + 8)
+  let side := "FDFOOT01".toUTF8 ++ Bytes.le 8 bank.slot ++ Bytes.zeros (32 + LtHash.size + 8)
   let wire := "SVMWIRE1".toUTF8
   let expect {α : Type} (msg : String) (result : Except String α) : IO Unit :=
     match result with
@@ -28,7 +28,7 @@ private def checkRecordedAbsence (ctx : ByteArray) (setup : BlockSetup) : IO Uni
   let withoutCert := ByteArray.mk #[18, UInt8.ofNat row.size] ++ row ++ ctx
   expect "unmodelled: block without footer" (MainnetBlock.check withoutCert absent wire)
   let parent := { bank with slot := bank.parentSlot }
-  let parent := parent.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 (parent.slot - 1)}
+  let parent := parent.put genesis {emptyAccount with lamports := 1, data := Bytes.le 8 (parent.slot - 1)}
   let chain : MainnetBlock.Chain :=
     { bank := parent, bankHash := bank.parentBankHash, epochSource := setup.epochSource
       known := ({} : Std.HashSet ByteArray).insert genesis.bytes }
@@ -53,7 +53,7 @@ def run : IO Unit := do
     a.address == Pubkey.sysvarRent || a.address == Pubkey.sysvarEpochSchedule
   let rows := sysvars ++ #[row absent.address Pubkey.featureProgram 0,
     row absent.address Pubkey.featureProgram 100, -- the first observation wins
-    row Pubkey.sysvarLastRestartSlot Pubkey.sysvarOwner 1 (SlotBank.le 8 7),
+    row Pubkey.sysvarLastRestartSlot Pubkey.sysvarOwner 1 (Bytes.le 8 7),
     row stake Pubkey.stakeProgram 42]
   let ordinary := {capture with header := .ordinary [omitted, absent] ns, accountRows := rows}
   let fixture ← IO.ofExcept ordinary.fixtureBank
@@ -99,12 +99,12 @@ def run : IO Unit := do
   let start := {fullReplay.bank with parentStore := (fullReplay.bank.parentStore.erase stake).erase Pubkey.sysvarLastRestartSlot}
   let bank := (start.put stake emptyAccount).put absent.address carried
   let chain : MainnetBlock.Chain :=
-    { bank := {bank with capitalization := 999}, bankHash := SlotBank.zeros 32
+    { bank := {bank with capitalization := 999}, bankHash := Bytes.zeros 32
       epochSource := .epochSnapshot
       known := bank.changes.foldl (fun keys k _ => keys.insert k.bytes) {} }
   let child := chain.replayChild (chain.bank.slot+1) replay.captured
   unless (child.account stake).isNone && (child.get absent.address).lamports == 23 &&
-      (child.get Pubkey.sysvarLastRestartSlot).data == SlotBank.le 8 7 && child.capitalization == 999 &&
+      (child.get Pubkey.sysvarLastRestartSlot).data == Bytes.le 8 7 && child.capitalization == 999 &&
       child.epochInputs.featuresComplete do
     throw (IO.userError "sparse dump replaced carried state or resurrected a deletion")
   let post := child.put absent.address {carried with lamports := 24}

@@ -37,7 +37,7 @@ def migrate (bank : SlotBank) (program buffer : Pubkey) (digest : Nat) (fromV2 :
   -- A missing authority encodes as one byte, but the ELF starts after the
   -- full fixed-width ProgramData metadata area.
   let header := LoaderState.encode (.programData bank.slot none)
-  let image := header ++ SlotBank.zeros (programdataMetadataSize - header.size) ++ elf
+  let image := header ++ Bytes.zeros (programdataMetadataSize - header.size) ++ elf
   let programRent := bank.rentExempt LoaderV3.sizeOfProgram
   let dataRent := bank.rentExempt image.size
   if target.lamports + source.lamports + programData.lamports > u64Max || programRent + dataRent > u64Max then

@@ -213,7 +213,7 @@ def BlockCapture.fixtureBank (c : BlockCapture) : Except String BankSeed := do
       if features.active f && !accounts.observed.contains f.address.bytes then
         let account : Account :=
           { owner := Pubkey.featureProgram, executable := false, lamports := 100000000
-            data := (ByteArray.mk #[1]) ++ SlotBank.zeros 8 }
+            data := (ByteArray.mk #[1]) ++ Bytes.zeros 8 }
         store := store.put f.address account
     c.bankSeed accounts store .fixtureConvention []
 

@@ -36,8 +36,8 @@ theorem active_iff (d : ByteArray) :
 /-- The initializer writes the original bytes even on model inputs where
 the supplied blockhash has a nonstandard length or the counters truncate. -/
 theorem encode_layout (s : EpochRewardsSysvar) : s.encode =
-    SlotBank.le 8 s.distributionStartHeight ++ SlotBank.le 8 s.partitionCount ++ s.parentBlockhash ++
-    SlotBank.le 16 s.totalPoints ++ SlotBank.le 8 s.totalRewards ++ SlotBank.le 8 s.distributedRewards ++
+    Bytes.le 8 s.distributionStartHeight ++ Bytes.le 8 s.partitionCount ++ s.parentBlockhash ++
+    Bytes.le 16 s.totalPoints ++ Bytes.le 8 s.totalRewards ++ Bytes.le 8 s.distributedRewards ++
     ByteArray.mk #[if s.active then 1 else 0] := by
   open Bincode Codec in
   simp only [encode, codec, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc,

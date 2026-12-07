@@ -93,7 +93,7 @@ theorem execution_nonce (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
   obtain ⟨last, hlast⟩ := Option.isSome_iff_exists.mp hq
   have hlastE : b.toBank.blockhashQueue.back?.getD (ByteArray.empty, 0) = last := by
     show b.blockhashQueue.back?.getD _ = _; rw [hlast]; rfl
-  have hlastZ : b.toBank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0) = last := by
+  have hlastZ : b.toBank.blockhashQueue.back?.getD (Bytes.zeros 32, 0) = last := by
     show b.blockhashQueue.back?.getD _ = _; rw [hlast]; rfl
   -- The system program's key and account in the transaction.
   have hpk : a.keys[ix.programIdx]? = some Pubkey.systemProgram := by

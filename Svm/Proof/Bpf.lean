@@ -17,8 +17,8 @@ theorem bpfExecute_of_exits_with_memory (invoke : Invoker) (env : ExecEnv) (t : 
         post (bpfReturn (.ofFeatures env.features) sr t instr deprecated {last with cu := cu-heapCost env.heapSize-n})) :
     post (bpfExecute invoke env t instr cu rp deprecated) := by
   let mem : Memory := { rodata := rp.loaded.image.extract 0 rp.loaded.rodataSz
-                        stack := ByteArray.mk (Array.replicate stackMax 0)
-                        heap := ByteArray.mk (Array.replicate env.heapSize 0)
+                        stack := Bytes.zeros stackMax
+                        heap := Bytes.zeros env.heapSize
                         input := sr.inputRegions t instr, resizeDelta := t.resizeDelta }
   let r2 := UInt64.ofNat (if env.features.active .provide_instruction_data_offset_in_vm_r2 then sr.instrDataAddr else 0)
   let ctx : InvokeCtx := { features := env.features, txn := t, instr, isDeprecated := deprecated,

@@ -219,8 +219,8 @@ private def observeLeaders (b : SlotBank) : Option LeaderObservable := do
   let nodes := ds.map (·.node)
   let uniq := ((nodes.toList.mergeSort fun a b => !(b < a)).eraseDups).toArray
   let mapped := nodes.foldl (init := ByteArray.empty) fun acc k =>
-    acc ++ SlotBank.le 4 ((uniq.findIdx? (· == k)).getD 0)
-  let digest (bytes : ByteArray) := SlotBank.le 8 (fdHash 0xDEADFACE bytes).toNat
+    acc ++ Bytes.le 4 ((uniq.findIdx? (· == k)).getD 0)
+  let digest (bytes : ByteArray) := Bytes.le 8 (fdHash 0xDEADFACE bytes).toNat
   return ⟨epoch, b.epochSchedule.firstSlotOf epoch, slots, uniq.size, slots,
     digest (uniq.foldl (fun acc k => acc ++ k.bytes) ByteArray.empty) ++ digest mapped⟩
 

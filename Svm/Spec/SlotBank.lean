@@ -81,8 +81,6 @@ def accounts (b : SlotBank) := b.changes.applyTo b.parentStore
 @[simp] theorem lookup_accounts (b : SlotBank) (k : Pubkey) : b.accounts.lookup k = b.account k :=
   AccountDelta.lookup_applyTo ..
 
-export Bytes (le zeros)
-
 /-- The state of an address; an account that does not exist reads as
 empty. -/
 def get (b : SlotBank) (key : Pubkey) : Account := (b.account key).getD emptyAccount

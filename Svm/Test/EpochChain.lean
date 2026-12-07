@@ -16,11 +16,11 @@ private def checkSparseFooterWrite (ctx : ByteArray) (setup : BlockSetup) : IO U
   let block : Block := ⟨[], setup.poh, some {producerTimeNanos := time}⟩
   let o ← IO.ofExcept ((Exec.executeBlock setup.programs setup.bank block).mapError reprStr)
   let some leader := o.bank.leader | throw (IO.userError "missing leader")
-  let le := SlotBank.le
+  let le := Bytes.le
   -- FDFOOT01 for a timestamp-only footer: no signers, post-accounts or validator tables.
   let side := "FDFOOT01".toUTF8 ++ le 8 setup.bank.slot ++ o.bankHash ++ o.bank.lthash ++
     le 8 o.bank.capitalization ++ le 1 1 ++ le 8 time ++ o.bankHash ++ le 1 1 ++
-    SlotBank.zeros (1+7*8+1+2*8) ++ leader.vote.bytes ++ SlotBank.zeros (3*4+2)
+    Bytes.zeros (1+7*8+1+2*8) ++ leader.vote.bytes ++ Bytes.zeros (3*4+2)
   let st ← IO.ofExcept (MainnetBlock.chainStep none ctx side "SVMWIRE1".toUTF8)
   unless st.errs.isEmpty do throw (IO.userError s!"sparse footer replay: {st.errs}")
   unless st.chain.known.contains clock.bytes do throw (IO.userError "footer write lost between blocks")
@@ -45,10 +45,10 @@ time as a finalization certificate uses the new one. The budget for both
 comes from the processing bank. -/
 private def checkFooterEpochs (b : SlotBank) : IO Unit := do
   let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes? | throw (IO.userError "missing migration PDA")
-  let b := b.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 0}
+  let b := b.put genesis {emptyAccount with lamports := 1, data := Bytes.le 8 0}
   let some budget := Alpenglow.rewardBudget b b.epoch | throw (IO.userError "missing current budget")
   let val (key : Pubkey) (n : Nat) : VoteStake :=
-    {vote := key, node := key, stake := n, blockRevenueCollector := key, blsPubkey := some (SlotBank.zeros 48)}
+    {vote := key, node := key, stake := n, blockRevenueCollector := key, blsPubkey := some (Bytes.zeros 48)}
   let old := val Pubkey.voteProgram 3
   let new := val Pubkey.systemProgram 7
   let b := {b with leaderStakes := #[new], epochInputs.previousLeaders := [(b.epoch-1,#[old])]}

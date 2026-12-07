@@ -16,7 +16,7 @@ private def query (bank : SlotBank) (key : Option UInt8) : InstrOutcome := Id.ru
     | none => #[word 0xb7 1]
     | some byte => #[word 0xbf 1 10, word 0x07 1 0 0xffffffe0, word 0x72 1 0 byte.toUInt32]
   let code := args ++ #[word 0x85 0 0 (symbolKey "sol_get_epoch_stake"), word 0x95]
-  let image := code.foldl (fun b w => b ++ SlotBank.le 8 w.toNat) ByteArray.empty
+  let image := code.foldl (fun b w => b ++ Bytes.le 8 w.toNat) ByteArray.empty
   let l : Elf.Loaded := ⟨.v0, image, image.size, 0, 0, code.size, image.size, 0, []⟩
   let a : Admitted := ⟨{}, #[Pubkey.zero], #[false], #[emptyAccount], {}, {stage := .executed}, none⟩
   let env := a.executionEnv bank.toBank a.before
@@ -34,11 +34,11 @@ private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : 
 
 private def checkDelegationEpochs : IO Unit := do
   let stake := 37
-  let beforeEpochs := SlotBank.le 4 2 ++ SlotBank.zeros 152 ++ SlotBank.le 8 stake
+  let beforeEpochs := Bytes.le 4 2 ++ Bytes.zeros 152 ++ Bytes.le 8 stake
   for (activation, deactivation, effectiveAtZero) in
       #[(65535, Epoch.u64Max, 0), (Epoch.u64Max, 65534, stake),
         (65534, 65536, 0), (65536, 65535, 0), (2^48 + 1, 2^48 + 2, 0)] do
-    let data := beforeEpochs ++ SlotBank.le 8 activation ++ SlotBank.le 8 deactivation ++ SlotBank.zeros 20
+    let data := beforeEpochs ++ Bytes.le 8 activation ++ Bytes.le 8 deactivation ++ Bytes.zeros 20
     let account := {emptyAccount with owner := Pubkey.stakeProgram, data, lamports := stake + 10000000}
     let some s := Epoch.delegation? Pubkey.zero account | throw (IO.userError "stake account did not decode")
     let actual := (Epoch.status s 0 0 #[]).effective
@@ -50,7 +50,7 @@ private def checkDelegationEpochs : IO Unit := do
 def run : IO Unit := do
   checkDelegationEpochs
   -- PrevVoteAccount protobuf: address (field 1), stake (field 3).
-  let row (key stake : UInt8) := ByteArray.mk #[10, 32, key] ++ SlotBank.zeros 31 ++ ⟨#[24, stake]⟩
+  let row (key stake : UInt8) := ByteArray.mk #[10, 32, key] ++ Bytes.zeros 31 ++ ⟨#[24, stake]⟩
   let stakes ← IO.ofExcept (readEpochStakes
     #[(17, .bytes (row 7 37)), (17, .bytes (row 8 64)), (18, .bytes (row 7 9))])
   let bank : SlotBank :=
@@ -60,7 +60,7 @@ def run : IO Unit := do
       capitalization := 0, lthash := .empty, parentBankHash := .empty, parentSignatureCount := 0 }
   -- A complete store may have a partial traversal hint. Keep first
   -- occurrences in hint order, then visit the remaining live delegations.
-  let stake := {emptyAccount with owner := Pubkey.stakeProgram, lamports := 1, data := SlotBank.le 4 2 ++ SlotBank.zeros 193}
+  let stake := {emptyAccount with owner := Pubkey.stakeProgram, lamports := 1, data := Bytes.le 4 2 ++ Bytes.zeros 193}
   let k := Pubkey.sysvarRent
   let q := Pubkey.zero
   let withStake := (bank.put k stake).put q stake

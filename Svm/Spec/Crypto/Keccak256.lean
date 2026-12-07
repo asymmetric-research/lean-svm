@@ -1,3 +1,5 @@
+import Svm.Spec.Bytes
+
 /-!
 # Keccak-256
 
@@ -58,7 +60,7 @@ def rate : Nat := 136
 def hash (msg : ByteArray) : ByteArray := Id.run do
   -- pad10*1 with Keccak's domain byte 0x01
   let b := msg.push 0x01
-  let b := b ++ ByteArray.mk (Array.replicate ((rate - b.size % rate) % rate) 0)
+  let b := b ++ Bytes.zeros ((rate - b.size % rate) % rate)
   let b := b.set! (b.size - 1) (b.get! (b.size - 1) ||| 0x80)
   let mut st : Array UInt64 := Array.replicate 25 0
   for blk in [0:b.size / rate] do

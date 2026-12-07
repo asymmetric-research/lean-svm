@@ -333,7 +333,7 @@ def upgrade (env : Env) (loader : Pubkey) : M Unit := do
   deployProgram env (buf.data.extract bufferMetadataSize (bufferMetadataSize + elfLen))
     (env.features.active .disable_sbpf_v0_v1_v2_deployment)
   -- Replace the program data: fresh header, new size, new code, zeros after.
-  upd (·.setDataFromSlice instr 0 (ByteArray.mk (Array.replicate programdataMetadataSize 0)))
+  upd (·.setDataFromSlice instr 0 (Bytes.zeros programdataMetadataSize))
   setDataLength instr 0 programDataLen
   setState instr 0 (.programData slot (some authority))
   let len := (← acctAt instr 0).data.size
@@ -344,7 +344,7 @@ def upgrade (env : Env) (loader : Pubkey) : M Unit := do
   if bufferMetadataSize > buf.data.size then fail .accountDataTooSmall
   writeData instr 0 programdataMetadataSize
     (buf.data.extract bufferMetadataSize (bufferMetadataSize + elfLen)
-      ++ ByteArray.mk (Array.replicate (len - programdataMetadataSize - elfLen) 0))
+      ++ Bytes.zeros (len - programdataMetadataSize - elfLen))
   -- Fund the program data to rent exemption; the rest goes to the spill
   -- account.
   requireDistinct instr 0 3

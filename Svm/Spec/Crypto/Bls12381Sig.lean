@@ -18,7 +18,7 @@ namespace Svm.Crypto.Bls12381
 def expandMessageXmd (msg dst : ByteArray) (len : Nat) : ByteArray :=
   let dstPrime := dst ++ ByteArray.mk #[UInt8.ofNat dst.size]
   let ell := (len + 31) / 32
-  let b0 := Sha256.hash (zeroBytes 64 ++ msg
+  let b0 := Sha256.hash (Bytes.zeros 64 ++ msg
     ++ Bytes.be 2 len ++ Bytes.be 1 0 ++ dstPrime)
   let b1 := Sha256.hash (b0 ++ ByteArray.mk #[1] ++ dstPrime)
   let (out, _) := (List.range (ell - 1)).foldl (init := (b1, b1)) fun (out, prev) i =>

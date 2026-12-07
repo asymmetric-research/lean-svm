@@ -58,8 +58,8 @@ def run : IO Unit := do
     "ac16dfe1e004a1039f55419289a783793556f27d627bfc0f1f46f9364cbba20e")
   let id := Pubkey.zkElGamalProofProgram
   let payer := {emptyAccount with lamports := 11}
-  let ctx := {payer with owner := id, data := SlotBank.zeros 65}
-  let src := {payer with data := (SlotBank.zeros 7) ++ pk ++ proof ++ ⟨#[0xff]⟩}
+  let ctx := {payer with owner := id, data := Bytes.zeros 65}
+  let src := {payer with data := (Bytes.zeros 7) ++ pk ++ proof ++ ⟨#[0xff]⟩}
   let txn : TxnCtx := { keys := #[id,key 1,key 2,key 3,key 4], accounts := #[emptyAccount,ctx,payer,payer,src] }
   let arg (idx : Nat) (write sign : Bool) : InstrAccount := ⟨idx,idx,write,sign⟩
   let verify : InstrInfo := ⟨0, #[arg 4 false false, arg 1 true false, arg 2 false false], ⟨#[4,7,0,0,0]⟩⟩

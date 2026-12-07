@@ -6,7 +6,7 @@ import Svm.Spec.Crypto.Bls12381Enc
 /-! `fd_runtime_process_new_epoch`: feature accounts, stake history, vote
 snapshot rotation, inflation and fee rewards, followed by partition payouts. -/
 namespace Svm.Epoch
-open SlotBank (le)
+open Bytes (le)
 
 private def restoreFeatureAccounts (bank : SlotBank) (activate : Bool) : Except Gap SlotBank := do
   if !bank.epochInputs.featuresComplete then throw .epochActivation

@@ -777,7 +777,7 @@ def loadLenient (cfg : Config) (v : SbpfVersion) (b : ByteArray) : Except ElfErr
   -- Assemble the read-only image from the relocated copy.
   let (highest, slices) ← roLayout cfg b
   if highest > b.size then throw .valueOutOfBounds
-  let mut ro := ByteArray.mk (Array.replicate highest 0)
+  let mut ro := Bytes.zeros highest
   for i in slices do
     let sh := nthShdr b e i
     let (lo, hi) := sh.fileRange

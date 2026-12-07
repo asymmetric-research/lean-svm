@@ -9,7 +9,7 @@ open Svm
 
 namespace Svm.Test.Gap
 
-private abbrev zeros := SlotBank.zeros
+private abbrev zeros := Bytes.zeros
 private def key (n : UInt8) : Pubkey := ⟨⟨Array.replicate 32 n⟩, rfl⟩
 
 private def makeBank (elf : ByteArray) : SlotBank :=
@@ -30,7 +30,7 @@ private def transfer (gap : Bool) : Txn :=
   { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 3
     staticKeys := #[key 1, key 2, key 3, Pubkey.systemProgram, if gap then key 6 else Pubkey.zkElGamalProofProgram]
     recentBlockhash := zeros 32, instrs := #[
-      {programIdx := 3, accounts := #[0, 1], data := SlotBank.le 4 2 ++ SlotBank.le 8 37},
+      {programIdx := 3, accounts := #[0, 1], data := Bytes.le 4 2 ++ Bytes.le 8 37},
       {programIdx := 2, accounts := #[4], data := .empty}] }
 
 private def expectError (r : BlockResult α) (expected : Halt BlockError) : IO Unit := do
@@ -89,7 +89,7 @@ private def checkHistory (b : SlotBank) : IO Unit := do
   unless (c.lookup f good).isSome do throw (IO.userError "evicted valid image lost")
   -- Hit the byte limit independently of the entry limit. The sources are
   -- shared in this test; each deployment is still charged its full length.
-  let large := {good with data := SlotBank.zeros (1024*1024)}
+  let large := {good with data := Bytes.zeros (1024*1024)}
   let n := Exec.ProgramHistory.maxSourceBytes / large.data.size
   let (_, limited) := Exec.ProgramHistory.select none (Exec.ProgramCache.build f (Array.replicate (n+1) large)) f
   unless limited.entries.length == n do throw (IO.userError "expected eviction by source bytes")
@@ -101,8 +101,8 @@ private def checkRewardCertificate (b : SlotBank) : IO Unit := do
   let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes?
     | throw (IO.userError "missing genesis certificate address")
   let some inflation := Alpenglow.inflationAddress | throw (IO.userError "missing inflation address")
-  let b := b.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 0}
-  let b := b.put inflation {emptyAccount with lamports := 1, data := SlotBank.le 8 1000 ++ SlotBank.le 8 32 ++ zeros 9}
+  let b := b.put genesis {emptyAccount with lamports := 1, data := Bytes.le 8 0}
+  let b := b.put inflation {emptyAccount with lamports := 1, data := Bytes.le 8 1000 ++ Bytes.le 8 32 ++ zeros 9}
   let b := {b with leaderStakes := #[{vote := key 4, node := key 5, stake := 1, blockRevenueCollector := key 5}]}
   let footer (slot : Nat) : Footer := {producerTimeNanos := 0, reward := some ⟨slot, []⟩}
   let run (slot : Nat) := executeBlock b ⟨[], zeros 32, some (footer slot)⟩
@@ -125,7 +125,7 @@ private def checkMissingFooter (b : SlotBank) : IO Unit := do
   let _ ← IO.ofExcept ((executeBlock b block).mapError reprStr)
   let some genesis := Vote.genesisCertificateAddress.bind Pubkey.ofBytes?
     | throw (IO.userError "missing genesis certificate address")
-  let atGenesis := b.put genesis {emptyAccount with lamports := 1, data := SlotBank.le 8 b.slot}
+  let atGenesis := b.put genesis {emptyAccount with lamports := 1, data := Bytes.le 8 b.slot}
   let parent ← IO.ofExcept ((executeBlock atGenesis block).mapError reprStr)
   let nextSlot := b.slot + 1
   let child := parent.bank.child parent.bankHash nextSlot
@@ -142,7 +142,7 @@ private def checkMissingFooter (b : SlotBank) : IO Unit := do
   let time := 200_000_000
   let valid ← IO.ofExcept ((executeBlock child {block with footer := some {producerTimeNanos := time}}).mapError reprStr)
   let some clock := Alpenglow.clockAddress | throw (IO.userError "missing Alpenglow clock address")
-  unless valid.bankHash.size == 32 && (valid.bank.get clock).data == SlotBank.le 8 time do
+  unless valid.bankHash.size == 32 && (valid.bank.get clock).data == Bytes.le 8 time do
     throw (IO.userError "timestamp-only footer failed to publish producer time")
 
 /-- The programs come from `scripts/gen_gap_programs.py`. -/

@@ -161,7 +161,7 @@ def growForWrite (cfg : MemCfg) (m : Memory) (vaddr : U64) (sz : Nat) : Memory :
         let newSz := min (min r.addressSpaceReserved accSzMax) (r.data.size + remaining)
         if newSz ≤ r.data.size then m
         else
-          let grown := r.data ++ ByteArray.mk (Array.replicate (newSz - r.data.size) 0)
+          let grown := r.data ++ Bytes.zeros (newSz - r.data.size)
           { m with
             resizeDelta := m.resizeDelta + ((newSz - r.data.size : Nat) : Int)
             input := m.input.set! idx { r with data := grown } }

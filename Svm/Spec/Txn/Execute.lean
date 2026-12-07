@@ -122,12 +122,12 @@ namespace Txn
 /-- Firedancer `fd_sysvar_instructions_serialize_account`: the instructions
 sysvar account of a transaction. -/
 def instructionsSysvar (tx : Txn) (keys : Array Pubkey) (writable : Array Bool) : Account :=
-  let u16 (n : Nat) : ByteArray := storeLE (ByteArray.mk #[0, 0]) 0 n 2
+  let u16 := Bytes.le 2
   let body (ix : CompiledInstr) : ByteArray :=
     ix.accounts.foldl (init := u16 ix.accounts.size) (fun b idx =>
       let flags : UInt8 := (if tx.isSigner idx then 1 else 0) + (if writable.getD idx false then 2 else 0)
-      b ++ ByteArray.mk #[flags] ++ ((keys[idx]?.map (·.bytes)).getD (ByteArray.mk (Array.replicate 32 0))))
-    ++ ((keys[ix.programIdx]?.map (·.bytes)).getD (ByteArray.mk (Array.replicate 32 0)))
+      b ++ ByteArray.mk #[flags] ++ (keys[idx]?.getD .zero).bytes)
+    ++ (keys[ix.programIdx]?.getD .zero).bytes
     ++ u16 ix.data.size ++ ix.data
   let bodies := tx.instrs.map body
   -- Offsets of the instructions, after the count and the offset table.
@@ -387,7 +387,7 @@ def Admitted.executionEnv (a : Admitted) (bank : Bank) (accounts : Array Account
   { features := bank.features, sysvars := bank.sysvars, slot := bank.slot, executables
     epochStakes := bank.epochStakes
     heapSize := a.budget.heapSize
-    lastBlockhash := bank.blockhashQueue.back?.getD (ByteArray.mk (Array.replicate 32 0), 0)
+    lastBlockhash := bank.blockhashQueue.back?.getD (Bytes.zeros 32, 0)
     alpenglowMigrationSlot := Vote.migrationSlot bank.account }
 
 /-- An admitted transaction pays its fee, loads its accounts and runs. -/

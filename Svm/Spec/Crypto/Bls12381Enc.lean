@@ -20,8 +20,6 @@ namespace Svm.Crypto.Bls12381
 /-- A field element: 48 bytes, big-endian. -/
 def be48 : Nat → ByteArray := Bytes.be 48
 
-abbrev zeroBytes := Bytes.zeros
-
 /-- Reverse each `chunk`-byte piece: conversion between the big- and
 little-endian forms. -/
 def swapChunks (b : ByteArray) (chunk : Nat) : ByteArray :=
@@ -46,7 +44,7 @@ def g1Parse (b : ByteArray) : Option G1 :=
 
 def g1Ser (pt : G1) : ByteArray :=
   match pt with
-  | none => ByteArray.mk #[0x40] ++ zeroBytes 95
+  | none => ByteArray.mk #[0x40] ++ Bytes.zeros 95
   | some (x, y) => be48 x ++ be48 y
 
 def fp2Parse (b : ByteArray) (mask : Bool) : Option Fp2 :=
@@ -68,7 +66,7 @@ def g2Parse (b : ByteArray) : Option G2 :=
 
 def g2Ser (pt : G2) : ByteArray :=
   match pt with
-  | none => ByteArray.mk #[0x40] ++ zeroBytes 191
+  | none => ByteArray.mk #[0x40] ++ Bytes.zeros 191
   | some (x, y) => fp2Ser x ++ fp2Ser y
 
 /-- A compressed `G1` point: `x` and the choice of root. -/
