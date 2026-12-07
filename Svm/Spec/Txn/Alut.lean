@@ -92,10 +92,10 @@ transaction loads from tables, writable ones first.  `account` reads the
 account store. -/
 def Txn.lookupKeys (tx : Txn) (slot : Nat) (slotHashes : Array Nat)
     (account : Pubkey → Option Account) : Except TxnError (Array Pubkey) := do
-  if tx.version ≠ .v0 then return #[]
+  let .v0 lookups := tx.format | return #[]
   let mut writable : Array Pubkey := #[]
   let mut readonly : Array Pubkey := #[]
-  for lk in tx.lookups do
+  for lk in lookups do
     let some a := account lk.key | throw .addressLookupTableNotFound
     if a.owner ≠ Pubkey.addressLookupTableProgram then throw .invalidAddressLookupTableOwner
     if a.data.size > lookupTableSizeMax then throw .invalidAddressLookupTableData

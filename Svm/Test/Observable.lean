@@ -12,7 +12,7 @@ private def checkTxn : IO Unit := do
   let advanced : ByteArray := ⟨#[7, 8]⟩
   let a := { emptyAccount with lamports := 50, data := bytes }
   let keys := #[Pubkey.zero, program]
-  let tx : Txn := { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
+  let tx : Txn := { format := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
                     staticKeys := keys, recentBlockhash := .empty, instrs := #[⟨1, #[], .empty⟩] }
   let admitted : Admitted := { rent := {}, keys, writable := #[true, false], before := #[a, emptyAccount]
                                budget := { unitLimit := 100, loadedAccountsDataSizeLimit := 32769 }, nonce := none }

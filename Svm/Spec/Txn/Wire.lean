@@ -16,6 +16,16 @@ structure Signed where
   message : ByteArray
   signatures : Array ByteArray
 
+/-- A prefix-signed message starts with the v0 tag or the legacy signature count. -/
+def readLegacyOrV0 (r : Rd) : Option (Txn × Rd) := do
+  let (first, _) ← r.u8
+  if first = 128 then
+    let ((body, lookups), stop) ← v0Message.dec r
+    return (⟨body, .v0 lookups⟩, stop)
+  else
+    let (body, stop) ← legacyMessage.dec r
+    return (⟨body, .legacy⟩, stop)
+
 def parse (raw : ByteArray) : Option Signed := do
   let (first, r) ← Codec.u8.dec ⟨raw, 0⟩
   let v1 := first == 129
@@ -25,16 +35,16 @@ def parse (raw : ByteArray) : Option Signed := do
   let sigs := (Codec.many n (Codec.bytes 64)).dec
   let (signed, endPos) ← if v1 then do
       -- A v1 message starts at the version byte; its signatures follow it.
-      let (tx, r) ← v1Message.dec ⟨raw, 0⟩
+      let ((body, config), r) ← v1Message.dec ⟨raw, 0⟩
       let (ss, r') ← sigs r
-      pure (Signed.mk tx (raw.extract 0 r.pos) ss, r'.pos)
+      pure (Signed.mk ⟨body, .v1 config⟩ (raw.extract 0 r.pos) ss, r'.pos)
     else do
       let (ss, r) ← sigs r
-      let (tx, stop) ← oldMessage.dec r
+      let (tx, stop) ← readLegacyOrV0 r
       guard (tx.numSignatures = n)
       pure (Signed.mk tx (raw.extract r.pos stop.pos) ss, stop.pos)
   let tx := signed.txn
-  let total := tx.lookups.foldl (fun k l => k + l.writable.size + l.readonly.size) tx.staticKeys.size
+  let total := tx.numAccountKeys
   guard (endPos = raw.size ∧ tx.numReadonlySigned < n ∧ n + tx.numReadonlyUnsigned ≤ tx.staticKeys.size
     ∧ total ≤ 64)
   guard (tx.instrs.all fun ix => ix.programIdx > 0 && ix.programIdx < tx.staticKeys.size &&

@@ -42,20 +42,9 @@ def lookup : Codec TableLookup := (record do
   let readonly ← field (·.readonly) indices
   return { key, writable, readonly }).filter fun l => l.writable.size + l.readonly.size > 0
 
-/-- A v0 message starts with `0x80` and then the signature count; a legacy
-message starts with the count. -/
-def oldVersion : Codec (TxnVersion × Nat) where
-  enc | (v, n) => (if v = .v0 then u8.enc 128 else .empty) ++ u8.enc n
-  dec r := do
-    let (first, r) ← r.u8
-    if first = 128 then
-      let (n, r) ← r.u8
-      return ((.v0, n), r)
-    return ((.legacy, first), r)
-
-/-- A legacy or v0 message. -/
-def oldMessage : Codec Txn := record do
-  let (version, numSignatures) ← field (fun t => (t.version, t.numSignatures)) oldVersion
+/-- The legacy layout, also used between the v0 prefix and its lookup table list. -/
+def legacyMessage : Codec MessageBody := record do
+  let numSignatures ← field (·.numSignatures) u8
   let numReadonlySigned ← field (·.numReadonlySigned) u8
   let numReadonlyUnsigned ← field (·.numReadonlyUnsigned) u8
   let staticKeys ← field (·.staticKeys) (shortVec 64 key)
@@ -63,9 +52,11 @@ def oldMessage : Codec Txn := record do
   -- SIMD-0160 limits top-level instructions at admission; the execution
   -- trace limit (which includes CPIs) is a separate check.
   let instrs ← field (·.instrs) (shortVec 64 instr)
-  let lookups ← field (·.lookups) (if version = .v0 then shortVec 127 lookup else const #[])
-  return { version, numSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash,
-           instrs, lookups }
+  return { numSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash, instrs }
+
+/-- A v0 message carries its lookup count even when the list is empty. -/
+def v0Message : Codec (MessageBody × Array TableLookup) :=
+  (tag u8 128 ⊗ legacyMessage ⊗ shortVec 127 lookup).map Prod.snd ((), ·)
 
 /-- A v1 instruction's header: the program's index, the account count and the data length. -/
 def v1Header : Codec (Nat × Nat × Nat) := u8 ⊗ u8 ⊗ u16
@@ -81,30 +72,34 @@ def v1Bodies (headers : Array (Nat × Nat × Nat)) : Codec (Array CompiledInstr)
 flags, the blockhash and the counts, the addresses and the configuration
 values, then every instruction's header before any instruction's accounts and
 data. -/
-def v1Message : Codec Txn := record do
+def v1Message : Codec (MessageBody × V1Config) := record do
   field (fun _ => ()) (tag u8 129)
-  let numSignatures ← field (·.numSignatures) u8
-  let numReadonlySigned ← field (·.numReadonlySigned) u8
-  let numReadonlyUnsigned ← field (·.numReadonlyUnsigned) u8
-  let flags ← field (·.v1.flags) (u32.filter fun m => m < 32 && (m % 4 == 0 || m % 4 == 3))
-  let recentBlockhash ← field (·.recentBlockhash) (bytes 32)
-  let ni ← field (·.instrs.size) (u8.filter (· ≤ 64))
-  let nk ← field (·.staticKeys.size) (u8.filter (· ≤ 64))
-  let staticKeys ← field (·.staticKeys) (many nk key)
-  let priorityFee ← field (·.v1.priorityFee) (when (flags &&& 1 != 0) u64)
-  let computeUnitLimit ← field (·.v1.computeUnitLimit) (when (flags &&& 4 != 0) u32)
-  let loadedAccountsDataSizeLimit ← field (·.v1.loadedAccountsDataSizeLimit) (when (flags &&& 8 != 0) u32)
-  let heapSize ← field (·.v1.heapSize) ((when (flags &&& 16 != 0) u32).filter fun
+  let numSignatures ← field (·.1.numSignatures) u8
+  let numReadonlySigned ← field (·.1.numReadonlySigned) u8
+  let numReadonlyUnsigned ← field (·.1.numReadonlyUnsigned) u8
+  let flags ← field (·.2.flags) (u32.filter fun m => m < 32 && (m % 4 == 0 || m % 4 == 3))
+  let recentBlockhash ← field (·.1.recentBlockhash) (bytes 32)
+  let ni ← field (·.1.instrs.size) (u8.filter (· ≤ 64))
+  let nk ← field (·.1.staticKeys.size) (u8.filter (· ≤ 64))
+  let staticKeys ← field (·.1.staticKeys) (many nk key)
+  let priorityFee ← field (·.2.priorityFee) (when (flags &&& 1 != 0) u64)
+  let computeUnitLimit ← field (·.2.computeUnitLimit) (when (flags &&& 4 != 0) u32)
+  let loadedAccountsDataSizeLimit ← field (·.2.loadedAccountsDataSizeLimit) (when (flags &&& 8 != 0) u32)
+  let heapSize ← field (·.2.heapSize) ((when (flags &&& 16 != 0) u32).filter fun
     | some h => heapSizeValid h
     | none => true)
-  let headers ← field (fun t => t.instrs.map fun ix => (ix.programIdx, ix.accounts.size, ix.data.size))
+  let headers ← field (fun t => t.1.instrs.map fun ix => (ix.programIdx, ix.accounts.size, ix.data.size))
     (many ni v1Header)
-  let instrs ← field (·.instrs) (v1Bodies headers)
-  return { version := .v1, numSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash,
-           instrs, v1 := { priorityFee, computeUnitLimit, loadedAccountsDataSizeLimit, heapSize } }
+  let instrs ← field (·.1.instrs) (v1Bodies headers)
+  return ({ numSignatures, numReadonlySigned, numReadonlyUnsigned, staticKeys, recentBlockhash, instrs },
+          { priorityFee, computeUnitLimit, loadedAccountsDataSizeLimit, heapSize })
 
 /-- The bytes a transaction's signatures sign. -/
-def message (tx : Txn) : ByteArray := if tx.version = .v1 then v1Message.enc tx else oldMessage.enc tx
+def message (tx : Txn) : ByteArray :=
+  match tx.format with
+  | .legacy => legacyMessage.enc tx.toMessageBody
+  | .v0 lookups => v0Message.enc (tx.toMessageBody, lookups)
+  | .v1 config => v1Message.enc (tx.toMessageBody, config)
 
 end Wire
 

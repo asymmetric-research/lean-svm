@@ -27,25 +27,26 @@ def indices (xs : Array Nat) : ByteArray := ⟨xs.map Nat.toUInt8⟩
 
 def sized (b : ByteArray) := short b.size ++ b
 
-def message (tx : Txn) : ByteArray := Id.run do
+def message (tx : Txn) : ByteArray :=
   let header := le 1 tx.numSignatures ++ le 1 tx.numReadonlySigned ++ le 1 tx.numReadonlyUnsigned
   let keys := concat tx.staticKeys (·.bytes)
-  if tx.version = .v1 then
-    let c := tx.v1
+  let legacy := header ++ short tx.staticKeys.size ++ keys
+    ++ tx.recentBlockhash ++ short tx.instrs.size ++ concat tx.instrs (fun ix =>
+      le 1 ix.programIdx ++ sized (indices ix.accounts) ++ sized ix.data)
+  match tx.format with
+  | .legacy => legacy
+  | .v0 lookups =>
+    le 1 128 ++ legacy ++ short lookups.size ++ concat lookups (fun l =>
+      l.key.bytes ++ sized (indices l.writable) ++ sized (indices l.readonly))
+  | .v1 c =>
     let opts := [(c.priorityFee, 3, 8), (c.computeUnitLimit, 4, 4),
       (c.loadedAccountsDataSizeLimit, 8, 4), (c.heapSize, 16, 4)]
     let (mask, values) := opts.foldl (init := (0, ByteArray.empty)) fun (m, b) (v, bit, n) =>
       match v with | none => (m, b) | some x => (m + bit, b ++ le n x)
-    return le 1 129 ++ header ++ le 4 mask ++ tx.recentBlockhash ++ le 1 tx.instrs.size
+    le 1 129 ++ header ++ le 4 mask ++ tx.recentBlockhash ++ le 1 tx.instrs.size
       ++ le 1 tx.staticKeys.size ++ keys ++ values ++ concat tx.instrs (fun ix =>
         le 1 ix.programIdx ++ le 1 ix.accounts.size ++ le 2 ix.data.size)
       ++ concat tx.instrs (fun ix => indices ix.accounts ++ ix.data)
-  let v0 := tx.version = .v0
-  return (if v0 then le 1 128 else .empty) ++ header ++ short tx.staticKeys.size ++ keys
-    ++ tx.recentBlockhash ++ short tx.instrs.size ++ concat tx.instrs (fun ix =>
-      le 1 ix.programIdx ++ sized (indices ix.accounts) ++ sized ix.data)
-    ++ (if v0 then short tx.lookups.size ++ concat tx.lookups (fun l =>
-        l.key.bytes ++ sized (indices l.writable) ++ sized (indices l.readonly)) else .empty)
 
 abbrev Read := StateT Rd Option
 def take (n : Nat) : Read ByteArray := fun r => r.take n
@@ -58,7 +59,6 @@ def field : Read ByteArray := do take (← Rd.compactU16)
 
 def readOld (n : Nat) : Read Txn := do
   let tag ← Rd.u8
-  let version := if tag = 128 then TxnVersion.v0 else .legacy
   let required ← if tag = 128 then Rd.u8 else pure tag
   guard (required = n)
   let rs ← Rd.u8
@@ -73,16 +73,19 @@ def readOld (n : Nat) : Read Txn := do
     -- SIMD-0406 counts references, including repeated indices, not distinct keys.
     guard (accts.size ≤ 255)
     return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← field : CompiledInstr }
-  let lookups ← if version = .v0 then vec 127 do
-    let k ← Rd.key
-    let w ← field
-    let r ← field
-    guard (w.size + r.size > 0)
-    return { key := k, writable := w.data.map UInt8.toNat, readonly := r.data.map UInt8.toNat }
-    else pure #[]
-  return ⟨version, n, rs, ru, keys, h, instrs, lookups, {}⟩
+  let body : MessageBody := ⟨n, rs, ru, keys, h, instrs⟩
+  if tag = 128 then
+    let lookups ← vec 127 do
+      let k ← Rd.key
+      let w ← field
+      let r ← field
+      guard (w.size + r.size > 0)
+      return { key := k, writable := w.data.map UInt8.toNat, readonly := r.data.map UInt8.toNat }
+    return ⟨body, .v0 lookups⟩
+  else
+    return ⟨body, .legacy⟩
 
-def readV1 (n : Nat) : Read Txn := do
+def readV1 (n : Nat) : Read (MessageBody × V1Config) := do
   let rs ← Rd.u8
   let ru ← Rd.u8
   let mask ← Rd.u32
@@ -101,7 +104,7 @@ def readV1 (n : Nat) : Read Txn := do
   let instrs ← headers.mapM fun (p, a, d) => do
     let accts ← take a
     return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← take d }
-  return ⟨.v1, n, rs, ru, keys, h, instrs, #[], cfg⟩
+  return (⟨n, rs, ru, keys, h, instrs⟩, cfg)
 
 def parse (raw : ByteArray) : Option Svm.Wire.Signed := do
   let (first, r) ← (⟨raw, 0⟩ : Rd).u8
@@ -111,10 +114,10 @@ def parse (raw : ByteArray) : Option Svm.Wire.Signed := do
   guard (1 ≤ n ∧ n ≤ 12)
   let sigs := seqN n (take 64)
   let (signed, endPos) ← if v1 then do
-      let (tx, r) ← readV1 n r
+      let ((body, config), r) ← readV1 n r
       let msg := raw.extract 0 r.pos
       let (ss, r) ← sigs r
-      pure (Svm.Wire.Signed.mk tx msg ss, r.pos)
+      pure (Svm.Wire.Signed.mk ⟨body, .v1 config⟩ msg ss, r.pos)
     else do
       let (ss, r) ← sigs r
       let (tx, stop) ← readOld n r
@@ -155,28 +158,22 @@ theorem lookup_enc (l : TableLookup) : lookup.enc l =
   rfl
 
 theorem message_eq (tx : Txn) : message tx = Hand.Wire.message tx := by
-  unfold message Hand.Wire.message
+  obtain ⟨body, format⟩ := tx
   have hk : (fun b (x : Pubkey) => b ++ key.enc x) = fun b x => b ++ x.bytes := rfl
-  by_cases hv : tx.version = .v1
-  · simp only [hv, ite_true, Id.run]
-    simp only [v1Message, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, tag, map_enc,
-      show ∀ c p, (filter c p).enc = c.enc from fun _ _ => rfl, many, v1Bodies, v1Header, prod_enc, hk,
-      Array.foldl_map, Hand.Wire.concat, Hand.Wire.indices, List.foldl_cons, List.foldl_nil, V1Config.flags,
-      ByteArray.append_empty, ByteArray.append_assoc]
-    generalize tx.v1 = c
-    obtain ⟨pf, cu, ld, hs⟩ := c
+  cases format with
+  | legacy | v0 _ =>
+    simp only [message, Hand.Wire.message, v0Message, map_enc, prod_enc, legacyMessage, record_enc,
+      Fields.bind_enc, Fields.field_enc, Fields.pure_enc, shortVec, many, instr_enc, lookup_enc,
+      hk, Hand.Wire.concat, compactU16_enc, ByteArray.append_empty, ByteArray.append_assoc]
+    rfl
+  | v1 config =>
+    simp only [message, Hand.Wire.message, v1Message, record_enc, Fields.bind_enc, Fields.field_enc,
+      Fields.pure_enc, tag, map_enc, show ∀ c p, (filter c p).enc = c.enc from fun _ _ => rfl,
+      many, v1Bodies, v1Header, prod_enc, hk, Array.foldl_map, Hand.Wire.concat, Hand.Wire.indices,
+      List.foldl_cons, List.foldl_nil, V1Config.flags, ByteArray.append_empty, ByteArray.append_assoc]
+    obtain ⟨pf, cu, ld, hs⟩ := config
     cases pf <;> cases cu <;> cases ld <;> cases hs <;>
       simp [when, ByteArray.append_assoc] <;> rfl
-  · simp only [hv, ite_false, Id.run]
-    by_cases h0 : tx.version = .v0
-    · simp only [h0, ite_true, oldMessage, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc,
-        oldVersion, shortVec, many, instr_enc, lookup_enc, hk, Hand.Wire.concat, compactU16_enc,
-        ByteArray.append_empty, ByteArray.append_assoc]
-      rfl
-    · simp only [h0, ite_false, oldMessage, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc,
-        oldVersion, shortVec, many, instr_enc, hk, Hand.Wire.concat, compactU16_enc, const,
-        ByteArray.append_empty, ByteArray.empty_append, ByteArray.append_assoc]
-      rfl
 
 section
 variable {α β : Type}
@@ -260,29 +257,29 @@ theorem bind_none_right (x : Option α) : (x.bind fun _ => (none : Option β)) =
   cases x <;> rfl
 
 theorem readOld_eq (n : Nat) (r : Rd) :
-    Hand.Wire.readOld n r = (oldMessage.dec r).bind fun w => if w.1.numSignatures = n then some w else none := by
+    Hand.Wire.readOld n r = (readLegacyOrV0 r).bind fun w => if w.1.numSignatures = n then some w else none := by
   simp only [Hand.Wire.readOld, bind, pure, guard, failure, sbind, spure, sfail, ite_app, Hand.Wire.take]
-  simp only [oldMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, oldVersion, u8_dec,
-    key_dec_eq, bytes_dec, shortVec_dec, instr_dec, Option.bind_eq_bind, Option.pure_def, Option.bind_assoc]
+  simp only [readLegacyOrV0, v0Message, map_dec, prod_dec, tag_dec, legacyMessage, record_dec, Fields.bind_dec,
+    Fields.field_dec, Fields.pure_dec, u8_dec, key_dec_eq, bytes_dec, shortVec_dec, instr_dec, lookup_dec,
+    Option.bind_eq_bind, Option.pure_def, Option.bind_assoc, Option.bind_map, Function.comp_def]
   cases Rd.u8 r with
   | none => rfl
   | some w =>
     simp only [Option.bind_some]
     by_cases h128 : w.1 = 128
-    · simp only [h128, ite_true]
+    · simp only [h128, ite_true, beq_self_eq_true, Option.bind_some]
       cases Rd.u8 w.2 with
       | none => rfl
       | some w' =>
-        simp only [Option.bind_some, ite_true, shortVec_dec, lookup_dec]
         by_cases hn : w'.1 = n
         · subst hn
-          simp only [ite_true, Option.bind_some]
-        · simp only [hn, ite_false, Option.bind_none, bind_none_right]
-    · simp only [h128, ite_false, Option.bind_some, const, reduceCtorEq]
+          simp only [ite_true, Option.bind_some, Option.bind_assoc]
+        · simp only [hn, ite_false, Option.bind_some, Option.bind_none, Option.bind_assoc, bind_none_right]
+    · simp only [h128, ite_false]
       by_cases hn : w.1 = n
       · subst hn
-        simp only [ite_true, Bincode.Read.pure_apply, Option.bind_some]
-      · simp only [hn, ite_false, Option.bind_none, bind_none_right]
+        simp only [ite_true, Option.bind_some, Option.bind_assoc]
+      · simp only [hn, ite_false, Option.bind_some, Option.bind_none, Option.bind_assoc, bind_none_right]
 
 theorem smap (f : α → β) (x : StateT Rd Option α) (r : Rd) :
     (f <$> x) r = (x r).map fun w => (f w.1, w.2) := by
@@ -349,6 +346,7 @@ theorem sigs_dec (n : Nat) : (many n (bytes 64)).dec = Hand.Wire.seqN n (Hand.Wi
 
 theorem parse_eq (raw : ByteArray) : parse raw = Hand.Wire.parse raw := by
   unfold parse Hand.Wire.parse
+  delta Txn.numAccountKeys
   simp only [readV1_eq, readOld_eq, sigs_dec, u8_dec, Option.bind_eq_bind, Option.pure_def]
   cases (⟨raw, 0⟩ : Rd).u8 with
   | none => rfl
@@ -364,10 +362,9 @@ theorem parse_eq (raw : ByteArray) : parse raw = Hand.Wire.parse raw := by
 
 /-! ## Only canonical messages parse
 
-Both message codecs read only their own encodings (`oldMessage_exact`,
-`v1Message_exact`), so the bytes a parsed packet signs are the encoding of its
-transaction (`parse_canonical`) and `verify`'s comparison never fails
-(`verify_ne_noncanonical`). -/
+All three message codecs read only their own encodings, so the bytes a parsed
+packet signs are the encoding of its transaction (`parse_canonical`) and
+`verify`'s comparison never fails (`verify_ne_noncanonical`). -/
 theorem indices_exact : indices.Exact :=
   map_exact (sized_exact compactU16_exact) fun x => by
     cases x; simp [Array.map_map, Function.comp_def]
@@ -399,67 +396,27 @@ theorem lookup_exact : lookup.Exact := by
   simp only [record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
   rw [e1, e2, e3, b2, b1, join p2 p3, join p1 (Nat.le_trans p2 p3)]
 
-theorem oldVersion_exact : oldVersion.Exact := by
-  intro r vn r' h
-  simp only [oldVersion, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
-  obtain ⟨w1, h1, h⟩ := h
-  obtain ⟨b1, p1, e1⟩ := uint_exact 1 r w1.1 w1.2 h1
-  split at h
-  · rename_i h128
-    rw [Option.bind_eq_some_iff] at h
-    obtain ⟨w2, h2, he⟩ := h
-    simp only [Option.some.injEq, Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    obtain ⟨b2, p2, e2⟩ := uint_exact 1 w1.2 w2.1 w2.2 h2
-    refine ⟨b2.trans b1, Nat.le_trans p1 p2, ?_⟩
-    show (if TxnVersion.v0 = TxnVersion.v0 then u8.enc 128 else .empty) ++ u8.enc w2.1 = _
-    rw [show (if TxnVersion.v0 = TxnVersion.v0 then u8.enc 128 else ByteArray.empty) = u8.enc 128 from rfl, ← h128]
-    change Bytes.le 1 w1.1 = _ at e1
-    change Bytes.le 1 w1.1 ++ Bytes.le 1 w2.1 = _
-    rw [e1, show Bytes.le 1 w2.1 = _ from e2, b1, join p1 p2]
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    refine ⟨b1, p1, ?_⟩
-    show (if TxnVersion.legacy = TxnVersion.v0 then u8.enc 128 else .empty) ++ u8.enc w1.1 = _
-    rw [show (if TxnVersion.legacy = TxnVersion.v0 then u8.enc 128 else ByteArray.empty) = ByteArray.empty from rfl,
-      ByteArray.empty_append]
-    exact e1
-
-/-- What the version prefix reads: never a v1 message. -/
-theorem oldVersion_not_v1 {r : Rd} {v : TxnVersion} {n : Nat} {r' : Rd} (h : oldVersion.dec r = some ((v, n), r')) :
-    v ≠ .v1 := by
-  simp only [oldVersion, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
-  obtain ⟨w1, -, h⟩ := h
-  split at h
-  · rw [Option.bind_eq_some_iff] at h
-    obtain ⟨w2, -, he⟩ := h
-    simp only [Option.some.injEq, Prod.mk.injEq] at he
-    rw [← he.1.1]; decide
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    rw [← h.1.1]; decide
-
-theorem oldMessage_exact : oldMessage.Exact := by
-  intro r tx r' h
-  simp only [oldMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨⟨ver, ns⟩, r1⟩, h1, h⟩ := h
-  dsimp only at h
-  obtain ⟨w2, h2, w3, h3, w4, h4, w5, h5, w6, h6, w7, h7, he⟩ := h
+theorem legacyMessage_exact : legacyMessage.Exact := by
+  intro r body r' h
+  simp only [legacyMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec,
+    Option.bind_eq_some_iff] at h
+  obtain ⟨w1, h1, w2, h2, w3, h3, w4, h4, w5, h5, w6, h6, he⟩ := h
   simp only [Option.some.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
-  obtain ⟨b1, p1, e1⟩ := oldVersion_exact r _ _ h1
+  obtain ⟨b1, p1, e1⟩ := uint_exact 1 _ _ _ h1
   obtain ⟨b2, p2, e2⟩ := uint_exact 1 _ _ _ h2
   obtain ⟨b3, p3, e3⟩ := uint_exact 1 _ _ _ h3
   obtain ⟨b4, p4, e4⟩ := shortVec_exact key_exact 64 _ _ _ h4
   obtain ⟨b5, p5, e5⟩ := bytes_exact 32 _ _ _ h5
   obtain ⟨b6, p6, e6⟩ := shortVec_exact instr_exact 64 _ _ _ h6
-  obtain ⟨b7, p7, e7⟩ := ite_exact (shortVec_exact lookup_exact 127) (const_exact #[]) _ _ _ h7
-  refine ⟨b7.trans (b6.trans (b5.trans (b4.trans (b3.trans (b2.trans b1))))),
-    by omega, ?_⟩
-  simp only [oldMessage, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
-  rw [show u8 = uint 1 from rfl, e1, e2, e3, e4, e5, e6]
-  erw [e7]
-  rw [b6, b5, b4, b3, b2, b1, join p6 p7,
-    join p5 (by omega), join p4 (by omega), join p3 (by omega), join p2 (by omega), join p1 (by omega)]
+  refine ⟨b6.trans (b5.trans (b4.trans (b3.trans (b2.trans b1)))), by omega, ?_⟩
+  simp only [legacyMessage, record_enc, Fields.bind_enc, Fields.field_enc, Fields.pure_enc, ByteArray.append_empty]
+  rw [show u8 = uint 1 from rfl, e1, e2, e3, e4, e5, e6, b5, b4, b3, b2, b1]
+  simp (disch := omega) only [ByteArray.extract_adjacent]
+
+theorem v0Message_exact : v0Message.Exact :=
+  map_exact (prod_exact (tag_exact (uint_exact 1) 128) (prod_exact legacyMessage_exact (shortVec_exact lookup_exact 127)))
+    fun _ => rfl
 
 theorem v1Header_exact : v1Header.Exact := prod_exact (uint_exact 1) (prod_exact (uint_exact 1) (uint_exact 2))
 
@@ -581,22 +538,17 @@ theorem v1Message_exact : v1Message.Exact := by
     b14, b13, b12, b11, b10, b9, b8, b7, b6, b5, b4, b3, b2, b1]
   simp (disch := omega) only [ByteArray.extract_adjacent]
 
-theorem v1Message_version {r : Rd} {tx : Txn} {r' : Rd} (h : v1Message.dec r = some (tx, r')) :
-    tx.version = .v1 := by
-  simp only [v1Message, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
-  obtain ⟨_, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, _, -, he⟩ := h
-  simp only [Option.some.injEq, Prod.mk.injEq] at he
-  rw [← he.1]
-
-theorem oldMessage_version {r : Rd} {tx : Txn} {r' : Rd} (h : oldMessage.dec r = some (tx, r')) :
-    tx.version ≠ .v1 := by
-  simp only [oldMessage, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨⟨ver, ns⟩, r1⟩, h1, h⟩ := h
-  dsimp only at h
-  obtain ⟨_, -, _, -, _, -, _, -, _, -, _, -, he⟩ := h
-  simp only [Option.some.injEq, Prod.mk.injEq] at he
-  rw [← he.1]
-  exact oldVersion_not_v1 h1
+theorem readLegacyOrV0_exact {r : Rd} {tx : Txn} {stop : Rd} (h : readLegacyOrV0 r = some (tx, stop)) :
+    tx.messageBytes = r.b.extract r.pos stop.pos := by
+  simp only [readLegacyOrV0, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+  obtain ⟨_, _, h⟩ := h
+  split at h
+  · obtain ⟨⟨⟨body, lookups⟩, stop'⟩, hw, he⟩ := Option.bind_eq_some_iff.mp h
+    cases he
+    exact (v0Message_exact _ _ _ hw).2.2
+  · obtain ⟨⟨body, stop'⟩, hw, he⟩ := Option.bind_eq_some_iff.mp h
+    cases he
+    exact (legacyMessage_exact _ _ _ hw).2.2
 
 /-- A parsed packet's message bytes are the encoding of its transaction. -/
 theorem parse_canonical {raw : ByteArray} {s : Signed} (h : parse raw = some s) : s.txn.messageBytes = s.message := by
@@ -606,20 +558,14 @@ theorem parse_canonical {raw : ByteArray} {s : Signed} (h : parse raw = some s) 
   · simp only [hv, beq_self_eq_true, ite_true, Option.bind_eq_some_iff, Option.pure_def, Option.bind_some] at h
     obtain ⟨_, -, _, -, ⟨tx, r⟩, hm, _, -, _, -, _, -, hs⟩ := h
     cases Option.some.inj hs
-    obtain ⟨-, -, e⟩ := v1Message_exact _ _ _ hm
-    show message tx = raw.extract 0 r.pos
-    simp only [message, v1Message_version hm, ↓reduceIte]
-    exact e
+    exact (v1Message_exact _ _ _ hm).2.2
   · simp only [show (w.1 == 129) = false from beq_eq_false_iff_ne.mpr hv, Bool.false_eq_true, ite_false,
       Option.bind_eq_some_iff, Option.pure_def, Option.bind_some] at h
     obtain ⟨_, -, ⟨ss, r⟩, hsig, ⟨tx, stop⟩, hm, _, -, _, -, _, -, hs⟩ := h
     cases Option.some.inj hs
     obtain ⟨b0, -, -⟩ := uint_exact 1 _ _ _ hw
     obtain ⟨b1, -, -⟩ := many_exact (bytes_exact 64) _ _ _ _ hsig
-    obtain ⟨-, -, e⟩ := oldMessage_exact _ _ _ hm
-    show message tx = raw.extract r.pos stop.pos
-    simp only [message, oldMessage_version hm, ↓reduceIte]
-    rw [e, b1, b0]
+    exact (readLegacyOrV0_exact hm).trans (by rw [b1, b0])
 
 /-- Admission never rejects a packet as noncanonical: the comparison in
 `verify` always holds, because the parser accepts only canonical messages. -/

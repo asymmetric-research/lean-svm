@@ -27,7 +27,7 @@ private def makeBank (elf : ByteArray) : SlotBank :=
   {b with parentStore := b.accounts, changes := ∅}
 
 private def transfer (gap : Bool) : Txn :=
-  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 3
+  { format := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 3
     staticKeys := #[key 1, key 2, key 3, Pubkey.systemProgram, if gap then key 6 else Pubkey.zkElGamalProofProgram]
     recentBlockhash := zeros 32, instrs := #[
       {programIdx := 3, accounts := #[0, 1], data := Bytes.le 4 2 ++ Bytes.le 8 37},

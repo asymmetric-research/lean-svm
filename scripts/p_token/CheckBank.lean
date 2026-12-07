@@ -25,7 +25,7 @@ private def makeBank (elf : ByteArray) : SlotBank := Id.run do
   return {bank with parentStore := bank.accounts, changes := ∅}
 
 private def transaction (amounts : Array Nat) (destination : Nat) : Txn :=
-  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 2
+  { format := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 2
     staticKeys := #[key 4, key 1, key 2, tokenId, Pubkey.sysvarInstructions], recentBlockhash := zeros 32
     instrs := amounts.map fun n => {programIdx := 3, accounts := #[1, destination, 0], data := amountIx 3 n} }
 
@@ -73,7 +73,7 @@ private def checkBatch (bank : SlotBank) (lateFailure : Bool) : IO Unit := do
   let ix := fun (s d owner n : Nat) => ({programIdx := 5, accounts := #[s, d, owner], data := amountIx 3 n} : CompiledInstr)
   let orders := #[ix 2 3 0 6, ix 3 4 1 4, ix 4 4 0 1, ix 4 2 0 2, ix 3 4 1 0]
   let tx : Txn :=
-    { version := .legacy, numSignatures := 2, numReadonlySigned := 1, numReadonlyUnsigned := 2
+    { format := .legacy, numSignatures := 2, numReadonlySigned := 1, numReadonlyUnsigned := 2
       staticKeys := #[key 4, key 6, key 1, key 2, key 7, tokenId, Pubkey.sysvarInstructions]
       recentBlockhash := zeros 32, instrs := if lateFailure then orders.push (ix 3 2 1 3) else orders }
   let tracked := fun m => if m = key 3 then some (15 : U64) else none

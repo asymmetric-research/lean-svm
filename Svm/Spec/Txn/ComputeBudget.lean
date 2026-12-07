@@ -122,8 +122,9 @@ inductive PendingBudget where
 /-- Malformed or duplicate budget instructions reject immediately. A v1
 transaction takes its budget from the header instead of scanning instructions. -/
 def Txn.readBudget (tx : Txn) : Except TxnError PendingBudget := do
-  if tx.version = .v1 then return .header tx.v1
-  return .instructions (← tx.budgetRequest)
+  match tx.format with
+  | .v1 config => return .header config
+  | .legacy | .v0 _ => return .instructions (← tx.budgetRequest)
 
 /-- Only after account checks can an invalid heap or loaded-data limit reject. -/
 def PendingBudget.resolve (pending : PendingBudget) (tx : Txn) : Except TxnError ComputeBudget :=

@@ -1,4 +1,5 @@
 import Svm.Spec.Txn.Execute
+import Svm.Spec.Txn.Wire
 
 namespace Svm.Test.Admission
 
@@ -9,9 +10,29 @@ private def bank : Bank :=
 private def request (data : ByteArray) (duplicate : Bool) : Txn :=
   let payer : Pubkey := ⟨⟨Array.replicate 32 7⟩, rfl⟩
   let keys := #[payer, Pubkey.computeBudgetProgram]
-  { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
+  { format := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
     staticKeys := if duplicate then keys.push payer else keys
     recentBlockhash := ⟨Array.replicate 32 0⟩, instrs := #[⟨1, #[], data⟩] }
+
+private def checkMessageFormats : IO Unit := do
+  let legacy := request .empty false
+  let emptyV0 := { legacy with format := .v0 #[] }
+  let message := Bytes.le 1 128 ++ legacy.messageBytes ++ Bytes.le 1 0
+  let some parsed := Wire.parse (Bytes.le 1 1 ++ Bytes.zeros 64 ++ message)
+    | throw (IO.userError "could not parse v0 with zero lookup tables")
+  unless parsed.txn == emptyV0 && emptyV0.messageBytes == message do
+    throw (IO.userError "v0 with zero lookup tables lost its wire format")
+  let .ok _ := legacy.admissionKeys bank | throw (IO.userError "legacy message required slot hashes")
+  let .error .accountNotFound := emptyV0.admissionKeys bank
+    | throw (IO.userError "v0 with zero lookup tables skipped the slot hashes check")
+
+  let v0 := { legacy with format := .v0 #[⟨Pubkey.zero, #[0], #[]⟩] }
+  let v1 := { legacy with format := .v1 {} }
+  let loadSize (tx : Txn) :=
+    (loadAccounts bank tx tx.staticKeys (tx.staticKeys.map fun _ => emptyAccount) 100000).1
+  unless loadSize legacy == loadSize emptyV0 && loadSize legacy == loadSize v1 &&
+      loadSize v0 == loadSize legacy + addressLookupTableBaseSize do
+    throw (IO.userError "loaded-data charge disagrees with the message's lookup table count")
 
 private def checkNonceVersions : IO Unit := do
   let authority := Pubkey.voteProgram
@@ -56,8 +77,8 @@ private def checkLoadMeter : IO Unit := do
                         else if k == key 2 || k == key 3 then some program else none }
   let load := fun (data : ByteArray) (limit : Nat) => executeTxn b
     { request .empty false with
-      version := .v1, staticKeys := keys, instrs := #[⟨4, #[], data⟩, ⟨4, #[], .empty⟩]
-      v1.loadedAccountsDataSizeLimit := some limit }
+      format := .v1 { loadedAccountsDataSizeLimit := some limit }, staticKeys := keys
+      instrs := #[⟨4, #[], data⟩, ⟨4, #[], .empty⟩] }
   -- Payer (64), two programs (100 each), one shared absent ProgramData (109).
   let .ok (.feesOnly _ 373 .programAccountNotFound) :=
     load .empty 373 | throw (IO.userError "shared ProgramData charge or exact limit")
@@ -68,6 +89,7 @@ private def checkLoadMeter : IO Unit := do
     load (Bytes.zeros 65536) 373 | throw (IO.userError "lost partial size at instructions sysvar")
 
 def run : IO Unit := do
+  checkMessageFormats
   checkNonceVersions
   checkLoadMeter
   -- The same duplicate key competes with an error on either side of account checks.

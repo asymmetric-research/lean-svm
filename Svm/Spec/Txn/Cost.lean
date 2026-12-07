@@ -46,9 +46,7 @@ namespace Txn
 
 /-- Number of accounts the message marks writable. -/
 def numWritableInMessage (tx : Txn) : Nat :=
-  let total := tx.staticKeys.size +
-    (if tx.version = .v0 then tx.lookups.foldl (fun n l => n + l.writable.size + l.readonly.size) 0 else 0)
-  ((List.range total).filter tx.isWritableInMessage).length
+  ((List.range tx.numAccountKeys).filter tx.isWritableInMessage).length
 
 /-- Firedancer `get_signature_cost`. -/
 def signatureCost (tx : Txn) : Nat :=

@@ -26,7 +26,6 @@ serializes it. -/
 def parseTxn (txm : Pb.Msg) : Except String Txn := do
   let some msg := txm.sub 1 | throw "bad message"
   let some hdr := msg.sub 2 | throw "bad header"
-  let version := match msg.nat 8 with | 0 => TxnVersion.v0 | 1 => .legacy | _ => .v1
   let keys ← (msg.bytesAll 3).mapM fun b =>
     match Pubkey.ofBytes? b with | some k => pure k | none => throw "bad account key"
   let some ixs := msg.subs 6 | throw "bad instructions"
@@ -36,24 +35,25 @@ def parseTxn (txm : Pb.Msg) : Except String Txn := do
     | some key => pure ({ key, writable := (l.varints 2).map (· % 256)
                           readonly := (l.varints 3).map (· % 256) } : TableLookup)
     | none => throw "bad lookup key"
-  let v1 ← match msg.sub 9 with
+  let config ← match msg.sub 9 with
     | some c => pure ({ priorityFee := if c.has 1 then some (c.nat 1) else none
                         computeUnitLimit := if c.has 2 then some (c.nat 2) else none
                         loadedAccountsDataSizeLimit := if c.has 3 then some (c.nat 3) else none
                         heapSize := if c.has 4 then some (c.nat 4) else none } : V1Config)
     | none => throw "bad v1 config"
+  let format : MessageFormat := match msg.nat 8 with
+    | 0 => .v0 lookups
+    | 1 => .legacy
+    | _ => .v1 config
   let nrs := hdr.nat 1 % 256
-  let tx : Txn :=
-    { version
-      numSignatures := if version = .v1 then max 1 nrs else max 1 (min 127 nrs)
+  return
+    { format
+      numSignatures := if format.isV1 then max 1 nrs else max 1 (min 127 nrs)
       numReadonlySigned := hdr.nat 2 % 256, numReadonlyUnsigned := hdr.nat 3 % 256
       staticKeys := keys
       recentBlockhash := let h := msg.bytes 5; if h.size = 32 then h else ByteArray.mk (Array.replicate 32 0)
       instrs := ixs.map fun ix =>
-        { programIdx := ix.nat 1 % 256, accounts := (ix.varints 2).map (· % 256), data := ix.bytes 3 }
-      lookups := if version = .legacy then #[] else lookups
-      v1 }
-  return tx
+        { programIdx := ix.nat 1 % 256, accounts := (ix.varints 2).map (· % 256), data := ix.bytes 3 } }
 
 def check (bytes : ByteArray) : Except String (Array String) := do
   let some fx := Pb.decode bytes | throw "undecodable fixture"

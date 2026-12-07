@@ -398,7 +398,7 @@ end TxnOutcome
 uniqueness on the complete key list, including the static keys. -/
 def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) := do
   let slotHashes := bank.sysvars.slotHashes.map fun s => s.entries.map Prod.fst
-  if tx.version = .v0 && slotHashes.isNone then throw .accountNotFound
+  if tx.format.isV0 && slotHashes.isNone then throw .accountNotFound
   let lookedUp ← tx.lookupKeys bank.slot (slotHashes.getD #[]) bank.parentAccount
   let keys := tx.staticKeys ++ lookedUp
   if keys.size > maxTxnAccounts then .error .tooManyAccountLocks
@@ -409,7 +409,7 @@ def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) 
 /-- Read the budget request before checking accounts, but resolve its limits
 afterwards. Admission ends with the age check. -/
 def admitTxn (bank : Bank) (tx : Txn) : Except TxnError Admitted := do
-  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then throw .unsupportedVersion
+  if tx.format.isV1 && !bank.features.active .enable_tx_v1 then throw .unsupportedVersion
   let pending ← tx.readBudget
   let some rent := bank.sysvars.rent | throw .accountNotFound
   let keys ← tx.admissionKeys bank

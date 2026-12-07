@@ -13,17 +13,11 @@ Agave: `solana-message` (`SanitizedMessage`, `is_writable`),
 `ReservedAccountKeys`.
 
 Account indices refer to the transaction's account list: the static keys
-followed, for versioned transactions, by the keys loaded from address
+followed, for v0 transactions, by the keys loaded from address
 lookup tables (all writable ones, then all read-only ones).
 -/
 
 namespace Svm
-
-inductive TxnVersion where
-  | legacy
-  | v0
-  | v1
-  deriving DecidableEq, Repr
 
 /-- An instruction as compiled into a transaction: indices into the
 transaction's account list. -/
@@ -66,8 +60,18 @@ structure V1Config where
   heapSize : Option Nat := none
   deriving DecidableEq
 
-structure Txn where
-  version : TxnVersion
+/-- The data specific to each transaction message format. -/
+inductive MessageFormat where
+  | legacy
+  | v0 (lookups : Array TableLookup)
+  | v1 (config : V1Config)
+  deriving DecidableEq
+
+def MessageFormat.isV0 (format : MessageFormat) : Bool := format matches .v0 _
+def MessageFormat.isV1 (format : MessageFormat) : Bool := format matches .v1 _
+
+/-- The message fields shared by all three wire formats. -/
+structure MessageBody where
   /-- Number of signatures; the first that many static keys are signers. -/
   numSignatures : Nat
   numReadonlySigned : Nat
@@ -75,11 +79,23 @@ structure Txn where
   staticKeys : Array Pubkey
   recentBlockhash : ByteArray
   instrs : Array CompiledInstr
-  lookups : Array TableLookup := #[]
-  v1 : V1Config := {}
+  deriving DecidableEq
+
+structure Txn extends MessageBody where
+  format : MessageFormat
   deriving DecidableEq
 
 namespace Txn
+
+/-- The address tables named by the message. Only v0 can name any. -/
+def lookups (tx : Txn) : Array TableLookup :=
+  match tx.format with
+  | .v0 tables => tables
+  | .legacy | .v1 _ => #[]
+
+/-- Number of static and looked-up account keys in the message. -/
+def numAccountKeys (tx : Txn) : Nat :=
+  tx.lookups.foldl (fun n l => n + l.writable.size + l.readonly.size) tx.staticKeys.size
 
 /-- Number of accounts loaded from lookup tables as writable. -/
 def numLookupWritable (tx : Txn) : Nat := tx.lookups.foldl (· + ·.writable.size) 0
@@ -90,7 +106,7 @@ def isSigner (tx : Txn) (idx : Nat) : Bool := idx < tx.numSignatures
 /-- Firedancer `fd_txn_is_writable`: what the message itself says. -/
 def isWritableInMessage (tx : Txn) (idx : Nat) : Bool :=
   let n := tx.staticKeys.size
-  if tx.version = .v0 && idx ≥ n then idx < n + tx.numLookupWritable
+  if tx.format.isV0 && idx ≥ n then idx < n + tx.numLookupWritable
   else idx < tx.numSignatures - tx.numReadonlySigned
     || (idx ≥ tx.numSignatures && idx < n - tx.numReadonlyUnsigned)
 

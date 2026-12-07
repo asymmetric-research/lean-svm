@@ -53,7 +53,7 @@ def checkCase (v : Array Nat) : Bool := Id.run do
       lamportsPerSignature := 0, capitalization := 0, lthash := ByteArray.empty
       parentBankHash := ByteArray.empty, parentSignatureCount := 0 }
   let tx : Txn :=
-    { version := .legacy, numSignatures := 0, numReadonlySigned := 0, numReadonlyUnsigned := 0
+    { format := .legacy, numSignatures := 0, numReadonlySigned := 0, numReadonlyUnsigned := 0
       staticKeys := #[], recentBlockhash := ByteArray.empty, instrs := #[] }
   let admitted : Admitted := { rent := bank.rent, keys := #[], writable := #[], before := #[]
                                budget := {unitLimit := 1}, nonce := none }
