@@ -18,7 +18,7 @@ private def query (bank : SlotBank) (key : Option UInt8) : InstrOutcome := Id.ru
   let code := args ++ #[word 0x85 0 0 (symbolKey "sol_get_epoch_stake"), word 0x95]
   let image := code.foldl (fun b w => b ++ Bytes.le 8 w.toNat) ByteArray.empty
   let l : Elf.Loaded := ⟨.v0, image, image.size, 0, 0, code.size, image.size, 0, []⟩
-  let a : Admitted := ⟨{}, #[Pubkey.zero], #[false], #[emptyAccount], {}, {stage := .executed}, none⟩
+  let a : Admitted := ⟨{}, #[Pubkey.zero], #[false], #[emptyAccount], {}, none⟩
   let env := a.executionEnv bank.toBank a.before
   return bpfExecute (executeInstr env) env {keys := a.keys, accounts := a.before}
     ⟨0, #[], .empty⟩ 1000 ⟨l, l.toProgram bank.features⟩ false

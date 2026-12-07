@@ -75,10 +75,13 @@ theorem commit_isProcessed_of {b next : SlotBank} (tx : Txn) {tx' : Txn} {o : Tx
 theorem commit_isProcessed {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
     (hc : b.commit tx o = .ok next) (hn : o.nonce = none) : next.isProcessed tx = true := by
   unfold commit at hc
-  split at hc <;> simp only [reduceCtorEq] at hc
-  split at hc <;> simp only [reduceCtorEq, Except.ok.injEq, hn, Option.isNone_none, ite_true] at hc
-  subst next
-  exact isProcessed_recordProcessed _ tx
+  split at hc
+  · contradiction
+  · rename_i a had
+    have nonce : a.nonce = none := by simpa [TxnOutcome.nonce, had] using hn
+    simp only [nonce, Option.isNone_none, ite_true] at hc
+    split at hc <;> cases hc
+    exact isProcessed_recordProcessed _ tx
 
 /-- Replay protection: on a bank that has processed `tx`, executing `tx`
 again is rejected unless `tx` was admitted with a durable nonce. -/

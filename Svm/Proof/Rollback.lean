@@ -22,26 +22,6 @@ theorem validateFeePayer_owner {bank : Bank} {rent : RentSysvar} {fee left : Nat
   rw [validateFeePayer_foreign bank rent fee payer foreign] at paid
   contradiction
 
-private theorem admitTxn_base_stage {bank : Bank} {tx : Txn} {a : Admitted}
-    (ok : admitTxn bank tx = .ok a) : a.base.stage = .rejected := by
-  rw [(admitTxn_facts ok).base]
-
-/-- Reaching either charged stage implies a system-owned fee payer. -/
-theorem executeAdmitted_payer_owner {bank : Bank} {tx : Txn} {a : Admitted}
-    (admitted : admitTxn bank tx = .ok a)
-    {r} (run : executeAdmitted bank tx a = .ok r) (charged : r.stage = .feesOnly ∨ r.stage = .executed) :
-    (a.before[0]?.getD emptyAccount).owner = Pubkey.systemProgram := by
-  apply Classical.byContradiction
-  intro foreign
-  have bad (fee : Nat) := validateFeePayer_foreign bank a.rent fee _ foreign
-  have base := admitTxn_base_stage admitted
-  cases a with
-  | mk rent keys writable before budget initial nonce =>
-    simp only [] at base bad
-    cases hw : tx.isWritableInMessage 0 <;>
-      cases relax : bank.features.active .relax_fee_payer_constraint && nonce.isNone <;>
-      simp [executeAdmitted, hw, bad, relax] at run <;> subst r <;> simp_all
-
 /-- The pre-execution account table and the two permitted rollback owners,
 as established by transaction admission and fee payment. -/
 structure TxnOutcome.ChargedAccounts (bank : Bank) (o : TxnOutcome) : Prop where
@@ -56,7 +36,7 @@ theorem executeTxn_charged_accounts {bank : Bank} {tx : Txn} {o : TxnOutcome} (r
   refine ⟨by rw [inc.before, inc.keys, inc.facts.before], ?_, ?_⟩
   · intro payer slot
     rw [inc.before] at slot
-    have owner := executeAdmitted_payer_owner inc.admitted inc.run (inc.stage ▸ charged)
+    have owner := validateFeePayer_owner (inc.paid charged).1
     simpa [slot] using owner
   · intro n account nonce slot
     rw [inc.nonce] at nonce
@@ -96,24 +76,23 @@ private theorem put_foreign {b : SlotBank} {program key : Pubkey} {a : Account}
 /-- The rollback writes only at the payer and nonce slots. Prove both
 slots have a different owner, then every account of the program is retained.
 This composition also covers a nonce account that pays its own fee. -/
-theorem commitAccounts_failed_program {b : SlotBank} {o : TxnOutcome} (numSignatures : Nat) (program : Pubkey)
-    (failed : o.error.isNone = false)
-    (before : o.before = o.keys.map (fun k => (b.account k).getD emptyAccount))
-    (payer : ∀ a, o.before[0]? = some a → a.owner ≠ program)
-    (nonce : ∀ n a, o.nonce = some n → o.before[n.index]? = some a → a.owner ≠ program) :
-    (b.commitAccounts numSignatures o).programAccounts program = b.programAccounts program := by
+private theorem rollback_program {b : SlotBank} (p : PaidTxn) (program : Pubkey)
+    (before : p.admitted.before = p.admitted.keys.map (fun k => (b.account k).getD emptyAccount))
+    (payer : ∀ a, p.admitted.before[0]? = some a → a.owner ≠ program)
+    (nonce : ∀ n a, p.admitted.nonce = some n → p.admitted.before[n.index]? = some a → a.owner ≠ program) :
+    (b.rollback p).programAccounts program = b.programAccounts program := by
   have write (b' : SlotBank) (unchanged : b'.programAccounts program = b.programAccounts program)
-      (i : Nat) (k : Pubkey) (old new : Account) (key : o.keys[i]? = some k)
-      (slot : o.before[i]? = some old) (foreign : old.owner ≠ program) (owner : new.owner = old.owner) :
+      (i : Nat) (k : Pubkey) (old new : Account) (key : p.admitted.keys[i]? = some k)
+      (slot : p.admitted.before[i]? = some old) (foreign : old.owner ≠ program) (owner : new.owner = old.owner) :
       (b'.put k new).programAccounts program = b.programAccounts program := by
     rw [before, Array.getElem?_map, key, Option.map_some, Option.some.injEq] at slot
     have absent := programAccounts_none (b := b) (key := k) (program := program) (slot ▸ foreign)
     exact (put_foreign (unchanged ▸ absent) (owner ▸ foreign)).trans unchanged
-  let afterNonce := match o.nonce with
+  let afterNonce := match p.admitted.nonce with
     | some n =>
-      match o.keys[n.index]?, o.before[n.index]? with
+      match p.admitted.keys[n.index]?, p.admitted.before[n.index]? with
       | some k, some a =>
-        b.put k {a with data := n.advancedData, lamports := if n.index = 0 then o.feePayerLamports else a.lamports}
+        b.put k {a with data := n.advancedData, lamports := if n.index = 0 then p.feePayerLamports else a.lamports}
       | _, _ => b
     | none => b
   have nonceStep : afterNonce.programAccounts program = b.programAccounts program := by
@@ -126,9 +105,9 @@ theorem commitAccounts_failed_program {b : SlotBank} {o : TxnOutcome} (numSignat
       · rfl
     · rfl
   have rollback :
-      (if (o.nonce.map (·.index)) = some 0 then afterNonce
-       else match o.keys[0]?, o.before[0]? with
-            | some k, some a => afterNonce.put k {a with lamports := o.feePayerLamports}
+      (if (p.admitted.nonce.map (·.index)) = some 0 then afterNonce
+       else match p.admitted.keys[0]?, p.admitted.before[0]? with
+            | some k, some a => afterNonce.put k {a with lamports := p.feePayerLamports}
             | _, _ => afterNonce).programAccounts program = b.programAccounts program := by
     split
     · exact nonceStep
@@ -136,8 +115,26 @@ theorem commitAccounts_failed_program {b : SlotBank} {o : TxnOutcome} (numSignat
       · rename_i k a hk ha
         exact write afterNonce nonceStep 0 k a _ hk ha (payer a ha) rfl
       · exact nonceStep
-  unfold commitAccounts
-  cases o.stage <;> simp only [failed, Bool.false_eq_true, ite_false] <;> first | rfl | exact rollback
+  exact rollback
+
+theorem commitAccounts_failed_program {b : SlotBank} {o : TxnOutcome} (numSignatures : Nat) (program : Pubkey)
+    (failed : o.error.isNone = false)
+    (before : o.before = o.keys.map (fun k => (b.account k).getD emptyAccount))
+    (payer : ∀ a, o.before[0]? = some a → a.owner ≠ program)
+    (nonce : ∀ n a, o.nonce = some n → o.before[n.index]? = some a → a.owner ≠ program) :
+    (b.commitAccounts numSignatures o).programAccounts program = b.programAccounts program := by
+  cases hp : o.paid? with
+  | none =>
+    cases o <;> first | rfl | contradiction | (funext key; simp [programAccounts, SlotBank.commitAccounts])
+  | some p =>
+    have had := o.admitted?_of_paid? hp
+    have hacc := b.commitAccounts_paid_failed_account numSignatures hp failed
+    have eq : (b.commitAccounts numSignatures o).programAccounts program =
+        (b.rollback p).programAccounts program := by funext key; simp [programAccounts, hacc]
+    rw [eq]
+    exact rollback_program p program (by simpa [TxnOutcome.before, TxnOutcome.keys, had] using before)
+      (by simpa [TxnOutcome.before, had] using payer)
+      (by simpa [TxnOutcome.nonce, TxnOutcome.before, had] using nonce)
 
 /-- A failed transaction preserves the entire bank view of any non-system
 program, at every address. This includes the fee payer and durable nonce,
@@ -147,11 +144,10 @@ theorem failed_txn_preserves_program (b : SlotBank) (tx : Txn) (program : Pubkey
     (b.commitAccounts tx.numSignatures o).programAccounts program = b.programAccounts program := by
   change (b.commitAccounts tx.numSignatures o).programAccounts program = _
   by_cases rejected : o.stage = .rejected
-  · simp [commitAccounts, rejected]
+  · rw [commitAccounts_rejected _ _ _ rejected]
   by_cases noop : o.stage = .noop
-  · unfold commitAccounts
-    rw [noop]
-    rfl
+  · funext key
+    simp only [programAccounts, commitAccounts_noop_account _ _ _ noop]
   have charged : o.stage = .feesOnly ∨ o.stage = .executed := by
     cases hs : o.stage <;> simp_all
   have facts := executeTxn_charged_accounts (bank := b.toBank) (tx := tx) (o := o) ran charged

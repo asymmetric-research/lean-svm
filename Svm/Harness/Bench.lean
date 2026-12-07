@@ -79,7 +79,7 @@ def run (ctx side wire : ByteArray) : IO String := do
       [s!"\"i\": {rows.size}", s!"\"sig\": {jsonStr (hexPrefix sig)}",
        s!"\"exec_ns\": {e}", s!"\"commit_ns\": {c}",
        s!"\"stage\": {jsonStr (stageName r.stage)}", s!"\"ok\": {r.error.isNone}",
-       s!"\"cu\": {r.budget.unitLimit - r.computeUnitsLeft}", s!"\"cu_limit\": {r.budget.unitLimit}",
+       s!"\"cu\": {r.unitLimit - r.computeUnitsLeft}", s!"\"cu_limit\": {r.unitLimit}",
        s!"\"accounts\": {r.keys.size}", s!"\"loaded_bytes\": {r.loadedAccountsDataSize}",
        s!"\"instrs\": {tx.instrs.size}",
        s!"\"programs\": {jsonList ((programs tx).map jsonStr)}"] ++ "}"

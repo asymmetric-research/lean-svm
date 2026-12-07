@@ -45,9 +45,9 @@ theorem put_account_ne (b : SlotBank) (key k : Pubkey) (a : Account) (h : k ≠ 
     (b.put key a).account k = b.account k := by
   simp [account_put, h]
 
-theorem foldl_commitStep_account (o : TxnOutcome) (k : Pubkey)
-    (hk : ∀ i : Nat, o.keys[i]? = some k → o.writable[i]? ≠ some true) :
-    ∀ (l : List Nat) (b : SlotBank), (l.foldl (commitStep o) b).account k = b.account k := by
+theorem foldl_commitStep_account (keys : Array Pubkey) (writable : Array Bool) (after : Array Account)
+    (k : Pubkey) (hk : ∀ i : Nat, keys[i]? = some k → writable[i]? ≠ some true) :
+    ∀ (l : List Nat) (b : SlotBank), (l.foldl (commitStep keys writable after) b).account k = b.account k := by
   intro l
   induction l with
   | nil => intro b; rfl
@@ -63,17 +63,17 @@ theorem foldl_commitStep_account (o : TxnOutcome) (k : Pubkey)
       exact hk i hkey hw
     · rfl
 
-theorem rollback_account (b : SlotBank) (o : TxnOutcome) (k : Pubkey)
-    (hpayer : o.keys[0]? ≠ some k)
-    (hnonce : ∀ n, o.nonce = some n → o.keys[n.index]? ≠ some k) :
-    (b.rollback o).account k = b.account k := by
+theorem rollback_account (b : SlotBank) (p : PaidTxn) (k : Pubkey)
+    (hpayer : p.admitted.keys[0]? ≠ some k)
+    (hnonce : ∀ n, p.admitted.nonce = some n → p.admitted.keys[n.index]? ≠ some k) :
+    (b.rollback p).account k = b.account k := by
   have nonceStep :
-      (match o.nonce with
+      (match p.admitted.nonce with
         | some n =>
-          match o.keys[n.index]?, o.before[n.index]? with
+          match p.admitted.keys[n.index]?, p.admitted.before[n.index]? with
           | some k, some a =>
             b.put k { a with data := n.advancedData
-                             lamports := if n.index = 0 then o.feePayerLamports else a.lamports }
+                             lamports := if n.index = 0 then p.feePayerLamports else a.lamports }
           | _, _ => b
         | none => b).account k = b.account k := by
     split
@@ -102,24 +102,21 @@ theorem rollback_account (b : SlotBank) (o : TxnOutcome) (k : Pubkey)
 the transaction is committed. -/
 theorem commitAccounts_account (b : SlotBank) (n : Nat) (o : TxnOutcome) (k : Pubkey)
     (hk : k ∉ o.keys) : (b.commitAccounts n o).account k = b.account k := by
-  have hne : ∀ (i : Nat) (key : Pubkey), o.keys[i]? = some key → k ≠ key := by
-    intro i key hkey heq
-    subst heq
-    exact hk (Array.mem_of_getElem? hkey)
-  unfold commitAccounts
-  split
-  · rfl
-  · rfl
-  all_goals
-    simp only []
-    split
-    · exact foldl_commitStep_account o k (fun i hi _ => hk (Array.mem_of_getElem? hi)) _ b
-    · exact rollback_account b o k (fun h0 => hne 0 k h0 rfl) (fun n _ hn => hne n.index k hn rfl)
+  have absent (i : Nat) : o.keys[i]? ≠ some k := fun hi => hk (Array.mem_of_getElem? hi)
+  cases o with
+  | rejected | noop => rfl
+  | feesOnly p _ _ => exact rollback_account b p k (absent 0) (fun n _ => absent n.index)
+  | executed r err =>
+    cases err with
+    | none =>
+      exact foldl_commitStep_account r.admitted.keys r.admitted.writable r.after k
+        (fun i hi => (absent i hi).elim) _ b
+    | some _ => exact rollback_account b r.toPaidTxn k (absent 0) (fun n _ => absent n.index)
 
 theorem commit_ok_not_rejected {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
     (hc : b.commit tx o = .ok next) : o.stage ≠ .rejected := by
   intro h
-  simp [commit, h] at hc
+  cases o <;> contradiction
 
 theorem commit_ok_accounts {b next : SlotBank} {tx : Txn} {o : TxnOutcome}
     (hc : b.commit tx o = .ok next) : next.account = (b.commitAccounts tx.numSignatures o).account := by

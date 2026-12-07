@@ -102,7 +102,7 @@ theorem Successful.commit_writable (success : a.Successful b.toBank tx o) (admit
     (ok : o.error = none) {i : Nat} {key : Pubkey} {post : Account}
     (slot : a.keys[i]? = some key) (write : a.writable[i]? = some true) (after : o.after[i]? = some post) :
     (b.commitAccounts tx.numSignatures o).account key = post.stored? := by
-  have bound := b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted)
+  have bound := b.commit_success_at tx o ok (success.keys ▸ admitted_keys_nodup admitted)
     (success.keys ▸ slot)
   simpa only [TxnOutcome.storedAt, success.writable, write, after] using bound
 
@@ -113,7 +113,7 @@ theorem Successful.commit_unchanged (success : a.Successful b.toBank tx o) (admi
     {i : Nat} {key program : Pubkey} (nonSystem : program ≠ Pubkey.systemProgram) (slot : a.keys[i]? = some key)
     (unchanged : o.after[i]? = ((a.instructionContext tx o.feePayerLamports).bpfTopLevel instr index).accounts[i]?) :
     (b.commitAccounts tx.numSignatures o).programAccounts program key = b.programAccounts program key := by
-  have stored := b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted)
+  have stored := b.commit_success_at tx o ok (success.keys ▸ admitted_keys_nodup admitted)
     (success.keys ▸ slot)
   rw [SlotBank.programAccounts_eq, stored, TxnOutcome.storedAt, success.writable]
   by_cases write : a.writable[i]? = some true

@@ -55,7 +55,9 @@ def checkCase (v : Array Nat) : Bool := Id.run do
   let tx : Txn :=
     { version := .legacy, numSignatures := 0, numReadonlySigned := 0, numReadonlyUnsigned := 0
       staticKeys := #[], recentBlockhash := ByteArray.empty, instrs := #[] }
-  let outcome : TxnOutcome := { stage := .executed, budget := { unitLimit := 1 } }
+  let admitted : Admitted := { rent := bank.rent, keys := #[], writable := #[], before := #[]
+                               budget := {unitLimit := 1}, nonce := none }
+  let outcome := TxnOutcome.executed ⟨⟨admitted, 0, 0⟩, 0, #[], 0, {}⟩ none
   for over in [:2] do
     let result := ({ bank with cost := { blockCost := blockLimit - 1 + over } }).commit tx outcome
     match result with

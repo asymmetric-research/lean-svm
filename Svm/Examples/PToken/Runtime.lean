@@ -21,10 +21,7 @@ theorem failed_commit_preserves_account (b : SlotBank) (n : Nat) (o : TxnOutcome
     (herr : o.error.isNone = false)
     (hfee : o.keys[0]? ≠ some k)
     (hnonce : ∀ nonce, o.nonce = some nonce → o.keys[nonce.index]? ≠ some k) :
-    (b.commitAccounts n o).account k = b.account k := by
-  rw [SlotBank.commitAccounts_account_cases]
-  split
-  · rfl
-  · simpa [herr] using b.rollback_account o k hfee hnonce
+    (b.commitAccounts n o).account k = b.account k :=
+  b.commitAccounts_failed_untouched n o k herr hfee hnonce
 
 end Svm.Examples.PToken

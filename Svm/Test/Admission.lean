@@ -20,7 +20,8 @@ private def checkNonceVersions : IO Unit := do
   let b := { bank with blockhashQueue := #[(recent, 5000)] }
   let account (version : Nat) : Account :=
     { emptyAccount with lamports := 1, data := (System.NonceState.encode ⟨version, some (authority, old, 7)⟩).push 99 }
-  let keys := #[authority, Pubkey.stakeProgram, Pubkey.systemProgram]
+  let nonceKey : Pubkey := ⟨⟨Array.replicate 32 19⟩, rfl⟩
+  let keys := #[authority, nonceKey, Pubkey.systemProgram]
   let tx := { request .empty false with
     staticKeys := keys, recentBlockhash := old
     instrs := #[⟨2, #[1, 0], System.Instruction.advanceNonceAccount.encode⟩] }
@@ -29,6 +30,18 @@ private def checkNonceVersions : IO Unit := do
   let some n := use 1 | throw (IO.userError "current nonce with trailing bytes rejected")
   let expected := System.NonceState.encode ⟨1, some (authority, System.durableNonce recent, 5000)⟩
   unless n.index == 1 && n.advancedData == expected.push 99 do throw (IO.userError "incorrect advanced nonce")
+
+  -- With the same missing payer, only the recent-blockhash path can be a no-op.
+  let relaxed := { b with features := .ofList [.relax_fee_payer_constraint]
+                          account := fun k => if k == nonceKey then some (account 1) else none }
+  let ordinary := { tx with recentBlockhash := recent }
+  let .ok (.noop _ .invalidAccountForFee) := executeTxn relaxed ordinary
+    | throw (IO.userError "missing payer on recent blockhash did not produce a no-op")
+  let seen := { relaxed with alreadyProcessed := fun _ => true }
+  let .ok (.rejected .alreadyProcessed) := executeTxn seen ordinary
+    | throw (IO.userError "duplicate transaction passed the status cache")
+  let .ok (.rejected .invalidAccountForFee) := executeTxn seen tx
+    | throw (IO.userError "durable nonce with missing payer must reach the fee check and reject")
 
 private def checkLoadMeter : IO Unit := do
   let key (i : UInt8) : Pubkey := ⟨⟨Array.replicate 32 i⟩, rfl⟩
@@ -46,12 +59,12 @@ private def checkLoadMeter : IO Unit := do
       version := .v1, staticKeys := keys, instrs := #[⟨4, #[], data⟩, ⟨4, #[], .empty⟩]
       v1.loadedAccountsDataSizeLimit := some limit }
   -- Payer (64), two programs (100 each), one shared absent ProgramData (109).
-  let .ok { stage := .feesOnly, loadedAccountsDataSize := 373, error := some .programAccountNotFound, .. } :=
+  let .ok (.feesOnly _ 373 .programAccountNotFound) :=
     load .empty 373 | throw (IO.userError "shared ProgramData charge or exact limit")
-  let .ok { stage := .feesOnly, loadedAccountsDataSize := 372, error := some .maxLoadedAccountsDataSizeExceeded, .. } :=
+  let .ok (.feesOnly _ 372 .maxLoadedAccountsDataSizeExceeded) :=
     load .empty 372 | throw (IO.userError "program check ran before the meter")
   -- Offset overflow at the sysvar occurs before the second program's 100 bytes.
-  let .ok { stage := .feesOnly, loadedAccountsDataSize := 273, error := some .maxLoadedAccountsDataSizeExceeded, .. } :=
+  let .ok (.feesOnly _ 273 .maxLoadedAccountsDataSizeExceeded) :=
     load (Bytes.zeros 65536) 373 | throw (IO.userError "lost partial size at instructions sysvar")
 
 def run : IO Unit := do
@@ -60,11 +73,11 @@ def run : IO Unit := do
   -- The same duplicate key competes with an error on either side of account checks.
   let truncated : ByteArray := ⟨#[1]⟩             -- RequestHeapFrame without its u32
   let badSize : ByteArray := ⟨#[1, 0, 4, 0, 0]⟩  -- well-formed request for only 1 KiB
-  let .error { stage := .rejected, error := some (.instructionError 0 .invalidInstructionData), .. } :=
+  let .error (.instructionError 0 .invalidInstructionData) :=
       admitTxn bank (request truncated true) | throw (IO.userError "malformed instruction must beat duplicate key")
-  let .error { stage := .rejected, error := some .accountLoadedTwice, .. } :=
+  let .error .accountLoadedTwice :=
       admitTxn bank (request badSize true) | throw (IO.userError "duplicate key must beat invalid heap size")
-  let .error { stage := .rejected, error := some (.instructionError 0 .invalidInstructionData), .. } :=
+  let .error (.instructionError 0 .invalidInstructionData) :=
       admitTxn bank (request badSize false) | throw (IO.userError "invalid heap size must beat stale blockhash")
 
 end Svm.Test.Admission

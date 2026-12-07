@@ -6,9 +6,8 @@ import Svm.Proof.Lib.Array
 
 `admitTxn_facts`: when `admitTxn` admits a transaction, the result has the
 transaction's keys without duplicates, the bank's accounts under them, the
-writability after demotion, the nonce found by the age check, and a base
-outcome that records them.  Proofs about a transaction start from these
-facts, by name (`(admitTxn_facts ha).nodup`, ...).
+writability after demotion and the nonce found by the age check. Proofs
+about a transaction start from these facts, by name (`(admitTxn_facts ha).nodup`, ...).
 -/
 
 namespace Svm
@@ -27,9 +26,6 @@ structure Admitted.Facts (bank : Bank) (tx : Txn) (a : Admitted) : Prop where
   writable : a.writable = (Array.range a.keys.size).map (tx.isWritable a.keys)
   /-- The nonce is what the age check found; `none` for a recent blockhash. -/
   age : checkAge bank tx a.keys a.writable a.before = .ok a.nonce
-  /-- The outcome so far: rejected, with the keys, accounts and budget. -/
-  base : a.base = { stage := .rejected, keys := a.keys, writable := a.writable, before := a.before
-                    budget := a.budget, computeUnitsLeft := a.budget.unitLimit }
 
 private theorem admissionKeys_facts {bank : Bank} {tx : Txn} {keys : Array Pubkey}
     (h : tx.admissionKeys bank = .ok keys) :
@@ -45,8 +41,8 @@ private theorem admissionKeys_facts {bank : Bank} {tx : Txn} {keys : Array Pubke
   cases h
   exact ⟨⟨lookedUp, rfl⟩, Nat.le_of_not_gt (by assumption), nodup_of_no_later_dup hdup⟩
 
-private theorem passedCheck {step : Except ε α} {reject : ε → ε'} {next : α → Except ε' β} {y : β}
-    (h : (step.mapError reject >>= next) = .ok y) : ∃ x, step = .ok x ∧ next x = .ok y := by
+private theorem passedCheck {step : Except ε α} {next : α → Except ε β} {y : β}
+    (h : (step >>= next) = .ok y) : ∃ x, step = .ok x ∧ next x = .ok y := by
   cases step with
   | error e => contradiction
   | ok x => exact ⟨x, rfl, h⟩
@@ -63,7 +59,7 @@ theorem admitTxn_facts {bank : Bank} {tx : Txn} {a : Admitted} (h : admitTxn ban
   obtain ⟨nonce, hage, h⟩ := passedCheck h
   cases h
   obtain ⟨layout, size, nodup⟩ := admissionKeys_facts hk
-  exact ⟨layout, size, nodup, rfl, rfl, hage, rfl⟩
+  exact ⟨layout, size, nodup, rfl, rfl, hage⟩
 
 namespace Admitted.Facts
 variable {bank : Bank} {tx : Txn} {a : Admitted}

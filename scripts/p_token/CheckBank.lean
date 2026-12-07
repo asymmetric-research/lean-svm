@@ -36,7 +36,7 @@ private def check (bank : SlotBank) (amounts : Array Nat) (error : Option TxnErr
   unless outcome.stage == .executed && decide (outcome.error = error) do
     throw (IO.userError s!"bank transfer {amounts}, stage {repr outcome.stage}, error {repr outcome.error}")
   if let some used := vmUnits then
-    unless outcome.computeUnitsLeft + used == outcome.budget.unitLimit do
+    unless outcome.computeUnitsLeft + used == outcome.unitLimit do
       throw (IO.userError s!"incorrect compute charge for {amounts}")
   let post ← IO.ofExcept ((bank.commit tx outcome).mapError reprStr)
   let tokens := post.programAccounts tokenId
@@ -95,7 +95,7 @@ private def checkBatch (bank : SlotBank) (lateFailure : Bool) : IO Unit := do
   let expected := if lateFailure then some (.instructionError 5 (.custom 1)) else none
   unless decide (out.error = expected) do
     throw (IO.userError s!"unexpected batch outcome {repr out.error}")
-  unless lateFailure || out.computeUnitsLeft + 447 == out.budget.unitLimit do
+  unless lateFailure || out.computeUnitsLeft + 447 == out.unitLimit do
     throw (IO.userError "incorrect batch compute charge")
   let balances := if lateFailure then (10, 0, 0) else (6, 2, 2)
   unless accountEq (post.get (key 1)) (account (tokenData balances.1)) &&

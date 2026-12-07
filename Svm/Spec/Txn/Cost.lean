@@ -86,11 +86,11 @@ components for simple votes too. There is no separate vote CU ceiling. -/
 def txnCost (features : FeatureSet) (tx : Txn) (o : TxnOutcome) : TxnCost :=
   let dataBytes := sat32 (tx.instrs.foldl (· + ·.data.size) 0) / instrDataBytesPerUnit
   -- A transaction without effect is charged everything it asked for.
-  let execution := match o.stage with
-    | .executed => sat32 o.budget.unitLimit - sat32 o.computeUnitsLeft
-    | .noop => sat32 o.budget.unitLimit
-    | _ => 0
-  let loaded := if o.stage = .noop then o.budget.loadedAccountsDataSizeLimit else o.loadedAccountsDataSize
+  let execution := match o with
+    | .executed r _ => sat32 r.admitted.budget.unitLimit - sat32 r.cuLeft
+    | .noop a _ => sat32 a.budget.unitLimit
+    | .feesOnly .. | .rejected .. => 0
+  let loaded := o.loadedAccountsDataSize
   let loadedCost :=
     sat32 ((sat32 (sat32 loaded + accountDataCostPageSize) - 1) / accountDataCostPageSize * accountDataPageCost)
   { units := sat32 (sat32 (sat32 (sat32 (tx.signatureCost + sat32 (costPerWriteLock * tx.numWritableInMessage))

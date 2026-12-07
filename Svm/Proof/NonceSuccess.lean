@@ -46,15 +46,6 @@ for the native loader's key.
 
 namespace Svm
 
-/-- A successful admitted outcome requires a completed instruction loop. -/
-theorem executeAdmitted_no_instr_error {bank : Bank} {tx : Txn} {a : Admitted} {o : TxnOutcome}
-    (run : executeAdmitted bank tx a = .ok o) (ok : o.error = none) :
-    (a.execution bank tx o.feePayerLamports).status = .ok () := by
-  unfold executeAdmitted at run
-  simp only [] at run
-  repeat' split at run
-  all_goals cases run <;> first | contradiction | assumption
-
 theorem executeTxn_no_instr_error {bank : Bank} {tx : Txn} {a : Admitted} {o : TxnOutcome}
     (ha : admitTxn bank tx = .ok a) (run : executeTxn bank tx = .ok o) (ok : o.error = none) :
     (a.execution bank tx o.feePayerLamports).status = .ok () := by
@@ -163,7 +154,7 @@ theorem nonce_txn_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo)
     rw [runInstructions_size]
     simp [Admitted.instructionContext, fa.before]
   -- What commit stored for it: what execution returned, since it is writable.
-  have hat := commit_success_at b tx o suc.executed herr (suc.keys ▸ admitted_keys_nodup ha)
+  have hat := commit_success_at b tx o herr (suc.keys ▸ admitted_keys_nodup ha)
     (show o.keys[n.index]? = some key by rw [suc.keys]; exact hk)
   have haft : o.after[n.index]? = some o.after[n.index]! := by
     have : n.index < o.after.size := by rw [hsz]; exact hidxlt
@@ -217,21 +208,6 @@ theorem checkAge_some_not_recent {bank : Bank} {tx : Txn} {keys : Array Pubkey} 
   · rename_i hc
     simpa using hc
 
-/-- A transaction admitted on a nonce is never included without effect and
-without fee. -/
-theorem executeAdmitted_noop_nonce {bank : Bank} {tx : Txn} {a : Admitted}
-    (hbase : a.base.stage = .rejected) {o} (run : executeAdmitted bank tx a = .ok o) (h : o.stage = .noop) :
-    a.nonce = none := by
-  unfold executeAdmitted at run
-  simp only [] at run
-  repeat' split at run
-  all_goals cases run
-  all_goals first
-    | (simp [hbase] at h; done)
-    | (rename_i hc
-       simp only [Bool.and_eq_true] at hc
-       exact Option.isNone_iff_eq_none.mp hc.2)
-
 namespace SlotBank
 
 /-- **An included transaction spends its durable nonce.**  Whether it
@@ -255,9 +231,7 @@ theorem nonce_spent (b : SlotBank) (tx : Txn) (a : Admitted) (n : NonceInfo) (ke
     apply failed_nonce_txn_spent b tx a n key _ ran ha hn hkey hsize
     · cases hst : o.stage with
       | rejected => exact absurd hst hs
-      | noop =>
-        have := executeAdmitted_noop_nonce (by rw [inc.facts.base]) inc.run (inc.stage ▸ hst)
-        rw [hn] at this; cases this
+      | noop => exact absurd (inc.noop_nonce hst) (by simp [hn])
       | feesOnly => exact Or.inl rfl
       | executed => exact Or.inr rfl
     · cases he : o.error with
@@ -278,7 +252,7 @@ theorem nonce_txn_rejected_after (b : SlotBank) (tx : Txn) (a : Admitted) (n : N
     (hsize : (System.durableNonce (b.blockhashQueue.back?.getD (ByteArray.empty, 0)).1).size = 32) :
     ∃ r, executeTxn next.toBank tx = .ok r ∧ r.stage = .rejected := by
   cases had : admitTxn next.toBank tx with
-  | error e => exact ⟨{e with stage := .rejected}, by simp [executeTxn, had], rfl⟩
+  | error e => exact ⟨.rejected e, by simp [executeTxn, had], rfl⟩
   | ok a' =>
     exfalso
     have hspent := nonce_spent b tx a n key ha hn hkey ran hc hnat hsys hq hsize

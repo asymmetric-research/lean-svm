@@ -33,15 +33,16 @@ structure Run where
 model included it, and the conditions `commit_conserves` assumes
 (`Svm/Proof/Conservation.lean`). -/
 def outcomeTrace (i : Nat) (r : TxnOutcome) : Array String := Id.run do
-  if r.stage = .rejected then return #[s!"txn {i}: rejected by the model"]
+  if let .rejected _ := r then return #[s!"txn {i}: rejected by the model"]
   let mut tr := #[]
   if r.signatureFee + r.priorityFee > 2 ^ 64 - 1 then
     tr := tr.push s!"txn {i}: fee does not fit in 64 bits"
-  if r.stage = .executed && r.error.isNone then
-    if !r.writable.getD 0 false then
+  if let .executed r none := r then
+    let a := r.admitted
+    if !a.writable.getD 0 false then
       tr := tr.push s!"txn {i}: succeeded with a fee payer that is not writable"
-    if r.after.size ≠ r.keys.size then
-      tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {r.keys.size} keys"
+    if r.after.size ≠ a.keys.size then
+      tr := tr.push s!"txn {i}: execution returned {r.after.size} accounts for {a.keys.size} keys"
   return tr
 
 /-- Which accounts address lookup tables see during step-by-step execution. -/

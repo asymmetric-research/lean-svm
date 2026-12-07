@@ -32,13 +32,13 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
       (runInstructions env tx a.writable t0 cu 0 fuel).txn.accounts[i]? = some new ∧
       (b.commitAccounts tx.numSignatures o).get k = if new.lamports = 0 then emptyAccount else new := by
   by_cases hs : o.stage = .rejected
-  · left; simp [commitAccounts, hs]
+  · left; rw [commitAccounts_rejected b _ o hs]
   by_cases herr : o.error = none
   · -- Succeeded: the account is what execution left, if it is writable.
     obtain ⟨a', ha', suc⟩ := executeTxn_success ran herr
     rw [ha] at ha'
     cases ha'
-    have hat := commit_success_at b tx _ suc.executed herr (suc.keys ▸ admitted_keys_nodup ha)
+    have hat := commit_success_at b tx _ herr (suc.keys ▸ admitted_keys_nodup ha)
       (show o.keys[i]? = some k by rw [suc.keys]; exact hk)
     unfold TxnOutcome.storedAt at hat
     cases haft : o.after[i]? with
@@ -69,16 +69,12 @@ theorem commit_get_cases (b : SlotBank) (tx : Txn) (a : Admitted)
     left
     have fa := admitTxn_facts ha
     have inc := executeTxn_included ha ran hs
-    rcases inc.ending with ⟨hnoop, _, _, _⟩ | ⟨l, _, ⟨_, herr'⟩ | ⟨_, herr', _, _⟩⟩
-    · rw [commitAccounts_noop_account b _ o hnoop]
-    · -- The account is at position `i` only: not the fee payer's, not the nonce's.
-      apply commit_failed_untouched b tx o k herr'
-      · rw [inc.keys]
-        exact fun h0 => hi (getElem?_inj_of_nodup fa.nodup hk h0)
-      · intro n hn
-        rw [inc.keys]
-        exact fun hnk => hnonce n (inc.nonce ▸ hn) (getElem?_inj_of_nodup fa.nodup hnk hk)
-    · exact absurd herr' herr
+    apply commit_failed_untouched b tx o k (by cases h : o.error <;> simp_all)
+    · rw [inc.keys]
+      exact fun h0 => hi (getElem?_inj_of_nodup fa.nodup hk h0)
+    · intro n hn
+      rw [inc.keys]
+      exact fun hnk => hnonce n (inc.nonce ▸ hn) (getElem?_inj_of_nodup fa.nodup hnk hk)
 
 /-- **A transaction cannot touch the accounts of a program it does not
 name.**  Execute and commit any transaction, whatever its programs do: an

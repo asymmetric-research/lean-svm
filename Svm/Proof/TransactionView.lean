@@ -125,7 +125,7 @@ theorem Successful.commitView (success : a.Successful b.toBank tx o) (admitted :
   by_cases listed : key ∈ a.keys
   · obtain ⟨i, slot⟩ := Array.mem_iff_getElem?.mp listed
     have unique := admitted_keys_nodup admitted
-    have stored := b.commit_success_at tx o success.executed ok (success.keys ▸ unique) (success.keys ▸ slot)
+    have stored := b.commit_success_at tx o ok (success.keys ▸ unique) (success.keys ▸ slot)
     rw [programView_at unique slot, SlotBank.programAccounts_eq, stored]
     simp only [TxnOutcome.storedAt, success.writable]
     cases hw : a.writable[i]? with

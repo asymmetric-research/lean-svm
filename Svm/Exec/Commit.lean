@@ -78,20 +78,23 @@ theorem putAllPar_eq (b : SlotBank) (ws : List (Pubkey × Account)) : putAllPar 
   · rfl
 
 /-- What `commitStep` stores for account `i`, if anything. -/
-def writeAt (o : TxnOutcome) (i : Nat) : Option (Pubkey × Account) :=
-  match o.keys[i]?, o.after[i]?, o.writable[i]? with
+def writeAt (keys : Array Pubkey) (writable : Array Bool) (after : Array Account)
+    (i : Nat) : Option (Pubkey × Account) :=
+  match keys[i]?, after[i]?, writable[i]? with
   | some k, some a, some true => some (k, a)
   | _, _, _ => none
 
-/-- The writes of a successful transaction: its writable accounts, in order. -/
-def writes (o : TxnOutcome) : List (Pubkey × Account) := (List.range o.keys.size).filterMap (writeAt o)
+/-- The writes of a successful transaction, in account order. -/
+def writes (keys : Array Pubkey) (writable : Array Bool) (after : Array Account) : List (Pubkey × Account) :=
+  (List.range keys.size).filterMap (writeAt keys writable after)
 
-private theorem commitStep_eq (o : TxnOutcome) (b : SlotBank) (i : Nat) :
-    commitStep o b i = match writeAt o i with | some w => b.put w.1 w.2 | none => b := by
+private theorem commitStep_eq (keys : Array Pubkey) (writable : Array Bool) (after : Array Account)
+    (b : SlotBank) (i : Nat) :
+    commitStep keys writable after b i = match writeAt keys writable after i with | some w => b.put w.1 w.2 | none => b := by
   unfold commitStep writeAt
-  generalize o.keys[i]? = k
-  generalize o.after[i]? = a
-  generalize o.writable[i]? = w
+  generalize keys[i]? = k
+  generalize after[i]? = a
+  generalize writable[i]? = w
   rcases k with _ | k <;> rcases a with _ | a <;> rcases w with _ | _ | _ <;> rfl
 
 private theorem foldl_filterMap {f : α → Option β} {g : γ → β → γ} :
@@ -100,13 +103,13 @@ private theorem foldl_filterMap {f : α → Option β} {g : γ → β → γ} :
   | [], _ => rfl
   | x :: l, c => by cases h : f x <;> simp [h, foldl_filterMap l]
 
-theorem foldl_commitStep (o : TxnOutcome) (b : SlotBank) :
-    (List.range o.keys.size).foldl (commitStep o) b = putAllPar b (writes o) := by
+theorem foldl_commitStep (keys : Array Pubkey) (writable : Array Bool) (after : Array Account) (b : SlotBank) :
+    (List.range keys.size).foldl (commitStep keys writable after) b = putAllPar b (writes keys writable after) := by
   rw [putAllPar_eq, putAll, writes, foldl_filterMap]
   congr 1
   funext c i
   rw [commitStep_eq]
-  cases writeAt o i <;> rfl
+  cases writeAt keys writable after i <;> rfl
 
 private def commitAccountsRef : Refinement @SlotBank.commitAccounts :=
   ⟨_, by delta SlotBank.commitAccounts; simp only [foldl_commitStep]; rfl⟩

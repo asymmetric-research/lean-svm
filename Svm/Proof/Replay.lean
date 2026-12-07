@@ -67,13 +67,13 @@ theorem no_replay_in_block (b : SlotBank) (tx : Txn) (o : TxnOutcome) (later : L
   rw [commit_blockhashQueue hc] at hq
   -- So it is rejected, since it cannot be admitted on a nonce.
   cases had : admitTxn last.toBank tx with
-  | error e => exact ⟨{e with stage := .rejected}, by simp [executeTxn, had], rfl⟩
+  | error e => exact ⟨.rejected e, by simp [executeTxn, had], rfl⟩
   | ok a' =>
     have hage' := (admitTxn_facts had).age
     have recent := (checkAge_none (bank := last.toBank) (tx := tx) (keys := a'.keys)
       (writable := a'.writable) (accounts := a'.before)).mpr (by change recentIn last.blockhashQueue tx = true; rwa [hq])
     have hn' := Except.ok.inj (hage'.symm.trans recent)
-    exact ⟨{a'.base with stage := .rejected, error := some .alreadyProcessed}, by simp [executeTxn, had, hn', show last.toBank.alreadyProcessed tx = true from hkept], rfl⟩
+    exact ⟨.rejected .alreadyProcessed, by simp [executeTxn, had, hn', show last.toBank.alreadyProcessed tx = true from hkept], rfl⟩
 
 /-! ## Across blocks -/
 

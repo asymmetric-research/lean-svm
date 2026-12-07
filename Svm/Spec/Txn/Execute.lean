@@ -93,26 +93,6 @@ structure NonceInfo where
   index : Nat
   advancedData : ByteArray
 
-structure TxnOutcome where
-  stage : TxnStage
-  error : Option TxnError := none
-  /-- All accounts of the transaction and which of them it may write. -/
-  keys : Array Pubkey := #[]
-  writable : Array Bool := #[]
-  /-- Account states before the transaction (missing accounts are empty). -/
-  before : Array Account := #[]
-  /-- Account states after execution (`executed` only). -/
-  after : Array Account := #[]
-  budget : ComputeBudget := {}
-  computeUnitsLeft : Nat := 0
-  signatureFee : Nat := 0
-  priorityFee : Nat := 0
-  loadedAccountsDataSize : Nat := 0
-  /-- Fee payer balance after paying the fee. -/
-  feePayerLamports : Nat := 0
-  nonce : Option NonceInfo := none
-  returnData : ReturnData := {}
-
 /-- An account that does not exist. -/
 def emptyAccount : Account :=
   { lamports := 0, data := ByteArray.empty, owner := Pubkey.systemProgram, executable := false }
@@ -335,10 +315,85 @@ structure Admitted where
   writable : Array Bool
   before : Array Account
   budget : ComputeBudget
-  /-- The outcome so far: rejected, with the accounts and the budget. -/
-  base : TxnOutcome
   /-- The durable nonce the transaction uses, if it uses one. -/
   nonce : Option NonceInfo
+
+/-- Admission and the result of charging the fee payer. The priority fee
+comes from the admitted budget. -/
+structure PaidTxn where
+  admitted : Admitted
+  signatureFee : Nat
+  feePayerLamports : Nat
+
+/-- Admission, fee payment and the result of running the instruction loop. -/
+structure ExecutedTxn extends PaidTxn where
+  loadedDataSize : Nat
+  after : Array Account
+  cuLeft : Nat
+  returnData : ReturnData
+
+/-- Where transaction processing stopped, carrying the state reached there.
+An executed failure retains its instruction effects for observation. -/
+inductive TxnOutcome where
+  | rejected (err : TxnError)
+  | noop (admitted : Admitted) (err : TxnError)
+  | feesOnly (paid : PaidTxn) (loadedDataSize : Nat) (err : TxnError)
+  | executed (run : ExecutedTxn) (err : Option TxnError)
+
+namespace TxnOutcome
+
+def stage : TxnOutcome → TxnStage
+  | .rejected .. => .rejected
+  | .noop .. => .noop
+  | .feesOnly .. => .feesOnly
+  | .executed .. => .executed
+
+def error : TxnOutcome → Option TxnError
+  | .rejected e | .noop _ e | .feesOnly _ _ e => some e
+  | .executed _ err => err
+
+def admitted? : TxnOutcome → Option Admitted
+  | .rejected .. => none
+  | .noop a .. => some a
+  | .feesOnly p .. => some p.admitted
+  | .executed r .. => some r.admitted
+
+def paid? : TxnOutcome → Option PaidTxn
+  | .rejected .. | .noop .. => none
+  | .feesOnly p .. => some p
+  | .executed r .. => some r.toPaidTxn
+
+/-- Accounts named by an included transaction, in message order. -/
+def keys (o : TxnOutcome) : Array Pubkey := (o.admitted?.map Admitted.keys).getD #[]
+def writable (o : TxnOutcome) : Array Bool := (o.admitted?.map Admitted.writable).getD #[]
+def before (o : TxnOutcome) : Array Account := (o.admitted?.map Admitted.before).getD #[]
+def nonce (o : TxnOutcome) : Option NonceInfo := o.admitted?.bind Admitted.nonce
+
+def signatureFee (o : TxnOutcome) : Nat := (o.paid?.map PaidTxn.signatureFee).getD 0
+def priorityFee (o : TxnOutcome) : Nat := (o.paid?.map (·.admitted.budget.priorityFee)).getD 0
+def feePayerLamports (o : TxnOutcome) : Nat := (o.paid?.map PaidTxn.feePayerLamports).getD 0
+
+/-- Scratch account states exposed by execution, including a failed run. -/
+def after : TxnOutcome → Array Account
+  | .executed r _ => r.after
+  | _ => #[]
+
+def unitLimit (o : TxnOutcome) : Nat := (o.admitted?.map (·.budget.unitLimit)).getD 0
+
+/-- A no-op consumes its whole compute limit (`0` left); a fees-only load
+failure consumes none (`unitLimit` left). -/
+def computeUnitsLeft : TxnOutcome → Nat
+  | .executed r _ => r.cuLeft
+  | .feesOnly p .. => p.admitted.budget.unitLimit
+  | .noop .. | .rejected .. => 0
+
+def loadedAccountsDataSize : TxnOutcome → Nat
+  | .rejected .. => 0
+  | .noop a .. => a.budget.loadedAccountsDataSizeLimit
+  | .feesOnly _ size _ => size
+  | .executed r _ => r.loadedDataSize
+
+end TxnOutcome
 
 /-- Resolve lookup tables against the parent, then check the lock limit and
 uniqueness on the complete key list, including the static keys. -/
@@ -353,20 +408,17 @@ def Txn.admissionKeys (tx : Txn) (bank : Bank) : Except TxnError (Array Pubkey) 
   else return keys
 
 /-- Read the budget request before checking accounts, but resolve its limits
-afterwards. Only an age rejection records the checked accounts and budget. -/
-def admitTxn (bank : Bank) (tx : Txn) : Except TxnOutcome Admitted := do
-  let rejected (e : TxnError) : TxnOutcome := { stage := .rejected, error := some e }
-  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then throw (rejected .unsupportedVersion)
-  let pending ← tx.readBudget.mapError rejected
-  let some rent := bank.sysvars.rent | throw (rejected .accountNotFound)
-  let keys ← (tx.admissionKeys bank).mapError rejected
-  let budget ← (pending.resolve tx).mapError rejected
+afterwards. Admission ends with the age check. -/
+def admitTxn (bank : Bank) (tx : Txn) : Except TxnError Admitted := do
+  if tx.version = .v1 && !bank.features.active .enable_tx_v1 then throw .unsupportedVersion
+  let pending ← tx.readBudget
+  let some rent := bank.sysvars.rent | throw .accountNotFound
+  let keys ← tx.admissionKeys bank
+  let budget ← pending.resolve tx
   let writable := (Array.range keys.size).map (tx.isWritable keys)
   let before := keys.map fun k => (bank.account k).getD emptyAccount
-  let base : TxnOutcome :=
-    { stage := .rejected, keys, writable, before, budget, computeUnitsLeft := budget.unitLimit }
-  let nonce ← (checkAge bank tx keys writable before).mapError fun e => { base with error := some e }
-  return { rent, keys, writable, before, budget, base, nonce }
+  let nonce ← checkAge bank tx keys writable before
+  return { rent, keys, writable, before, budget, nonce }
 
 /-- Transaction accounts at the start of instruction execution, after paying
 the fee and materializing the instructions sysvar. -/
@@ -397,7 +449,6 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
   let writable := a.writable
   let before := a.before
   let budget := a.budget
-  let base := a.base
   let nonce := a.nonce
   -- Fee payer.
   let signatureFee := tx.signatureFee
@@ -409,11 +460,10 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
     -- SIMD-0290: an invalid payer on the blockhash path can yield an
     -- included no-op; durable nonce transactions still reject.
     if bank.features.active .relax_fee_payer_constraint && nonce.isNone then
-      .ok { base with stage := .noop, error := some e, computeUnitsLeft := 0
-                      loadedAccountsDataSize := budget.loadedAccountsDataSizeLimit }
-    else .ok { base with error := some e }
+      .ok (.noop a e)
+    else .ok (.rejected e)
   | .ok feePayerLamports =>
-    let paid : TxnOutcome := { base with signatureFee, priorityFee, feePayerLamports, nonce }
+    let paid : PaidTxn := { admitted := a, signatureFee, feePayerLamports }
     -- Loading.
     let start := a.instructionContext tx feePayerLamports
     let load := loadAccounts bank tx keys start.accounts budget.loadedAccountsDataSizeLimit
@@ -427,34 +477,30 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
         else feePayer.data.size + (match nonce with
           | some n => if n.index ≠ 0 then (before[n.index]?.map (·.data.size)).getD 0 else 0
           | none => 0)
-      .ok { paid with stage := .feesOnly, error := some e, loadedAccountsDataSize := size }
+      .ok (.feesOnly paid size e)
     | .ok _ =>
       -- Execution.
       let env := a.executionEnv bank start.accounts
       let res := runInstructions env tx writable start budget.unitLimit 0 tx.instrs.size
-      let ran : TxnOutcome :=
-        { paid with stage := .executed, after := res.txn.accounts, computeUnitsLeft := res.cuLeft
-                    loadedAccountsDataSize := load.1, returnData := res.txn.returnData }
+      let ran : ExecutedTxn :=
+        { paid with loadedDataSize := load.1, after := res.txn.accounts
+                    cuLeft := res.cuLeft, returnData := res.txn.returnData }
       match res.status with
       | .gap g => .error g
-      | .error (i, e) => .ok { ran with error := some (.instructionError i e) }
+      | .error (i, e) => .ok (.executed ran (some (.instructionError i e)))
       | .ok () =>
         match checkAfter bank rent keys writable before res.txn.accounts feePayerLamports with
-        | .error e => .ok { ran with error := some e }
-        | .ok () => .ok ran
+        | .error e => .ok (.executed ran (some e))
+        | .ok () => .ok (.executed ran none)
 
 /-- Firedancer `fd_runtime_prepare_and_execute_txn`. -/
 def executeTxn (bank : Bank) (tx : Txn) : Except Gap TxnOutcome :=
   match admitTxn bank tx with
-  | .error o => .ok { o with stage := .rejected }
+  | .error e => .ok (.rejected e)
   | .ok a =>
     -- Status cache (Firedancer `fd_executor_check_status_cache`).
     if a.nonce.isNone && bank.alreadyProcessed tx then
-      .ok { a.base with stage := .rejected, error := some .alreadyProcessed }
-    else do
-      -- The outcome is about the accounts admission established, and
-      -- carries the nonce found there unless the transaction is rejected.
-      let o ← executeAdmitted bank tx a
-      return { o with keys := a.keys, before := a.before, nonce := if o.stage = .rejected then none else a.nonce }
+      .ok (.rejected .alreadyProcessed)
+    else executeAdmitted bank tx a
 
 end Svm

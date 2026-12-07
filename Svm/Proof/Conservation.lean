@@ -146,30 +146,28 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     (ha : admitTxn b.toBank tx = .ok a) (ho : executeTxn b.toBank tx = .ok o)
     {next : SlotBank} (hc : b.commit tx o = .ok next)
     (hfee : tx.signatureFee + a.budget.priorityFee ≤ 2 ^ 64 - 1)
-    (hpayer : o.stage = .executed → o.error = none → a.writable.getD 0 false = true) :
+    (hpayer : o.error = none → a.writable.getD 0 false = true) :
     next.lamportsAt a.keys + (o.signatureFee + o.priorityFee) = b.lamportsAt a.keys := by
   rw [lamportsAt_congr a.keys (commit_ok_accounts hc)]
   have fa := admitTxn_facts ha
   -- The outcome is the admitted transaction's, with the admitted accounts.
   have inc := executeTxn_included ha ho (commit_ok_not_rejected hc)
-  have hafter : o.stage = .executed → o.error = none → o.after.size = a.keys.size := by
-    intro hst _
-    rw [inc.after, executeAdmitted_after_size b.toBank tx a (by rw [fa.base]) inc.run (inc.stage ▸ hst), fa.before]
-    simp
   -- What the accounts held before.
   have hsize : a.before.size = a.keys.size := by rw [fa.before]; simp
   have hheld : ∀ i, i < a.keys.size → (a.before[i]!).lamports = (b.get a.keys[i]!).lamports := by
     intro i hi
     rw [fa.before]
     simp [get, toBank, hi]
-  rcases inc.ending with ⟨hnoop, -, hz1, hz2⟩ | ⟨l, paid, hrest⟩
-  · -- Included without effect.
-    rw [lamportsAt_congr a.keys (commitAccounts_noop_account b _ o hnoop), hz1, hz2]
-    simp
-  · -- The fee payer paid the fee.
-    have hpaid := validateFeePayer_ok paid.valid
+  by_cases noop : o.stage = .noop
+  · rw [lamportsAt_congr a.keys (commitAccounts_noop_account b _ o noop)]
+    cases o <;> first | rfl | contradiction
+  · have charged : o.stage = .feesOnly ∨ o.stage = .executed := by
+      have included := inc.notRejected
+      cases h : o.stage <;> simp_all
+    obtain ⟨valid, sigFee, prioFee⟩ := inc.paid charged
+    have hpaid := validateFeePayer_ok valid
     have hpos : 0 < a.keys.size := by
-      have := validateFeePayer_pos paid.valid
+      have := validateFeePayer_pos valid
       cases Nat.eq_zero_or_pos a.keys.size with
       | inl h0 =>
         have : a.before[0]? = none := by simp [hsize, h0]
@@ -183,13 +181,14 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
     -- In both remaining cases each account `j` ends with: the fee payer's
     -- paid balance for `j = 0`, its old balance otherwise.
     have key : (b.commitAccounts tx.numSignatures o).lamportsAt a.keys
-        = sumTo a.keys.size fun j => if j = 0 then l else (b.get a.keys[j]!).lamports := by
-      rcases hrest with ⟨hst, herr⟩ | ⟨hst, herr, hchk, -⟩
-      · -- Failed: rollback.
+        = sumTo a.keys.size fun j => if j = 0 then o.feePayerLamports else (b.get a.keys[j]!).lamports := by
+      cases herr : o.error with
+      | some _ =>
+        -- Failed: rollback.
         unfold lamportsAt
         apply sumTo_congr
         intro j hj
-        have := commitAccounts_failed_lamports b tx.numSignatures o hst herr
+        have := commitAccounts_failed_lamports b tx.numSignatures o charged (by simp [herr])
           (inc.keys ▸ fa.nodup) (by rw [inc.keys, inc.before]; exact hsize) (inc.keys ▸ hpos)
           (by intro i hi; rw [inc.keys] at hi ⊢; rw [inc.before]; exact hheld i hi)
           (by
@@ -199,24 +198,20 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
             rw [inc.keys, ← hsize]
             exact (Array.getElem?_eq_some_iff.mp hacct).1)
           j (inc.keys ▸ hj)
-        rw [inc.keys, paid.feePayerLamports] at this
+        rw [inc.keys] at this
         exact this
-      · -- Succeeded: the writable accounts were stored and they balance.
-        have hw0 := hpayer hst herr
-        have hsz := hafter hst herr
-        rw [lamportsAt_congr a.keys (commitAccounts_success_account b _ o hst herr)]
-        have hsum := checkAfter_ok hchk
-        have hper : ∀ j, j < a.keys.size →
-            ((((List.range a.keys.size).foldl (commitStep o) b).get a.keys[j]!).lamports
-              = if a.writable.getD j false = true then (o.after[j]!).lamports
-                else (b.get a.keys[j]!).lamports) := by
-          intro j hj
-          have := commitSteps_lamports o (inc.keys ▸ fa.nodup) (by rw [inc.keys]; exact hsz) b (inc.keys ▸ hj)
-          rw [inc.keys, inc.writable] at this
-          exact this
-        rw [inc.keys]
+      | none =>
+        -- Succeeded: the writable accounts were stored and they balance.
+        have success := inc.success herr
+        have hw0 := hpayer herr
+        have hsz : o.after.size = a.keys.size := by
+          rw [success.after]
+          simp [Admitted.execution, runInstructions_size, Admitted.instructionContext, hsize]
+        rw [lamportsAt_congr a.keys (commitAccounts_success_account b _ o herr)]
+        have hsum := checkAfter_ok success.checked
+        rw [inc.keys, inc.writable]
         unfold lamportsAt
-        rw [sumTo_congr hper]
+        rw [sumTo_congr (fun _ hj => commitSteps_lamports a.keys a.writable o.after fa.nodup hsz b hj)]
         unfold sumTo
         rw [sum_map_ite, ← hsum, ← sum_map_ite]
         congr 1
@@ -228,9 +223,9 @@ theorem commit_conserves (b : SlotBank) (tx : Txn) (a : Admitted) (o : TxnOutcom
         · by_cases hw : a.writable.getD j false = true
           · simp [hw, hj0, hheld j hjlt]
           · simp [hw, hj0]
-    rw [key, paid.signatureFee, paid.priorityFee]
+    rw [key, sigFee, prioFee]
     have := sum_map_update (List.range a.keys.size) List.nodup_range 0 (List.mem_range.mpr hpos)
-      (fun j => (b.get a.keys[j]!).lamports) l
+      (fun j => (b.get a.keys[j]!).lamports) o.feePayerLamports
     unfold lamportsAt sumTo
     omega
 

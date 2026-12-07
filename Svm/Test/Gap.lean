@@ -166,14 +166,15 @@ def run : IO Unit := do
   let some prepared := b.prepare | throw (IO.userError "prepare failed")
   let (post, [o]) ← IO.ofExcept ((executeBlockTxns prepared [transfer false]).mapError reprStr)
     | throw (IO.userError "missing CPI failure outcome")
-  let some (.instructionError 1 .invalidInstructionData) := o.error
+  let .executed r (some (.instructionError 1 .invalidInstructionData)) := o
     | throw (IO.userError s!"unexpected CPI failure {repr o.error}")
   -- Transfer (150), nine caller instructions and CPI (946). Empty ZK
   -- data is rejected before any proof-specific CU charge.
-  unless o.computeUnitsLeft + 1105 == o.budget.unitLimit do
-    throw (IO.userError s!"unexpected CPI compute charge {o.budget.unitLimit - o.computeUnitsLeft}")
-  unless o.stage == .executed && o.signatureFee == 5000 && post.executionFees == 5000 &&
-      o.after[1]!.lamports == (b.get (key 2)).lamports + 37 &&
+  let limit := r.admitted.budget.unitLimit
+  unless r.cuLeft + 1105 == limit do
+    throw (IO.userError s!"unexpected CPI compute charge {limit - r.cuLeft}")
+  unless r.signatureFee == 5000 && post.executionFees == 5000 &&
+      r.after[1]!.lamports == (b.get (key 2)).lamports + 37 &&
       (post.get (key 1)).lamports + 5000 == (b.get (key 1)).lamports &&
       (post.get (key 2)).lamports == (b.get (key 2)).lamports do
     throw (IO.userError "CPI did not roll back the transfer and retain only its fee")

@@ -43,7 +43,7 @@ theorem Admitted.Successful.commit_records {b : SlotBank} {tx : Txn} {o : TxnOut
     (tables : o.after = final.accounts) (readback : AlignedOutput.Readback base final out offset) :
     BankReadback b (b.commitAccounts tx.numSignatures o) a base out offset := by
   have commitAt {i : Nat} {key : Pubkey} (hk : a.keys[i]? = some key) :=
-    b.commit_success_at tx o success.executed ok (success.keys ▸ admitted_keys_nodup admitted) (success.keys ▸ hk)
+    b.commit_success_at tx o ok (success.keys ▸ admitted_keys_nodup admitted) (success.keys ▸ hk)
   constructor
   · intro i key hk write
     have value := readback.slot i

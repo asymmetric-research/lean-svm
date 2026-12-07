@@ -142,8 +142,9 @@ def toBank (b : SlotBank) : Bank :=
 
 /-- One step of storing a successful transaction's accounts: account `i`,
 if it is writable (Firedancer `fd_runtime_commit_txn`, success branch). -/
-def commitStep (o : TxnOutcome) (b : SlotBank) (i : Nat) : SlotBank :=
-  match o.keys[i]?, o.after[i]?, o.writable[i]? with
+def commitStep (keys : Array Pubkey) (writable : Array Bool) (after : Array Account)
+    (b : SlotBank) (i : Nat) : SlotBank :=
+  match keys[i]?, after[i]?, writable[i]? with
   | some k, some a, some true => b.put k a
   | _, _, _ => b
 
@@ -151,46 +152,51 @@ def commitStep (o : TxnOutcome) (b : SlotBank) (i : Nat) : SlotBank :=
 fee payer, charged; the nonce account first, so that a fee payer that is
 also the nonce account gets both (Firedancer `fd_runtime_commit_txn`,
 failure branch). -/
-def rollback (b : SlotBank) (o : TxnOutcome) : SlotBank :=
-  let b := match o.nonce with
+def rollback (b : SlotBank) (paid : PaidTxn) : SlotBank :=
+  let a := paid.admitted
+  let b := match a.nonce with
     | some n =>
-      match o.keys[n.index]?, o.before[n.index]? with
-      | some k, some a =>
-        b.put k { a with data := n.advancedData
-                         lamports := if n.index = 0 then o.feePayerLamports else a.lamports }
+      match a.keys[n.index]?, a.before[n.index]? with
+      | some k, some old =>
+        b.put k { old with data := n.advancedData
+                           lamports := if n.index = 0 then paid.feePayerLamports else old.lamports }
       | _, _ => b
     | none => b
-  if (o.nonce.map (·.index)) = some 0 then b
-  else match o.keys[0]?, o.before[0]? with
-    | some k, some a => b.put k { a with lamports := o.feePayerLamports }
+  if (a.nonce.map (·.index)) = some 0 then b
+  else match a.keys[0]?, a.before[0]? with
+    | some k, some old => b.put k { old with lamports := paid.feePayerLamports }
     | _, _ => b
 
-/-- Firedancer `fd_runtime_commit_txn`.  A successful transaction stores the
-accounts it may write.  A failed one still pays its fee, and advances its
-nonce if it has one.  Fees are held back until the end of the slot. -/
+/-- Firedancer `fd_runtime_commit_txn`. A successful transaction stores its
+writable accounts. Both kinds of paid failure store the rollback accounts.
+Fees are held until the end of the slot. -/
 def commitAccounts (b : SlotBank) (numSignatures : Nat) (o : TxnOutcome) : SlotBank :=
-  match o.stage with
-  | .rejected => b
-  | .noop => { b with signatureCount := b.signatureCount + numSignatures }
-  | .feesOnly | .executed =>
-    let b := if o.error.isNone then (List.range o.keys.size).foldl (commitStep o) b else b.rollback o
-    { b with signatureCount := b.signatureCount + numSignatures
-             executionFees := b.executionFees + o.signatureFee
-             priorityFees := b.priorityFees + o.priorityFee }
+  let collect (bank : SlotBank) (paid : PaidTxn) :=
+    { bank with signatureCount := bank.signatureCount + numSignatures
+                executionFees := bank.executionFees + paid.signatureFee
+                priorityFees := bank.priorityFees + paid.admitted.budget.priorityFee }
+  match o with
+  | .rejected _ => b
+  | .noop .. => { b with signatureCount := b.signatureCount + numSignatures }
+  | .feesOnly paid .. => collect (b.rollback paid) paid
+  | .executed r (some _) => collect (b.rollback r.toPaidTxn) r.toPaidTxn
+  | .executed r none =>
+    let a := r.admitted
+    collect ((List.range a.keys.size).foldl (commitStep a.keys a.writable r.after) b) r.toPaidTxn
 
 /-- Inclusion is atomic: only an includable outcome that fits in the slot
 has a successor bank. An included instruction failure still pays fees. -/
 def commit (b : SlotBank) (tx : Txn) (o : TxnOutcome) : Except BlockError SlotBank :=
-  if o.stage = .rejected then .error .rejected
-  else
-    let writable := (List.range o.keys.size).filterMap fun i =>
-      if o.writable.getD i false then o.keys[i]? else none
+  match o.admitted? with
+  | none => .error .rejected
+  | some a =>
+    let writable := (List.range a.keys.size).filterMap fun i =>
+      if a.writable.getD i false then a.keys[i]? else none
     match b.cost.tryAdd b.features b.slotParams writable (txnCost b.features tx o) with
     | some cost =>
-      -- A transaction with a durable nonce is not recorded: its nonce
-      -- cannot be used again.
+      -- Each use advances a durable nonce. Other transactions enter the status cache.
       let b := { b.commitAccounts tx.numSignatures o with cost }
-      .ok (if o.nonce.isNone then b.recordProcessed tx else b)
+      .ok (if a.nonce.isNone then b.recordProcessed tx else b)
     | none => .error .costLimit
 
 /-! ## Finalize -/

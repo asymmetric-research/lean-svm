@@ -104,36 +104,43 @@ structure TxnObservable where
 
 /-- The payer precedes the advanced nonce in rollback effects. When the nonce
 is itself the payer, only its advanced, fee-adjusted state is reported. -/
-private def rollbackAccounts (o : TxnOutcome) : Array KeyedAccount :=
-  let row (i : Nat) (a : Account) := (o.keys[i]!.bytes, observeAccount a false)
-  let payer := if (o.nonce.map (·.index)) == some 0 then #[]
-    else #[row 0 {o.before[0]! with lamports := o.feePayerLamports}]
-  match o.nonce with
+private def rollbackAccounts (paid : PaidTxn) : Array KeyedAccount :=
+  let a := paid.admitted
+  let row (i : Nat) (acct : Account) := (a.keys[i]!.bytes, observeAccount acct false)
+  let payer := if (a.nonce.map (·.index)) == some 0 then #[]
+    else #[row 0 {a.before[0]! with lamports := paid.feePayerLamports}]
+  match a.nonce with
   | none => payer
   | some n =>
-    let a := o.before[n.index]!
-    let lamports := if n.index == 0 then o.feePayerLamports else a.lamports
-    payer.push (row n.index {a with data := n.advancedData, lamports})
+    let old := a.before[n.index]!
+    let lamports := if n.index == 0 then paid.feePayerLamports else old.lamports
+    payer.push (row n.index {old with data := n.advancedData, lamports})
 
-/-- `executeTxn` returns a `Gap` instead of an outcome when execution is
-undefined. Only included outcomes can expose execution effects. -/
+/-- `executeTxn` returns a `Gap` when execution is undefined. Included
+outcomes report metering even if no instruction ran. -/
 def observeTxn (features : FeatureSet) (tx : Txn) (o : TxnOutcome) : TxnObservable :=
-  let included := o.stage != .rejected
-  let charged := o.stage == .feesOnly || o.stage == .executed
   let (instruction, idx) := match o.error with
     | some (.instructionError i e) =>
-      let program := tx.instrs[i]?.bind fun ix => o.keys[ix.programIdx]?
-      (instructionCode e (included && program.any precompiles.contains), i)
+      let hideCustom := o.admitted?.any fun (a : Admitted) =>
+        (tx.instrs[i]?.bind fun ix => a.keys[ix.programIdx]?).any precompiles.contains
+      (instructionCode e hideCustom, i)
     | _ => ({}, 0)
-  let clear := clearAccountData features o.computeUnitsLeft o.error.isSome
-  let modified := if o.stage == .executed then
-      (Array.range o.keys.size).filterMap fun i =>
-        if o.writable.getD i false then some (o.keys[i]!.bytes, observeAccount o.after[i]! clear) else none
-    else #[]
-  { txnError := (o.error.map (·.code)).getD 0, instruction, instructionIndex := idx
-    loadedDataSize := o.loadedAccountsDataSize, fees := if charged then (o.signatureFee, o.priorityFee) else (0, 0)
-    execution := if included then some (o.budget.unitLimit - o.computeUnitsLeft, (solfuzzHash o.returnData.data).toNat) else none
-    modified, rollback := if charged && o.error.isSome then rollbackAccounts o else #[] }
+  let view : TxnObservable :=
+    { txnError := (o.error.map TxnError.code).getD 0, instruction, instructionIndex := idx
+      loadedDataSize := o.loadedAccountsDataSize, fees := (o.signatureFee, o.priorityFee)
+      execution := none, modified := #[], rollback := #[] }
+  let emptyHash := (solfuzzHash ByteArray.empty).toNat
+  match o with
+  | .rejected _ => view
+  | .noop a _ => { view with execution := some (a.budget.unitLimit, emptyHash) }
+  | .feesOnly paid .. => { view with execution := some (0, emptyHash), rollback := rollbackAccounts paid }
+  | .executed r err =>
+    let a := r.admitted
+    let clear := clearAccountData features r.cuLeft err.isSome
+    let modified := (Array.range a.keys.size).filterMap fun i =>
+      if a.writable.getD i false then some (a.keys[i]!.bytes, observeAccount r.after[i]! clear) else none
+    { view with execution := some (a.budget.unitLimit - r.cuLeft, (solfuzzHash r.returnData.data).toNat), modified
+                rollback := if err.isSome then rollbackAccounts r.toPaidTxn else #[] }
 
 /-! ## Standalone syscall effects -/
 

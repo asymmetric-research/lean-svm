@@ -14,22 +14,35 @@ private def checkTxn : IO Unit := do
   let keys := #[Pubkey.zero, program]
   let tx : Txn := { version := .legacy, numSignatures := 1, numReadonlySigned := 0, numReadonlyUnsigned := 1
                     staticKeys := keys, recentBlockhash := .empty, instrs := #[⟨1, #[], .empty⟩] }
-  let failed : TxnOutcome :=
-    { stage := .executed, keys, error := some (.instructionError 0 (.custom 42)), writable := #[true, false]
-      before := #[a, emptyAccount], after := #[a, emptyAccount], feePayerLamports := 49, signatureFee := 1
-      nonce := some ⟨0, advanced⟩ }
-  let view := observeTxn (.ofList [.virtual_address_space_adjustments]) tx
-  let admission := view { failed with stage := .rejected }
-  let invoked := view failed
+  let admitted : Admitted := { rent := {}, keys, writable := #[true, false], before := #[a, emptyAccount]
+                               budget := { unitLimit := 100, loadedAccountsDataSizeLimit := 32769 }, nonce := none }
+  let paid : PaidTxn := { admitted := { admitted with nonce := some ⟨0, advanced⟩ }
+                          feePayerLamports := 49, signatureFee := 1 }
+  let err := TxnError.instructionError 0 (.custom 42)
+  let features := FeatureSet.ofList [.virtual_address_space_adjustments]
+  let view := observeTxn features tx
+  let admission := view (.rejected err)
+  let invoked := view (.executed ⟨paid, 1, admitted.before, 0, {data := bytes}⟩ (some err))
   unless admission.instruction.custom == 42 && admission.fees == (0, 0) && admission.execution.isNone &&
       admission.modified.isEmpty && admission.rollback.isEmpty do throw (IO.userError "wrong rejection effects")
-  unless invoked.instruction == ⟨(InstrError.custom 42).code, 0⟩ && invoked.fees == (1, 0) && invoked.execution.isSome &&
+  unless invoked.instruction == ⟨(InstrError.custom 42).code, 0⟩ && invoked.fees == (1, 0) && invoked.execution == some (100, (solfuzzHash bytes).toNat) &&
       invoked.modified.map (·.2.dataHash) == #[0] &&
       invoked.rollback.map (fun (_, v) => (v.lamports, v.dataHash)) == #[(49, (solfuzzHash advanced).toNat)] do
     throw (IO.userError "wrong failed precompile or nonce-payer effects")
-  let feesOnly := view {failed with stage := .feesOnly}
-  unless feesOnly.execution.isSome && feesOnly.modified.isEmpty && feesOnly.rollback == invoked.rollback &&
-      feesOnly.fees == invoked.fees do throw (IO.userError "fee-only transaction compared as rejected or executed")
+  let loadFailure := TxnOutcome.feesOnly paid 1 .programAccountNotFound
+  let feesOnly := view loadFailure
+  let emptyHash := (solfuzzHash ByteArray.empty).toNat
+  unless feesOnly.execution == some (0, emptyHash) && feesOnly.loadedDataSize == 1 && feesOnly.modified.isEmpty &&
+      feesOnly.rollback == invoked.rollback && feesOnly.fees == invoked.fees do
+    throw (IO.userError "wrong fees-only effects")
+  let noop := TxnOutcome.noop admitted .invalidAccountForFee
+  let unpaid := view noop
+  unless unpaid.execution == some (100, emptyHash) && unpaid.loadedDataSize == 32769 &&
+      unpaid.fees == (0, 0) && unpaid.modified.isEmpty && unpaid.rollback.isEmpty do
+    throw (IO.userError "wrong no-op effects")
+  -- The no-op uses its full CU limit and one more account-data page.
+  unless (txnCost features tx noop).units == (txnCost features tx loadFailure).units + 100 + accountDataPageCost do
+    throw (IO.userError "wrong no-op or fees-only cost")
 
 /-- Actual syscall failure and a subsequent failed pop can report the same
 instruction error but differ in whether the fixture exposes input regions. -/

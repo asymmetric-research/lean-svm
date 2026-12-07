@@ -48,8 +48,7 @@ theorem runInstructions_size (env : ExecEnv) (tx : Txn) (writable : Array Bool) 
     fuel t cu i ⟨rfl, rfl⟩).1
 
 /-- A transaction that ran has as many accounts after as before. -/
-theorem executeAdmitted_after_size (bank : Bank) (tx : Txn) (a : Admitted)
-    (hbase : a.base.stage = .rejected) :
+theorem executeAdmitted_after_size (bank : Bank) (tx : Txn) (a : Admitted) :
     ∀ {o}, executeAdmitted bank tx a = .ok o → o.stage = .executed → o.after.size = a.before.size := by
   intro o run
   unfold executeAdmitted at run
@@ -57,8 +56,8 @@ theorem executeAdmitted_after_size (bank : Bank) (tx : Txn) (a : Admitted)
   repeat' split at run
   all_goals cases run
   all_goals first
-    | (intro hs; simp [hbase] at hs; done)
-    | (intro _; simp [runInstructions_size, Admitted.instructionContext])
+    | (intro hs; contradiction)
+    | (intro _; simp [TxnOutcome.after, runInstructions_size, Admitted.instructionContext])
 
 /-! ## Who may change an account -/
 

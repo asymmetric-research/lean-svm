@@ -365,15 +365,13 @@ Proof library: the proofs above are built from a few reusable layers.
 * `Svm/Proof/Exec/Rules.lean` and `Derive.lean`: the account rules as
   properties of execution (`AllowedStore`, `CtxInv`, `AccountInv`,
   `Running`, `SystemStore`) and `derive_inv`.
-* `Svm/Proof/Admission.lean` and `Outcome.lean`: the entry points for a
-  proof about one transaction.  `admitTxn_facts` gives what admission
-  established (`Admitted.Facts`: keys without duplicates, the bank's
-  accounts, writability, the nonce); `executeTxn_included` /
-  `executeTxn_admitted` give what `executeTxn` returned for it
-  (`Admitted.Included`, with its fields by name); `Included.ending` says
-  how it ended (`Admitted.Ending`: no-op, or fee paid and then failed or
-  succeeded, with what the instruction loop returned).  `executeTxn_success`
-  packages the succeeded case as `Admitted.Successful` for program proofs.
+* `admitTxn_facts` in `Svm/Proof/Admission.lean` gives the resolved keys,
+  their uniqueness and writability, the bank's accounts and the nonce.
+  `TxnOutcome` identifies where execution stopped. In `Svm/Proof/Outcome.lean`,
+  `executeTxn_included` and `executeTxn_admitted` tie an included result to
+  the admission that produced it. `Included.paid` gives the validated balance
+  and fees for either charged stage. `executeTxn_success` gives the instruction
+  results and the successful post-execution check to program proofs.
 * `Svm/Proof/Commit.lean`: what committing a transaction stores, by
   outcome: the success fold over `commitStep` (`foldl_commitStep_at`),
   `rollback` for a failed one, `commitAccounts` and `commit` per stage, and
