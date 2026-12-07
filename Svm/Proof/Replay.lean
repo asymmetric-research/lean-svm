@@ -139,10 +139,10 @@ theorem Guarded.updateRecentBlockhashes {b : SlotBank} {tx : Txn} (h : Guarded b
       blockhashQueue := (if b.blockhashQueue.size ≥ blockhashQueueMax then
           b.blockhashQueue.extract 1 b.blockhashQueue.size else b.blockhashQueue).push
             (blockhash, b.lamportsPerSignature)
-      processed := b.processed.filter fun (h, _) =>
+      processed := b.processed.filter fun k _ =>
         ((if b.blockhashQueue.size ≥ blockhashQueueMax then
           b.blockhashQueue.extract 1 b.blockhashQueue.size else b.blockhashQueue).push
-            (blockhash, b.lamportsPerSignature)).any (·.1 = h) })
+            (blockhash, b.lamportsPerSignature)).any (·.1 = k.blockhash) })
   · -- The queue after the update, `q'`.
     generalize hq' : ((if b.blockhashQueue.size ≥ blockhashQueueMax then
           b.blockhashQueue.extract 1 b.blockhashQueue.size else b.blockhashQueue).push
@@ -151,14 +151,8 @@ theorem Guarded.updateRecentBlockhashes {b : SlotBank} {tx : Txn} (h : Guarded b
     · -- The hash is still there: it was there before, so the record is kept.
       rcases h with h | h
       · left
-        unfold isProcessed at h ⊢
-        simp only [List.any_filter]
-        rw [List.any_eq_true] at h ⊢
-        obtain ⟨p, hp, hpp⟩ := h
-        refine ⟨p, hp, ?_⟩
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hpp ⊢
-        refine ⟨?_, hpp⟩
-        rw [hpp.1]; exact hin
+        simp only [isProcessed, ← Std.ExtTreeMap.mem_iff_contains, Std.ExtTreeMap.mem_filter] at h ⊢
+        exact ⟨h, by simpa [Std.ExtTreeMap.getKey_eq h] using hin⟩
       · exfalso
         rw [← hq'] at hin
         rw [Array.any_eq_true'] at hin

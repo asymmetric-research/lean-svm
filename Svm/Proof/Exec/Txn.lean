@@ -30,7 +30,6 @@ theorem runInstructions_keeps (env : ExecEnv) (hG : AccountInv (SystemWrite (Sys
       simp only []
       split
       · exact ho _
-      · exact ho _
       · exact ih _ _ _ (ho _)
 
 /-- "The account table has `n` entries" survives storing any account. -/

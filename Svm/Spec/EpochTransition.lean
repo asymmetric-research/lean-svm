@@ -6,7 +6,19 @@ import Svm.Spec.Crypto.Bls12381Enc
 /-! `fd_runtime_process_new_epoch`: feature accounts, stake history, vote
 snapshot rotation, inflation and fee rewards, followed by partition payouts. -/
 namespace Svm.Epoch
-open Bytes (le)
+
+/-! Bincode `Feature { activated_at: Option<u64> }`, stored in a 9-byte account. -/
+namespace FeatureAccount
+private def byteSize : Nat := 9
+private def codec : Bincode.Codec (Option Nat) := Bincode.Codec.option Bincode.Codec.u64
+
+private def decode (a : Account) : Option (Option Nat) := do
+  guard (a.owner == Pubkey.featureProgram && a.lamports != 0 && a.data.size ≥ byteSize)
+  codec.decode a.data
+
+private def activate (data : ByteArray) (slot : Nat) : ByteArray :=
+  (codec.enc (some slot)).copySlice 0 data 0 byteSize
+end FeatureAccount
 
 private def restoreFeatureAccounts (bank : SlotBank) (activate : Bool) : Except Gap SlotBank := do
   if !bank.epochInputs.featuresComplete then throw .epochActivation
@@ -15,16 +27,14 @@ private def restoreFeatureAccounts (bank : SlotBank) (activate : Bool) : Except 
   for feature in Feature.all do
     let key := feature.address
     let account := next.get key
-    let valid := !feature.reverted && account.owner == Pubkey.featureProgram && account.lamports != 0 &&
-      account.data.size ≥ 9 && account.data.get! 0 ≤ 1
-    let pending := valid && account.data.get! 0 == 0
-    if activate && pending then
-      let data := storeLE (account.data.set! 0 1) 1 next.slot 8
-      next := next.putTracked key { account with data }
+    let decoded := if feature.reverted then none else FeatureAccount.decode account
+    if activate && decoded == some none then
+      next := next.putTracked key { account with data := FeatureAccount.activate account.data next.slot }
     let slot := if feature.cleanedUp then 0
-      else if !valid then u64Max
-      else if pending then (if activate then next.slot else next.slot + 1)
-      else loadLE account.data 1 8
+      else match decoded with
+        | none => u64Max
+        | some none => if activate then next.slot else next.slot + 1
+        | some (some s) => s
     slots := slots.push slot
   let activationSlot := fun (feature : Feature) => slots.getD feature.ctorIdx u64Max
   return { next with features := ⟨fun feature => activationSlot feature ≤ bank.slot, activationSlot⟩ }
@@ -149,11 +159,11 @@ private def readVotes (bank : SlotBank) (amounts : Weights) (ticket : Nat) : Exc
 /-- Encode the vote-address-ordered snapshot from `readVotes`. -/
 private def writeDelegatedWeights (bank : SlotBank) (rewarded : Nat) (validators : Array Validator)
     (weights : Weights) : Except Gap SlotBank := do
-  let header := le 8 rewarded ++ le 8 validators.size
-  let data := validators.foldl (fun bytes validator =>
-    bytes ++ validator.vote.bytes ++ le 8 (weights.getD validator.vote 0)) header
+  let rows := validators.map fun v => (v.vote, weights.getD v.vote 0)
+  let data := DelegatedWeights.codec.enc ⟨rewarded, rows⟩
   let some key := weightsAddress | throw .newEpoch
-  return bank.putTracked key { emptyAccount with lamports := max 1 (bank.rentExempt (16 + 40 * maxValidators)), data }
+  return bank.putTracked key
+    { emptyAccount with lamports := max 1 (bank.rentExempt DelegatedWeights.maxByteSize), data }
 
 private def chargeValidatorAdmission (bank : SlotBank) (validators : Array Validator) (ticket : Nat) : SlotBank := Id.run do
   let mut next := bank

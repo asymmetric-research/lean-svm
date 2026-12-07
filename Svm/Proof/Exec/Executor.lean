@@ -25,16 +25,6 @@ of the instruction stack.
 namespace Svm
 variable {W : StoreRule} {nx : ByteArray} {P : TxnCtx → Prop}
 
-/-- The environment a syscall leaves. -/
-def SyscallResult.env {σ : Type} : SyscallResult σ → σ
-  | .ok _ env => env
-  | .error _ _ env | .gap _ _ env => env
-
-/-- The environment a run leaves. -/
-def Outcome.env {σ : Type} : Outcome σ → σ
-  | .exit _ env => env
-  | .fault _ _ env | .gap _ _ env => env
-
 /-- The VM loop keeps a property of its environment that every syscall
 keeps. -/
 theorem runFuel_env {σ : Type} {Q : σ → Prop} (p : Program) (h : SyscallHandler σ)
@@ -42,7 +32,7 @@ theorem runFuel_env {σ : Type} {Q : σ → Prop} (p : Program) (h : SyscallHand
     ∀ (fuel : Nat) (s : VmState) (env : σ), Q env → Q (runFuel p h fuel s env).env := by
   intro fuel
   induction fuel with
-  | zero => intro s env hq; unfold runFuel; exact hq
+  | zero => intro s env hq; exact hq
   | succ n ih =>
     intro s env hq
     unfold runFuel
@@ -51,15 +41,10 @@ theorem runFuel_env {σ : Type} {Q : σ → Prop} (p : Program) (h : SyscallHand
     · exact hq
     · exact hq
     · rename_i key s' _
-      have := hh key s' env hq
-      split
-      · rename_i s'' env' he
-        rw [he] at this
-        exact ih _ _ this
-      all_goals
-        rename_i f s'' env' he
-        rw [he] at this
-        exact this
+      have h' := hh key s' env hq
+      rcases he : h key s' env with ⟨_ | ⟨⟩, s'', env'⟩ <;> rw [he] at h'
+      · exact h'
+      · exact ih _ _ h'
 
 /-- `P` of the transaction context; the region table is `r` and the
 instruction `i0`. -/
@@ -88,12 +73,8 @@ theorem syscallHandler_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running 
         simp only [beq_iff_eq] at hname
         rw [← hname]; exact this
       have hk := Sys.table_inv (r := r) hP htop hinv (name, sc) hmem
-      have := (hk ((s.getReg 1).toNat) ((s.getReg 2).toNat) ((s.getReg 3).toNat)
+      exact (hk ((s.getReg 1).toNat) ((s.getReg 2).toNat) ((s.getReg 3).toNat)
         ((s.getReg 4).toNat) ((s.getReg 5).toNat)).keep { vm := s, ctx, memCfg } h
-      split
-      · rename_i res st he
-        have e : st = (Sys.invoke sc { vm := s, ctx, memCfg }).2 := by rw [he]
-        split <;> (rw [e]; exact this)
 
 /-- Running a program keeps `P`, if the instructions it invokes do. -/
 theorem run_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running P i0) {invoke : Invoker}
@@ -103,21 +84,6 @@ theorem run_keeps (hP : CtxInv W P) {i0 : InstrInfo} (htop : Running P i0) {invo
   unfold run
   exact runFuel_env (Q := InvokeInv P r i0) p _
     (fun key s env hq => syscallHandler_keeps hP htop hinv f memCfg key s env hq) _ s ctx h
-
-theorem run_exit_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
-    {p : Program} {f : FeatureSet} {memCfg : MemCfg} {s s' : VmState} {ctx ctx' : InvokeCtx}
-    (htop : Running P ctx.instr)
-    (he : run p (syscallHandler f memCfg invoke) s ctx = .exit s' ctx') (h : P ctx.txn) : P ctx'.txn := by
-  have := run_keeps hP htop hinv p f memCfg s ctx ⟨h, rfl, rfl⟩
-  rw [he] at this; exact this.1
-
-theorem run_fault_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
-    {p : Program} {f : FeatureSet} {memCfg : MemCfg} {s s' : VmState} {ctx ctx' : InvokeCtx} {flt : Fault}
-    (htop : Running P ctx.instr)
-    (he : run p (syscallHandler f memCfg invoke) s ctx = .fault flt s' ctx') (h : P ctx.txn) :
-    P ctx'.txn := by
-  have := run_keeps hP htop hinv p f memCfg s ctx ⟨h, rfl, rfl⟩
-  rw [he] at this; exact this.1
 
 /-- Without `virtual_address_space_adjustments` a serialization has no
 account regions. -/
@@ -136,16 +102,16 @@ theorem bpfExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKee
   simp only [bpfReturn, Id.run, bind, pure]
   split
   · rename_i sr _
+    have hk : ∀ (s : VmState) (ctx : InvokeCtx), ctx.txn = t → ctx.instr = instr →
+        P (run rp.program (syscallHandler env.features rp.program.memCfg invoke) s ctx).env.txn := by
+      intro s ctx htxn hinstr
+      exact (run_keeps hP (hinstr ▸ htop) hinv rp.program env.features rp.program.memCfg s ctx
+        ⟨htxn ▸ h, rfl, hinstr⟩).1
     repeat' split
     all_goals first
       | exact h
-      | exact pullAccounts_keep hP _ _ _ htop
-          (run_exit_keeps hP hinv htop ‹run _ _ _ _ = Outcome.exit _ _› h)
-      | exact pullAccounts_keep hP _ _ _ htop
-          (run_fault_keeps hP hinv htop ‹run _ _ _ _ = Outcome.fault _ _ _› h)
-      | exact deserializeParameters_keep hP _ _ htop _ _ _
-          (pullAccounts_keep hP _ _ _ htop
-            (run_exit_keeps hP hinv htop ‹run _ _ _ _ = Outcome.exit _ _› h))
+      | exact pullAccounts_keep hP _ _ _ htop (hk _ _ rfl rfl)
+      | exact deserializeParameters_keep hP _ _ htop _ _ _ (pullAccounts_keep hP _ _ _ htop (hk _ _ rfl rfl))
   · exact h
 
 theorem bpfLoaderExecute_keeps (hP : CtxInv W P) {invoke : Invoker} (hinv : InvokerKeeps P invoke)
@@ -253,7 +219,7 @@ theorem executeInstrN_succ (free : Nat) (env : ExecEnv) (t t1 : TxnCtx) (instr :
 /-- An instruction that cannot be pushed fails. -/
 theorem executeInstrN_push_error (free : Nat) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat)
     {e : InstrError} (hpush : t.push instr = .error e) :
-    (executeInstrN (free + 1) env t instr cu).result = .error e := by
+    (executeInstrN (free + 1) env t instr cu).result = .fail e := by
   unfold executeInstrN
   simp only [hpush]
 

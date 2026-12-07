@@ -131,7 +131,7 @@ inductive ExitsInS (p : Program) : SysEnv → Nat → Machine → Machine → Pr
 /-- A syscall handler that does no more than `Sys` allows, where `envOf`
 says what environment a state of the handler stands for. -/
 def SyscallHandler.Within {σ : Type} (h : SyscallHandler σ) (envOf : σ → SysEnv) : Prop :=
-  ∀ key s env s' env', h key s env = .ok s' env' →
+  ∀ key s env s' env', h key s env = .exit s' env' →
     Sys key (envOf env) s.toMachine (envOf env') s'.toMachine
 
 

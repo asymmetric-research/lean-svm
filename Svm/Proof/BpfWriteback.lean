@@ -54,17 +54,14 @@ theorem returned_of_ok {invoke : Invoker} {env : ExecEnv} {t : TxnCtx} {instr : 
     · simp [bpfExecute, serialized, fee] at ok
     by_cases heap : env.heapSize > heapMax
     · simp [bpfExecute, serialized, fee, heap] at ok
-    cases ran : run rp.program (syscallHandler env.features rp.program.memCfg invoke)
-        (start env t instr rp sr cu) (context env t instr sr deprecated) with
-    | gap _ last ctx =>
-      unfold start context at ran
-      simp [bpfExecute, serialized, fee, heap, ran] at ok
-    | fault f last ctx =>
-      unfold start context at ran
+    rcases ran : run rp.program (syscallHandler env.features rp.program.memCfg invoke)
+        (start env t instr rp sr cu) (context env t instr sr deprecated) with ⟨⟨f | _⟩ | ⟨⟩, last, ctx⟩
+    · unfold start context at ran
       simp only [bpfExecute, serialized, fee, heap, ite_false, ran, Id.run, pure, bind] at ok
       repeat' (first | cases ok | split at ok)
-    | exit last ctx =>
-      have trace := ran
+    · unfold start context at ran
+      simp [bpfExecute, serialized, fee, heap, ran] at ok
+    · have trace := ran
       unfold start context at trace
       have eq : bpfExecute invoke env t instr cu rp deprecated =
           bpfReturn (.ofFeatures env.features) sr ctx.txn instr deprecated last := by

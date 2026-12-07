@@ -219,7 +219,7 @@ def checkChain (first second : ByteArray) : Except String (Array String) := do
   -- status cache, so Firedancer runs the second block with an empty one (and
   -- the generator reuses the first block's transactions in it).
   let cache := Exec.ProgramCache.build r.o.bank.features (r.keys.filterMap r.o.bank.account)
-  let parent := { r.o.bank with processed := [] }
+  let parent := { r.o.bank with processed := ∅ }
   let child := parent.child r.o.bankHash (bankm.nat 4)
   checkResult (executeRuntimeFixture cache child txns.toList (bankm.bytes 10)) out false
 

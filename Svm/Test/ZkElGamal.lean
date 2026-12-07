@@ -83,7 +83,7 @@ def run : IO Unit := do
       (FeatureSet.ofList [],verify,2601,.invalidInstructionData,2601),
       (f,{verify with data := ⟨#[255]⟩},2601,.invalidInstructionData,2601)] do
     let out := ZkElGamal.execute fs txn ix cu
-    unless out.result == .error expected && out.cu == left do
+    unless out.result == .fail expected && out.cu == left do
       throw (IO.userError s!"expected {repr expected}/{left}, got {repr out.result}/{out.cu}")
   IO.println "ZK ElGamal: Merlin, all 12 proof types and changed responses, account-backed create/close and rejection metering passed"
 

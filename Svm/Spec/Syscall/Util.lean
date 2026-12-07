@@ -55,13 +55,12 @@ def logPubkey : Syscall := fun vaddr _ _ _ _ => do
 /-- `sol_log_data`: a slice of (address, length) pairs. -/
 def logData : Syscall := fun sliceVaddr cnt _ _ _ => do
   charge syscallBaseCost
-  let l ← sliceLd sliceVaddr 8 (satMul cnt 16)
-  let vecs ← readSlice l (cnt * 16)
+  let descs ← readSliceDescs sliceVaddr cnt
   charge (satMul syscallBaseCost cnt)
-  for i in [0:cnt] do
-    charge (u64At vecs (16 * i + 8))
-  for i in [0:cnt] do
-    let _ ← sliceLd (u64At vecs (16 * i)) 1 (u64At vecs (16 * i + 8))
+  for d in descs do
+    charge d.len
+  for d in descs do
+    let _ ← sliceLd d.vaddr 1 d.len
   setR0 0
 
 /-- `sol_alloc_free_`: a bump allocator over the heap region.  Freeing is a

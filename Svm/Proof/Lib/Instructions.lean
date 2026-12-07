@@ -279,7 +279,7 @@ theorem LoaderV3.decode_eq (unbound : Bool) (data : ByteArray) :
     simp only [Option.bind_eq_bind, Option.bind_some]
     match tag with
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 =>
-      simp only [List.find?, Nat.reduceBEq, prod_dec, u64_dec, u32_dec, sized, Nat.mul_one,
+      simp only [List.find?, Nat.reduceBEq, prod_dec, u64_dec, u32_dec, sized, Read.bind_apply, Nat.mul_one,
         show unit.dec = fun r => some ((), r) from rfl, Option.map_bind, Option.bind_assoc, Option.bind_some,
         Option.map_some, Option.pure_def, Function.comp_def]
       try rfl
@@ -345,20 +345,22 @@ theorem towerUpdate_dec : towerUpdateCodec.dec = Hand.Vote.towerUpdate := by
 theorem many_front (f : Rd → Option (α × Rd)) : ∀ (n : Nat) (r : Rd),
     Rd.many f (n + 1) r = (f r).bind fun w => (Rd.many f n w.2).map fun w' => (#[w.1] ++ w'.1, w'.2)
   | 0, r => by
-    simp only [Rd.many, Option.bind_eq_bind, Option.bind_some, Option.map_some]
+    simp only [Rd.many, Read.bind_apply, Read.pure_apply, Option.bind_some]
     cases f r <;> simp
   | n + 1, r => by
-    rw [Rd.many, many_front f n r]
-    simp only [Option.bind_eq_bind, Option.bind_assoc]
+    rw [show Rd.many f (n + 1 + 1) r = (Rd.many f (n + 1) r).bind fun w => (f w.2).bind fun w' => some (w.1.push w'.1, w'.2) from rfl,
+      many_front f n r]
     cases f r with
     | none => rfl
     | some w =>
-      simp only [Option.bind_some, Rd.many, Option.bind_eq_bind, Option.bind_map, Option.map_bind]
+      simp only [Option.bind_some]
+      rw [show Rd.many f (n + 1) w.2 = (Rd.many f n w.2).bind fun w' => (f w'.2).bind fun y => some (w'.1.push y.1, y.2) from rfl,
+        Option.bind_map, Option.map_bind]
       congr 1; funext w'
       simp only [Function.comp_apply]
       cases f w'.2 with
       | none => rfl
-      | some y => simp only [Option.bind_some, Option.map_some, Option.pure_def, Array.append_push]
+      | some y => simp only [Option.bind_some, Option.map_some, Array.append_push]
 
 private theorem lockouts_acc (l : List (Nat × Nat)) (acc : Array LandedVote) (p : Nat) :
     (l.foldl (fun (s : Array LandedVote × Nat) x => (s.1.push ⟨0, s.2 + x.1, x.2⟩, s.2 + x.1)) (acc, p)).1 =

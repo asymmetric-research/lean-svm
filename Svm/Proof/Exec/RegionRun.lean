@@ -63,7 +63,7 @@ local macro "region_frames " fs:ident,+ : command => do
   return ⟨mkNullNode cmds⟩
 
 region_frames charge, chargeMemOp, setR0, getCtx, getMem, checkAlign, finishTranslate, ld, touchSt, st,
-  sliceLd, sliceSt, translateMut, readBytes, readSlice, writeBytes, writeSlice
+  sliceLd, sliceSt, translateMut, readBytes, readSlice, writeBytes, writeSlice, readSliceDescs, readDescBytes
 region_frames abort, translateString, panic, log, log64, logComputeUnits, logPubkey, logData, allocFree,
   memmoveCore, memmove, memcpy, memcmp, memset, hashSyscall, sha256, keccak256, sha512, secp256k1Recover
 region_frames curveGroup, writeCurveResult, readCurveBytes, curveValidatePoint, curveGroupOp,
@@ -128,13 +128,13 @@ theorem table_valid {invoke : Invoker} {sc : String × Syscall} (member : sc ∈
 end Sys.RegionRun
 
 /-- A modelling gap stops execution; no VM instruction can use its state. -/
-private def syscallRegions : SyscallResult InvokeCtx → Prop
-  | .ok s c | .error _ s c => LiveRegions c s.mem
+def Outcome.RegionsValid : Outcome InvokeCtx → Prop
+  | .exit s c | .fault _ s c => LiveRegions c s.mem
   | .gap .. => True
 
 private theorem handler_regionsValid (f : FeatureSet) (cfg : MemCfg) (invoke : Invoker)
     (key : U32) (s : VmState) (ctx : InvokeCtx) (h : LiveRegions ctx s.mem) :
-    syscallRegions (syscallHandler f cfg invoke key s ctx) := by
+    (syscallHandler f cfg invoke key s ctx).RegionsValid := by
   unfold syscallHandler
   split
   · exact h
@@ -146,17 +146,11 @@ private theorem handler_regionsValid (f : FeatureSet) (cfg : MemCfg) (invoke : I
   have hv := Sys.RegionRun.table_valid mem (s.getReg 1).toNat (s.getReg 2).toNat (s.getReg 3).toNat
     (s.getReg 4).toNat (s.getReg 5).toNat ⟨s, ctx, cfg⟩ h
   change Sys.RegionRun.ReportedValid (Sys.invoke p.2 ⟨s, ctx, cfg⟩).1 (Sys.invoke p.2 ⟨s, ctx, cfg⟩).2 at hv
-  split
-  rename_i res st he
-  rw [he] at hv
-  split <;> simp_all [syscallRegions, Sys.RegionRun.ReportedValid]
-
-def Outcome.RegionsValid : Outcome InvokeCtx → Prop
-  | .exit s c | .fault _ s c => LiveRegions c s.mem
-  | .gap .. => True
+  rcases he : Sys.invoke p.2 ⟨s, ctx, cfg⟩ with ⟨⟨_ | _⟩ | _, st⟩ <;>
+    simp_all [Outcome.RegionsValid, Sys.RegionRun.ReportedValid, Except.mapError, Halt.map]
 
 private theorem runFuel_valid (p : Program) (handler : SyscallHandler InvokeCtx)
-    (keeps : ∀ key s ctx, LiveRegions ctx s.mem → syscallRegions (handler key s ctx))
+    (keeps : ∀ key s ctx, LiveRegions ctx s.mem → (handler key s ctx).RegionsValid)
     (fuel : Nat) (s : VmState) (ctx : InvokeCtx) (h : LiveRegions ctx s.mem) :
     (runFuel p handler fuel s ctx).RegionsValid := by
   induction fuel generalizing s ctx with
@@ -172,16 +166,14 @@ private theorem runFuel_valid (p : Program) (handler : SyscallHandler InvokeCtx)
     · exact hs
     · rename_i key after
       have hv := keeps key after ctx hs
-      split
-      all_goals rename_i hh
-      all_goals rw [hh] at hv
-      · exact ih _ _ hv
-      · exact hv
+      rcases hh : handler key after ctx with ⟨⟨_ | _⟩ | _, vm, env'⟩
+      · rw [hh] at hv; exact hv
       · trivial
+      · rw [hh] at hv; exact ih _ _ hv
 
 -- The loop uses the handler's contract; do not reduce the syscall table
 -- when instantiating the abstract handler in that contract.
-attribute [local irreducible] syscallHandler runFuel syscallRegions Outcome.RegionsValid
+attribute [local irreducible] syscallHandler runFuel Outcome.RegionsValid
 
 /-- The concrete interpreter, including both invoke-signed syscalls, keeps
 account write permissions sound on every resumable step and on exit/fault.

@@ -134,7 +134,7 @@ theorem bool_local : Local bool.dec :=
     fun _ _ pos h => by rw [h.2 pos (Nat.le_refl _)]
 
 theorem map_local {c : Codec α} (hc : Local c.dec) (f : α → β) (g : β → α) : Local (c.map f g).dec :=
-  hc.map f
+  hc.bind fun x => pure_local (f x)
 
 theorem prod_local {a : Codec α} {c : Codec β} (ha : Local a.dec) (hc : Local c.dec) : Local (a.prod c).dec :=
   ha.bind fun x => hc.bind fun y => pure_local (x, y)

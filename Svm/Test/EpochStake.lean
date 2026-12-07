@@ -28,7 +28,7 @@ private def expect (bank : SlotBank) (key : Option UInt8) (want : Option Nat) : 
   let ok := match want, o.result with
     | none, .gap .epochStake => true
     | some 0, .ok () => true
-    | some n, .error (.custom k) => k.toNat == n && n != 0
+    | some n, .fail (.custom k) => k.toNat == n && n != 0
     | _, _ => false
   unless ok do throw (IO.userError s!"key {key}, expected {want}, got {repr o.result}")
 

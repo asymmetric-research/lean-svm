@@ -31,7 +31,7 @@ def codec : Codec LoaderState := variants u32 [
   variant 0 unit .uninitialized,
   variant 1 (option key) .buffer authority,
   variant 2 key .program programdata,
-  variant 3 (u64.prod (option key)) .programData slot authority]
+  variant 3 (u64 ⊗ option key) .programData slot authority]
 
 /-- Firedancer `fd_bpf_state_decode`; trailing bytes are ignored. -/
 def decode (d : ByteArray) : Option LoaderState := codec.decode d

@@ -63,7 +63,7 @@ open Bincode Codec in
 /-- bincode `UpgradeableLoaderInstruction`: a `u32` tag, then the fields of the variant. -/
 def instrCodec : Codec Instruction := variants u32 [
   variant 0 unit .initializeBuffer,
-  variant 1 (u32.prod (sized u64 1)) .write offset bytes,
+  variant 1 (u32 ⊗ sized u64 1) .write offset bytes,
   variant 2 u64 .deployWithMaxDataLen maxDataLen,
   variant 3 unit .upgrade,
   variant 4 unit .setAuthority,
@@ -171,8 +171,7 @@ def invokeSystem (env : Env) (data : ByteArray) (metas : Array CpiMeta)
     let o := env.invoke t callee s.cu
     set { s with txn := o.txn, cu := o.cu }
     match o.result with
-    | .gap g => gap g
-    | .error e => fail e
+    | .error h => throw h
     | .ok () => pure ()
 
 /-- Firedancer `fd_deploy_program`: the ELF must load under deployment

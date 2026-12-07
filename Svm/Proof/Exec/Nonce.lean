@@ -251,7 +251,7 @@ theorem runInstructions_nonce {old : ByteArray} (env : ExecEnv) (tx : Txn) (writ
     rw [← ho]
     exact executeTopLevel_keeps env (PinnedSystem.inv hnat) [] t0 instr cu 0 ⟨⟨rfl, hsn⟩, hstack⟩
   cases hres : o.result with
-  | error e | gap e => simp [hres] at hok
+  | error e => simp [hres] at hok
   | ok u =>
     simp only [hres] at hok ⊢
     -- The first instruction succeeded: it advanced the nonce.

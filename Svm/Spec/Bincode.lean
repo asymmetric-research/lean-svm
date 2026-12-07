@@ -13,6 +13,10 @@ structure Rd where
   b : ByteArray
   pos : Nat := 0
 
+/-- Stateful byte reader, advancing a cursor on success and failing with
+`none` on malformed or truncated input. -/
+abbrev Read := StateT Rd Option
+
 namespace Rd
 
 def take (r : Rd) (n : Nat) : Option (ByteArray × Rd) :=
@@ -22,75 +26,67 @@ def take (r : Rd) (n : Nat) : Option (ByteArray × Rd) :=
 def uint (r : Rd) (n : Nat) : Option (Nat × Rd) :=
   if r.pos + n > r.b.size then none else some (loadLE r.b r.pos n, { r with pos := r.pos + n })
 
-def u8 (r : Rd) : Option (Nat × Rd) := r.uint 1
-def u16 (r : Rd) : Option (Nat × Rd) := r.uint 2
-def u32 (r : Rd) : Option (Nat × Rd) := r.uint 4
-def u64 (r : Rd) : Option (Nat × Rd) := r.uint 8
+def u8 : Read Nat := (·.uint 1)
+def u16 : Read Nat := (·.uint 2)
+def u32 : Read Nat := (·.uint 4)
+def u64 : Read Nat := (·.uint 8)
 
 /-- Solana short-vec length; reject aliases and u16 overflow. -/
-def compactU16 (r : Rd) : Option (Nat × Rd) := do
-  let (a, r) ← r.u8
-  if a < 128 then return (a, r)
-  let (b, r) ← r.u8
+def compactU16 : Read Nat := do
+  let a ← u8
+  if a < 128 then return a
+  let b ← u8
   guard (b ≠ 0)
-  if b < 128 then return (a % 128 + 128 * b, r)
-  let (c, r) ← r.u8
+  if b < 128 then return a % 128 + 128 * b
+  let c ← u8
   guard (0 < c ∧ c ≤ 3)
-  return (a % 128 + 128 * (b % 128) + 16384 * c, r)
+  return a % 128 + 128 * (b % 128) + 16384 * c
 
 /-- A LEB128 `u64` of at most ten bytes, without truncated bits or a
 trailing zero byte. -/
-def varint (r : Rd) : Option (Nat × Rd) := go 10 r 0 0
+def varint : Read Nat := go 10 0 0
 where
-  go : Nat → Rd → Nat → Nat → Option (Nat × Rd)
-    | 0, _, _, _ => none
-    | fuel + 1, r, val, shift => do
-      let (byte, r) ← r.u8
+  go : Nat → Nat → Nat → Read Nat
+    | 0, _, _ => failure
+    | fuel + 1, val, shift => do
+      let byte ← u8
       let val := (val ||| ((byte &&& 0x7f) <<< shift)) % 2 ^ 64
       if byte &&& 0x80 == 0 then
-        if val >>> shift != byte then none
-        if byte == 0 && shift != 0 then none
-        return (val, r)
-      else if shift + 7 ≥ 64 then none
-      else go fuel r val (shift + 7)
+        if val >>> shift != byte then failure
+        if byte == 0 && shift != 0 then failure
+        return val
+      else if shift + 7 ≥ 64 then failure
+      else go fuel val (shift + 7)
 
-def key (r : Rd) : Option (Pubkey × Rd) := do
-  let (x, r) ← r.take 32
-  return (← Pubkey.ofBytes? x, r)
+def key : Read Pubkey := do
+  let x ← (·.take 32)
+  StateT.lift (Pubkey.ofBytes? x)
 
 /-- A bincode `String`: u64 length, then UTF-8 bytes. -/
-def str (r : Rd) : Option (ByteArray × Rd) := do
-  let (n, r) ← r.u64
-  let (s, r) ← r.take n
-  if s.size > 0 && !s.validateUTF8 then none
-  return (s, r)
+def str : Read ByteArray := do
+  let n ← u64
+  let s ← (·.take n)
+  if s.size > 0 && !s.validateUTF8 then failure
+  return s
 
 /-- A bincode `bool` or `Option` tag: only 0 and 1 are accepted. -/
-def flag (r : Rd) : Option (Bool × Rd) := do
-  let (x, r) ← r.u8
-  if x > 1 then none
-  return (x == 1, r)
+def flag : Read Bool := do
+  let x ← u8
+  if x > 1 then failure
+  return (x == 1)
 
 /-- `n` items in sequence. -/
-@[specialize] def many (item : Rd → Option (α × Rd)) : Nat → Rd → Option (Array α × Rd)
-  | 0, r => some (#[], r)
-  | n + 1, r => do
-    let (xs, r) ← many item n r
-    let (x, r) ← item r
-    return (xs.push x, r)
+@[specialize] def many (item : Read α) : Nat → Read (Array α)
+  | 0 => pure #[]
+  | n + 1 => do
+    let xs ← many item n
+    let x ← item
+    return xs.push x
 
 /-- A `u64` length of at most `max`, then that many items. -/
-@[specialize] def vec (max : Nat) (item : Rd → Option (α × Rd)) (r : Rd) : Option (Array α × Rd) := do
-  let (n, r) ← r.u64
-  if n > max then none
-  many item n r
-
-/-- `Option<u64>`. -/
-def optU64 (r : Rd) : Option (Option Nat × Rd) := do
-  let (some?, r) ← r.flag
-  if !some? then return (none, r)
-  let (x, r) ← r.u64
-  return (some x, r)
+@[specialize] def vec (max : Nat) (item : Read α) : Read (Array α) := do
+  let n ← u64
+  if n > max then failure else many item n
 
 end Rd
 end Svm.Bincode

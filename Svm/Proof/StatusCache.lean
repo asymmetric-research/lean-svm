@@ -16,28 +16,12 @@ namespace SlotBank
 /-- Recording a transaction makes it processed. -/
 theorem isProcessed_recordProcessed (b : SlotBank) (tx : Txn) :
     (b.recordProcessed tx).isProcessed tx = true := by
-  unfold recordProcessed isProcessed
-  by_cases h : b.processed.any (·.1 = tx.recentBlockhash)
-  · simp only [h, ite_true, List.any_map, List.any_eq_true, Function.comp]
-    simp only [List.any_eq_true] at h
-    obtain ⟨p, hp, hh⟩ := h
-    refine ⟨p, hp, ?_⟩
-    simp_all
-  · simp [h]
+  simp [recordProcessed, isProcessed]
 
 /-- Recording a transaction keeps the others processed. -/
 theorem isProcessed_recordProcessed_of (b : SlotBank) (tx tx' : Txn)
     (h : b.isProcessed tx = true) : (b.recordProcessed tx').isProcessed tx = true := by
-  unfold isProcessed at h
-  unfold recordProcessed isProcessed
-  simp only [List.any_eq_true] at h
-  obtain ⟨p, hp, hh⟩ := h
-  by_cases hg : b.processed.any (·.1 = tx'.recentBlockhash)
-  · simp only [hg, ite_true, List.any_map, List.any_eq_true, Function.comp]
-    refine ⟨p, hp, ?_⟩
-    by_cases e : p.1 = tx'.recentBlockhash <;> simp_all
-  · simp only [hg, Bool.false_eq_true, ↓reduceIte, List.any_cons, Bool.or_eq_true]
-    exact Or.inr (List.any_eq_true.mpr ⟨p, hp, hh⟩)
+  simp_all [recordProcessed, isProcessed]
 
 end SlotBank
 

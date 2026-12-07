@@ -42,7 +42,7 @@ private def runImage (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
 def cachedImage (c : ProgramCache) (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) (a : Account) (deprecated : Bool) : InstrOutcome :=
   match c.lookup env.features a with
-  | none => { txn := t, cu, result := .error .unsupportedProgramId }
+  | none => { txn := t, cu, result := .fail .unsupportedProgramId }
   | some image => (runImage invoke env t instr cu image deprecated).val
 
 theorem cachedImage_eq (c : ProgramCache) : cachedImage c = Svm.executeImage := by
@@ -84,8 +84,7 @@ private def instructions (cache : ProgramCache) (env : ExecEnv) (tx : Txn) (writ
     | some ix =>
       let o := (topLevel cache).val env t (tx.instrInfo writable ix) cu i
       match o.result with
-      | .gap g => ⟨o.txn, o.cu, .gap g⟩
-      | .error e => ⟨o.txn, o.cu, .error (i, e)⟩
+      | .error h => ⟨o.txn, o.cu, .error (h.map (i, ·))⟩
       | .ok () => instructions cache env tx writable o.txn o.cu (i + 1) fuel
 
 private theorem instructions_eq (c : ProgramCache) : instructions c = Svm.runInstructions := by

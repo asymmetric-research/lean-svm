@@ -18,7 +18,7 @@ namespace Svm.Bincode
 /-- How a value of `α` is written, and how one is read at a reader's position. -/
 structure Codec (α : Type) where
   enc : α → ByteArray
-  dec : Rd → Option (α × Rd)
+  dec : Read α
 
 namespace Codec
 
@@ -75,35 +75,34 @@ def u128 : Codec Nat := uint 16
 /-- Two values, one after the other. -/
 @[inline] def prod (a : Codec α) (b : Codec β) : Codec (α × β) where
   enc p := a.enc p.1 ++ b.enc p.2
-  dec r := do
-    let (x, r) ← a.dec r
-    let (y, r) ← b.dec r
-    return ((x, y), r)
+  dec := do return (← a.dec, ← b.dec)
+
+scoped infixr:65 " ⊗ " => prod
 
 /-- `c`, accepting only the values that satisfy `p`. -/
 @[inline] def filter (c : Codec α) (p : α → Bool) : Codec α where
   enc := c.enc
-  dec r := do
-    let (x, r) ← c.dec r
-    if p x then return (x, r) else none
+  dec := do
+    let x ← c.dec
+    if p x then return x else failure
 
 /-- Values of another type, converted to and from those that `c` writes. -/
 @[inline] def map (f : α → β) (g : β → α) (c : Codec α) : Codec β :=
-  ⟨fun y => c.enc (g y), fun r => (c.dec r).map fun w => (f w.1, w.2)⟩
+  ⟨fun y => c.enc (g y), f <$> c.dec⟩
 
 /-- `c`, then bytes that are not kept, which `s` reads and writes. -/
-@[inline] def followedBy (c : Codec α) (s : Codec Unit) : Codec α := (c.prod s).map (·.1) (·, ())
+@[inline] def followedBy (c : Codec α) (s : Codec Unit) : Codec α := (c ⊗ s).map (·.1) (·, ())
 
 /-- A two's complement `i64`. -/
 def i64 : Codec Int64 := u64.map (fun n => (UInt64.ofNat n).toInt64) (·.toUInt64.toNat)
 
 /-- No bytes, read as `x`. -/
-@[inline] def const (x : α) : Codec α := ⟨fun _ => .empty, fun r => some (x, r)⟩
+@[inline] def const (x : α) : Codec α := ⟨fun _ => .empty, pure x⟩
 
 /-- A value that is there exactly when `present`, as a flag elsewhere says. -/
 @[inline] def when (present : Bool) (c : Codec α) : Codec (Option α) :=
   ⟨fun | some x => c.enc x | none => .empty,
-   fun r => if present then (c.dec r).map fun w => (some w.1, w.2) else some (none, r)⟩
+   if present then some <$> c.dec else pure none⟩
 
 /-- A discriminant that must be `n`: a view of one variant of an enum. -/
 @[inline] def tag (c : Codec Nat) (n : Nat) : Codec Unit := (c.filter (· == n)).map (fun _ => ()) fun () => n
@@ -120,7 +119,7 @@ def i64 : Codec Int64 := u64.map (fun n => (UInt64.ofNat n).toInt64) (·.toUInt6
 
 /-- A byte string after its length in `unit`-byte words, written with `len`. -/
 @[inline] def sized (len : Codec Nat) (unit : Nat) : Codec ByteArray :=
-  ⟨fun x => len.enc (x.size / unit) ++ x, fun r => (len.dec r).bind fun w => w.2.take (w.1 * unit)⟩
+  ⟨fun x => len.enc (x.size / unit) ++ x, do let w ← len.dec; (·.take (w * unit))⟩
 
 /-- A bincode `String`: its `u64` length, then UTF-8 bytes. -/
 @[inline] def str : Codec ByteArray := ⟨fun s => u64.enc s.size ++ s, Rd.str⟩
@@ -149,7 +148,7 @@ def compactU16 : Codec Nat where
 /-- A `short_vec`: its compact-`u16` length, at most `max`, then the values. -/
 @[inline] def shortVec (max : Nat) (c : Codec α) : Codec (Array α) :=
   ⟨fun xs => compactU16.enc xs.size ++ (many xs.size c).enc xs,
-   fun r => (compactU16.dec r).bind fun w => if w.1 > max then none else Rd.many c.dec w.1 w.2⟩
+   do let n ← compactU16.dec; if n > max then failure else Rd.many c.dec n⟩
 
 /-! ## Enums -/
 
@@ -167,13 +166,11 @@ that no variant has does not decode; a value that no variant recognises
 writes nothing. -/
 @[inline] def variants (tag : Codec Nat) (vs : List (Variant α)) : Codec α where
   enc v := (vs.findSome? fun c => (c.match? v).map fun x => tag.enc c.tag ++ c.payload.enc x).getD .empty
-  dec r := do
-    let (t, r) ← tag.dec r
+  dec := do
+    let t ← tag.dec
     match vs.find? (·.tag == t) with
-    | none => none
-    | some c =>
-      let (x, r) ← c.payload.dec r
-      return (c.build x, r)
+    | none => failure
+    | some c => c.build <$> c.payload.dec
 
 /-- `variant tag payload C x₁ … xₙ`: the variant of the constructor `C` with
 fields `x₁ … xₙ`: `tag`, then `payload`, which holds the fields as `C` takes
@@ -202,14 +199,14 @@ macro_rules
 back from them.  A record is written field by field in `do` notation. -/
 structure Fields (s a : Type) where
   enc : s → ByteArray × a
-  dec : Rd → Option (a × Rd)
+  dec : Read a
 
 @[always_inline, inline] protected def Fields.pure (x : a) : Fields s a :=
-  ⟨fun _ => (.empty, x), fun r => some (x, r)⟩
+  ⟨fun _ => (.empty, x), Pure.pure x⟩
 
 @[always_inline, inline] protected def Fields.bind (p : Fields s a) (f : a → Fields s b) : Fields s b where
   enc v := let w := p.enc v; let w' := (f w.2).enc v; (w.1 ++ w'.1, w'.2)
-  dec r := (p.dec r).bind fun w => (f w.1).dec w.2
+  dec := p.dec >>= fun x => (f x).dec
 
 @[always_inline] instance : Monad (Fields s) where
   pure := Fields.pure

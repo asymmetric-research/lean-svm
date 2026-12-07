@@ -25,22 +25,24 @@ inductive Halt (ε : Type) where
   | gap (reason : Gap)
   deriving Repr, DecidableEq
 
-inductive Completion (ε : Type) where
-  | ok (u : Unit)
-  | error (e : ε)
-  | gap (reason : Gap)
-  deriving Repr, DecidableEq
+def Halt.map (f : α → β) : Halt α → Halt β
+  | .failed e => .failed (f e)
+  | .gap g => .gap g
 
-def Completion.ofExcept : Except ε Unit → Completion ε
-  | .ok u => .ok u
-  | .error e => .error e
+deriving instance DecidableEq for Except
 
-theorem Completion.ofExcept_ok {r : Except ε Unit} : ofExcept r = .ok () ↔ r = .ok () := by
-  cases r <;> simp [ofExcept]
+abbrev Completion (ε : Type) := Except (Halt ε) Unit
 
-def Completion.ofHost : Except (Halt ε) Unit → Completion ε
-  | .ok u => .ok u
-  | .error (.failed e) => .error e
-  | .error (.gap g) => .gap g
+namespace Completion
+
+@[match_pattern] abbrev fail (e : ε) : Completion ε := .error (.failed e)
+@[match_pattern] abbrev gap (g : Gap) : Completion ε := .error (.gap g)
+
+def ofExcept (r : Except ε Unit) : Completion ε := r.mapError .failed
+
+theorem ofExcept_ok {r : Except ε Unit} : ofExcept r = .ok () ↔ r = .ok () := by
+  cases r <;> simp [ofExcept, Except.mapError]
+
+end Completion
 
 end Svm

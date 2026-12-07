@@ -48,6 +48,8 @@ derive_inv_for (FixedCtx r i0) regs readBytes
 derive_inv_for (FixedCtx r i0) regs readSlice
 derive_inv_for (FixedCtx r i0) regs writeBytes
 derive_inv_for (FixedCtx r i0) regs writeSlice
+derive_inv_for (FixedCtx r i0) regs readSliceDescs
+derive_inv_for (FixedCtx r i0) regs readDescBytes
 derive_inv_for (FixedCtx r i0) regs abort
 derive_inv_for (FixedCtx r i0) regs translateString
 derive_inv_for (FixedCtx r i0) regs panic

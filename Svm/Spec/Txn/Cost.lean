@@ -1,5 +1,6 @@
 import Svm.Spec.Txn.Execute
 import Svm.Spec.SlotParams
+import Svm.Spec.Runtime.AccountStore
 
 /-!
 # Transaction cost
@@ -102,7 +103,7 @@ structure CostTracker where
   blockCost : Nat := 0
   allocatedDataSize : Nat := 0
   /-- Cost charged to each account written so far. -/
-  accountCost : List (Pubkey × Nat) := []
+  accountCost : AddressMap Nat := ∅
 
 namespace CostTracker
 
@@ -122,17 +123,15 @@ does not fit in the block.  `writable` are the accounts it may write. -/
 def tryAdd (t : CostTracker) (features : FeatureSet) (params : SlotParams) (writable : List Pubkey) (c : TxnCost) :
     Option CostTracker :=
   let limit := accountCostLimit features params
-  let costOf (k : Pubkey) : Option Nat := (t.accountCost.find? (·.1 = k)).map (·.2)
   if t.blockCost + c.units > blockCostLimit features params then none
   else if c.units > limit then none
   else if t.allocatedDataSize + c.allocatedDataSize > params.maxBlockAccountsDataSizeDelta then none
-  else if writable.any fun k => (costOf k).any fun x => x + c.units > limit then none
+  else if writable.any fun k => t.accountCost[k]?.any fun x => x + c.units > limit then none
   else
     some { blockCost := t.blockCost + c.units
            allocatedDataSize := t.allocatedDataSize + c.allocatedDataSize
            accountCost := writable.foldl (init := t.accountCost) fun acc k =>
-             if acc.any (·.1 = k) then acc.map fun (k', x) => if k' = k then (k', sat32 (x + c.units)) else (k', x)
-             else (k, c.units) :: acc }
+             acc.insert k (match acc[k]? with | some x => sat32 (x + c.units) | none => c.units) }
 
 end CostTracker
 end Svm

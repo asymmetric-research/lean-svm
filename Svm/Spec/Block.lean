@@ -123,15 +123,11 @@ def sysvars (b : SlotBank) : SysvarCache :=
 
 /-- Firedancer `fd_txncache_query`. -/
 def isProcessed (b : SlotBank) (tx : Txn) : Bool :=
-  b.processed.any fun (h, hashes) => h = tx.recentBlockhash && hashes.contains tx.messageHash
+  b.processed.contains ⟨tx.recentBlockhash, tx.messageHash⟩
 
 /-- Firedancer `fd_txncache_insert`. -/
 def recordProcessed (b : SlotBank) (tx : Txn) : SlotBank :=
-  let h := tx.recentBlockhash
-  { b with processed :=
-      if b.processed.any (·.1 = h) then
-         b.processed.map fun (g, hashes) => if g = h then (g, tx.messageHash :: hashes) else (g, hashes)
-       else (h, [tx.messageHash]) :: b.processed }
+  { b with processed := b.processed.insert ⟨tx.recentBlockhash, tx.messageHash⟩ () }
 
 def toBank (b : SlotBank) : Bank :=
   { features := b.features, slot := b.slot, sysvars := b.sysvars
@@ -212,7 +208,7 @@ def updateRecentBlockhashes (b : SlotBank) (blockhash : ByteArray) : SlotBank :=
   -- A blockhash that left the queue cannot be named any more; its part of
   -- the status cache goes with it.
   let b := { b with blockhashQueue := q
-                    processed := b.processed.filter fun (h, _) => q.any (·.1 = h) }
+                    processed := b.processed.filter fun k _ => q.any (·.1 = k.blockhash) }
   b.setSysvar Pubkey.sysvarRecentBlockhashes (RecentBlockhashes.ofQueue q)
 
 /-- Mark this slot and clear any skipped slots. Preserve the account's other fields. -/

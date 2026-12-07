@@ -281,7 +281,7 @@ theorem readOld_eq (n : Nat) (r : Rd) :
     · simp only [h128, ite_false, Option.bind_some, const, reduceCtorEq]
       by_cases hn : w.1 = n
       · subst hn
-        simp only [ite_true, Option.bind_some]
+        simp only [ite_true, Bincode.Read.pure_apply, Option.bind_some]
       · simp only [hn, ite_false, Option.bind_none, bind_none_right]
 
 theorem smap (f : α → β) (x : StateT Rd Option α) (r : Rd) :

@@ -82,6 +82,93 @@ def infoSize : CpiAbi → Nat
   | .c => 56
   | .rust => 48
 
+/-- Offset of `data_len` inside C `SolAccountInfo`. -/
+def cDataLenOff : Nat := 16
+
+/-- Decoded CPI instruction header; C gives the program id by pointer, Rust inline. -/
+structure RawInstr where
+  program : Sum Nat Pubkey := .inl 0
+  metas : SliceDesc := {}
+  data : SliceDesc := {}
+  deriving Inhabited
+
+/-- Decoded CPI account meta; C gives the pubkey by pointer, Rust inline. -/
+structure RawMeta where
+  key : Sum Nat Pubkey := .inl 0
+  isWritable : UInt8 := 0
+  isSigner : UInt8 := 0
+  deriving Inhabited
+
+/-- C `SolAccountInfo` (56 bytes). -/
+structure CAccountInfo where
+  keyAddr : Nat := 0
+  lamportsAddr : Nat := 0
+  dataAddr : Nat := 0
+  ownerAddr : Nat := 0
+  deriving Inhabited
+
+/-- Rust `AccountInfo` (48 bytes): `Rc<RefCell<...>>` pointers for lamports and data. -/
+structure RustAccountInfo where
+  keyAddr : Nat := 0
+  lamportsRc : Nat := 0
+  dataRc : Nat := 0
+  ownerAddr : Nat := 0
+  deriving Inhabited
+
+section
+open Bincode Codec
+
+/-- Rust `StableVec` `(addr, cap, len)`, discarding `cap`. -/
+private def stableVec : Codec SliceDesc := record do
+  let vaddr ← field (·.vaddr) u64
+  field (fun _ => ()) (skip 8)
+  let len ← field (·.len) u64
+  return { vaddr, len }
+
+def instrCodec : CpiAbi → Codec RawInstr
+  | .c => record do
+    let p ← field (fun | { program := .inl a, .. } => a | _ => 0) u64
+    let metas ← field (·.metas) SliceDesc.codec
+    let data ← field (·.data) SliceDesc.codec
+    return { program := .inl p, metas, data }
+  | .rust => record do
+    let metas ← field (·.metas) stableVec
+    let data ← field (·.data) stableVec
+    let p ← field (fun | { program := .inr k, .. } => k | _ => .zero) key
+    return { program := .inr p, metas, data }
+
+def metaCodec : CpiAbi → Codec RawMeta
+  | .c => record do
+    let k ← field (fun | { key := .inl a, .. } => a | _ => 0) u64
+    let isWritable ← field (·.isWritable) byte
+    let isSigner ← field (·.isSigner) byte
+    field (fun _ => ()) (skip 6)
+    return { key := .inl k, isWritable, isSigner }
+  | .rust => record do
+    let k ← field (fun | { key := .inr pk, .. } => pk | _ => .zero) key
+    let isSigner ← field (·.isSigner) byte
+    let isWritable ← field (·.isWritable) byte
+    return { key := .inr k, isWritable, isSigner }
+
+def cInfoCodec : Codec CAccountInfo := record do
+  let keyAddr ← field (·.keyAddr) u64
+  let lamportsAddr ← field (·.lamportsAddr) u64
+  field (fun _ => ()) (skip 8)  -- `data_len`
+  let dataAddr ← field (·.dataAddr) u64
+  let ownerAddr ← field (·.ownerAddr) u64
+  field (fun _ => ()) (skip 16) -- `rent_epoch`, flags and padding
+  return { keyAddr, lamportsAddr, dataAddr, ownerAddr }
+
+def rustInfoCodec : Codec RustAccountInfo := record do
+  let keyAddr ← field (·.keyAddr) u64
+  let lamportsRc ← field (·.lamportsRc) u64
+  let dataRc ← field (·.dataRc) u64
+  let ownerAddr ← field (·.ownerAddr) u64
+  field (fun _ => ()) (skip 16) -- `rent_epoch`, flags and padding
+  return { keyAddr, lamportsRc, dataRc, ownerAddr }
+
+end
+
 end CpiAbi
 
 /-! ## Memory helpers -/
@@ -111,15 +198,14 @@ pointer and count, data pointer and length.  Rust layout: metas vector,
 data vector (pointer, capacity, length each), program id. -/
 def translateInstruction (abi : CpiAbi) (va : Nat) : SysM CpiInstr := do
   let raw ← readBytes (← ld va 8 abi.instrSize) abi.instrSize
-  let (metasAddr, metasCnt, dataAddr, dataLen) : Nat × Nat × Nat × Nat :=
-    match abi with
-    | .c => (u64At raw 8, u64At raw 16, u64At raw 24, u64At raw 32)
-    | .rust => (u64At raw 0, u64At raw 16, u64At raw 24, u64At raw 40)
-  let programId ← match abi with
-    | .c => do readPubkey (← ld (u64At raw 0) 1 32)
-    | .rust => pubkeyOf (raw.extract 48 80)
-  let metasLoc ← sliceLd metasAddr abi.metaAlign (satMul metasCnt abi.metaSize)
-  let dataLoc ← sliceLd dataAddr 1 dataLen
+  let hdr := abi.instrCodec.readAt abi.instrSize raw 0
+  let programId ← match hdr.program with
+    | .inl addr => do readPubkey (← ld addr 1 32)
+    | .inr k => pure k
+  let metasCnt := hdr.metas.len
+  let dataLen := hdr.data.len
+  let metasLoc ← sliceLd hdr.metas.vaddr abi.metaAlign (satMul metasCnt abi.metaSize)
+  let dataLoc ← sliceLd hdr.data.vaddr 1 dataLen
   if metasCnt > maxInstrAccounts then fail .syscall
   if dataLen > maxCpiInstrDataLen then fail .syscall
   charge (satAdd (dataLen / cpiBytesPerUnit)
@@ -127,16 +213,12 @@ def translateInstruction (abi : CpiAbi) (va : Nat) : SysM CpiInstr := do
   let rawMetas ← readSlice metasLoc (metasCnt * abi.metaSize)
   let mut metas : Array CpiMeta := #[]
   for i in [0:metasCnt] do
-    let off := i * abi.metaSize
-    -- C: key pointer, is_writable, is_signer.  Rust: key, is_signer, is_writable.
-    let (isWritable, isSigner) : UInt8 × UInt8 := match abi with
-      | .c => (rawMetas.get! (off + 8), rawMetas.get! (off + 9))
-      | .rust => (rawMetas.get! (off + 33), rawMetas.get! (off + 32))
-    if isSigner > 1 || isWritable > 1 then fail (.instr .invalidArgument)
-    let key ← match abi with
-      | .c => do readPubkey (← ld (u64At rawMetas off) 1 32)
-      | .rust => pubkeyOf (rawMetas.extract off (off + 32))
-    metas := metas.push { key, isWritable := isWritable == 1, isSigner := isSigner == 1 }
+    let m := abi.metaCodec.readAt abi.metaSize rawMetas (i * abi.metaSize)
+    if m.isSigner > 1 || m.isWritable > 1 then fail (.instr .invalidArgument)
+    let key ← match m.key with
+      | .inl addr => do readPubkey (← ld addr 1 32)
+      | .inr k => pure k
+    metas := metas.push { key, isWritable := m.isWritable == 1, isSigner := m.isSigner == 1 }
   return { programId, metas, data := ← readSlice dataLoc dataLen }
 
 /-- Derive the addresses the caller signs for: one per seed list, derived
@@ -144,19 +226,13 @@ from the caller's program id.  Unlike `sol_create_program_address`, an
 invalid seed list is an error. -/
 def translateSigners (seedsVa cnt : Nat) (callerProgram : Pubkey) : SysM (Array ByteArray) := do
   if cnt = 0 then return #[]
-  let l ← sliceLd seedsVa 8 (satMul cnt 16)
-  if cnt > maxCpiSigners then fail .syscall
-  let lists ← readSlice l (cnt * 16)
+  let lists ← readSliceDescs seedsVa cnt (some (maxCpiSigners, .syscall))
   let mut signers : Array ByteArray := #[]
-  for i in [0:cnt] do
-    let seedsCnt := u64At lists (16 * i + 8)
-    let sl ← sliceLd (u64At lists (16 * i)) 8 (satMul seedsCnt 16)
-    if seedsCnt > pdaSeedsMax then fail (.instr .maxSeedLengthExceeded)
-    let vecs ← readSlice sl (seedsCnt * 16)
+  for list in lists do
+    let seedDescs ← readSliceDescs list.vaddr list.len (some (pdaSeedsMax, .instr .maxSeedLengthExceeded))
     let mut seeds : Array ByteArray := #[]
-    for j in [0:seedsCnt] do
-      let sz := u64At vecs (16 * j + 8)
-      seeds := seeds.push (← readSlice (← sliceLd (u64At vecs (16 * j)) 1 sz) sz)
+    for d in seedDescs do
+      seeds := seeds.push (← readDescBytes d)
     if seeds.any (·.size > pdaSeedMemMax) then fail .syscall
     match derivePda callerProgram.bytes seeds none with
     | some addr => signers := signers.push addr
@@ -237,15 +313,17 @@ def translateCallerAccount (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
   let m := ctx.accMetas[callerIdx]?.getD {}
   let inputStart := inputRegionStart.toNat
   let base := j * abi.infoSize
-  let ownerAddr := match abi with
-    | .c => u64At rawInfos (base + 32)
-    | .rust => u64At rawInfos (base + 24)
-  if u64At rawInfos base ≠ m.vmKeyAddr then fail .syscall
+  let cInfo := CpiAbi.cInfoCodec.readAt abi.infoSize rawInfos base
+  let rInfo := CpiAbi.rustInfoCodec.readAt abi.infoSize rawInfos base
+  let (keyAddr, ownerAddr) := match abi with
+    | .c => (cInfo.keyAddr, cInfo.ownerAddr)
+    | .rust => (rInfo.keyAddr, rInfo.ownerAddr)
+  if keyAddr ≠ m.vmKeyAddr then fail .syscall
   if ownerAddr ≠ m.vmOwnerAddr then fail .syscall
   let lamportsVaddr ← match abi with
-    | .c => pure (u64At rawInfos (base + 8))
+    | .c => pure cInfo.lamportsAddr
     | .rust => do
-      let cell := refCellPayload (u64At rawInfos (base + 8))
+      let cell := refCellPayload rInfo.lamportsRc
       let v ← loadU64 (← ld cell 8 8)
       -- The cell itself must not live in the input region.
       if cell ≥ inputStart then fail .syscall
@@ -254,12 +332,13 @@ def translateCallerAccount (abi : CpiAbi) (infosVa : Nat) (rawInfos : ByteArray)
   let lamports ← st lamportsVaddr 8 8
   let owner ← st ownerAddr 1 32
   let (dataVaddr, lenVaddr) ← match abi with
-    | .c => pure (u64At rawInfos (base + 24), infosVa + base + 16)
+    | .c => pure (cInfo.dataAddr, infosVa + base + CpiAbi.cDataLenOff)
     | .rust => do
-      let cell := refCellPayload (u64At rawInfos (base + 16))
+      let cell := refCellPayload rInfo.dataRc
       if cell ≥ inputStart then fail .syscall
-      let slice ← readBytes (← ld cell 8 16) 16
-      pure (u64At slice 0, satAdd cell 8)
+      let slice ← readBytes (← ld cell 8 SliceDesc.size) SliceDesc.size
+      let desc := SliceDesc.codec.readAt SliceDesc.size slice 0
+      pure (desc.vaddr, satAdd cell 8)
   if dataVaddr ≠ m.vmDataAddr then fail .syscall
   if lenVaddr ≥ inputStart then fail .syscall
   let len ← st lenVaddr 1 8
@@ -416,8 +495,8 @@ def invokeSignedCore (abi : CpiAbi) (invoke : Invoker)
   let rawInfos ← readSlice infosLoc infosSz
   let mut infoKeys : Array ByteArray := #[]
   for j in [0:infoCnt] do
-    infoKeys := infoKeys.push
-      (← readBytes (← ld (u64At rawInfos (j * abi.infoSize)) 1 32) 32)
+    let keyAddr := Bincode.Codec.u64.readAt 8 rawInfos (j * abi.infoSize)
+    infoKeys := infoKeys.push (← readBytes (← ld keyAddr 1 32) 32)
   let accounts ← translateAccounts abi infosVa rawInfos infoKeys callee
   let mut refresh : Array Bool := #[]
   for ca in accounts do
@@ -430,8 +509,7 @@ def invokeSignedCore (abi : CpiAbi) (invoke : Invoker)
   set { s with vm := { s.vm with cu := o.cu }
                ctx := { s.ctx with txn := o.txn } }
   match o.result with
-  | .gap g => throw (.gap g)
-  | .error e => fail (.instr e)
+  | .error h => throw (h.map .instr)
   | .ok () => pure ()
   setR0 0
   for ca in accounts do

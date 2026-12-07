@@ -32,7 +32,7 @@ def checkCase (v : Array Nat) : Bool := Id.run do
         | 0 => { blockCost := blockLimit - 1 + over }
         | 2 => { allocatedDataSize := dataLimit - 1 + over }
         | 3 => { blockCost := accountLimit - 1 + over,
-                 accountCost := [(key, accountLimit - 1 + over)] }
+                 accountCost := (∅ : AddressMap Nat).insert key (accountLimit - 1 + over) }
         | _ => {}
       let cost : TxnCost :=
         { units := if kind = 1 then accountLimit + over else 1
@@ -43,7 +43,7 @@ def checkCase (v : Array Nat) : Bool := Id.run do
       if let some added := result then
         if added.blockCost != tracker.blockCost + cost.units ||
            added.allocatedDataSize != tracker.allocatedDataSize + cost.allocatedDataSize then return false
-        if kind = 3 && added.accountCost != [(key, accountLimit)] then return false
+        if kind = 3 && added.accountCost != (∅ : AddressMap Nat).insert key accountLimit then return false
   let bank : SlotBank :=
     { features, slot := v[1]!, parentSlot := v[1]! - 1
       epochStakes := .unavailable

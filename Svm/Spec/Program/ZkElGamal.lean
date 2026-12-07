@@ -73,7 +73,7 @@ def writeAll (ix : InstrInfo) (cu : Nat) (t : TxnCtx) : List Write → InstrOutc
   | [] => ⟨t,cu,.ok ()⟩
   | w :: rest =>
     match w.apply t ix with
-    | .error e => ⟨t,cu,.error e⟩
+    | .error e => ⟨t,cu,.fail e⟩
     | .ok next => writeAll ix cu next rest
 
 private def account (t : TxnCtx) (ix : InstrInfo) (i : Nat) : Except InstrError (Pubkey × Account) := do
@@ -119,13 +119,13 @@ def verifyContext (op : Op) (tag : UInt8) (t : TxnCtx) (ix : InstrInfo) : Except
   return [.data i ((authority.bytes.push tag) ++ ctx)]
 
 def execute (f : FeatureSet) (t : TxnCtx) (ix : InstrInfo) (cu : Nat) : InstrOutcome := Id.run do
-  if !f.active .reenable_zk_elgamal_proof_program || ix.data.isEmpty then return ⟨t,cu,.error .invalidInstructionData⟩
+  if !f.active .reenable_zk_elgamal_proof_program || ix.data.isEmpty then return ⟨t,cu,.fail .invalidInstructionData⟩
   let tag := ix.data.get! 0
-  let some op := decode tag | return ⟨t,cu,.error .invalidInstructionData⟩
-  if cu < op.layout.cost then return ⟨t,0,.error .computationalBudgetExceeded⟩
+  let some op := decode tag | return ⟨t,cu,.fail .invalidInstructionData⟩
+  if cu < op.layout.cost then return ⟨t,0,.fail .computationalBudgetExceeded⟩
   let cu := cu-op.layout.cost
   match (if op == .close then closeContext t ix else verifyContext op tag t ix) with
-  | .error e => return ⟨t,cu,.error e⟩
+  | .error e => return ⟨t,cu,.fail e⟩
   | .ok writes => return writeAll ix cu t writes
 
 end Svm.ZkElGamal

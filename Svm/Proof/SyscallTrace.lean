@@ -10,17 +10,18 @@ namespace Svm
 theorem run_syscall {σ : Type} {p : Program} {h : SyscallHandler σ} {s s' : VmState} {env : σ}
     {k : U32} (hst : step p s = .syscall k s') :
     run p h s env =
-      match h k s' env with
-      | .ok s'' env' => run p h { s'' with cu := min s''.cu s'.cu } env'
-      | .gap g s'' env' => .gap g { s'' with cu := min s''.cu s'.cu } env'
-      | .error f s'' env' => .fault f { s'' with cu := min s''.cu s'.cu } env' := by
+      let ⟨status, s'', env'⟩ := h k s' env
+      let vm := { s'' with cu := min s''.cu s'.cu }
+      match status with
+      | .ok () => run p h vm env'
+      | .error e => ⟨.error e, vm, env'⟩ := by
   have hcu := step_syscall_cu hst
   show runFuel p h (s.cu + 1) s env = _
   unfold runFuel
   simp only [hst]
-  cases h k s' env with
-  | ok s'' env' => exact runFuel_eq_run p h _ _ _ (by simp only; omega)
-  | error _ _ _ | gap _ _ _ => rfl
+  rcases h k s' env with ⟨_ | _, s'', env'⟩
+  · rfl
+  · exact runFuel_eq_run p h _ _ _ (by simp only; omega)
 
 /-- A run of the VM that exits is a run in the sense of `ExitsInS`, for any
 syscall handler within `Sys`. -/
@@ -63,12 +64,9 @@ theorem run_exit_exitsInS {σ : Type} {p : Program} (h : SyscallHandler σ) (env
         | syscall k m₁ =>
           rw [he] at hst
           rw [run_syscall (show step p _ = .syscall k { m₁ with cu := c } from hst)] at hr
-          cases hk : h k { m₁ with cu := c } env with
-          | error _ _ _ | gap _ _ _ =>
-            rw [hk] at hr
-            cases hr
-          | ok s'' env' =>
-            rw [hk] at hr
+          rcases hk : h k { m₁ with cu := c } env with ⟨_ | ⟨⟩, s'', env'⟩
+          · rw [hk] at hr; cases hr
+          · rw [hk] at hr
             have hs : Sys k (envOf env) m₁ (envOf env') s''.toMachine := hh k _ env s'' env' hk
             obtain ⟨n, hx⟩ := ih (min s''.cu c) (by omega) s''.toMachine env' s₁ env₁ hr
             exact ⟨n + 1, .sys hi he hs hx⟩

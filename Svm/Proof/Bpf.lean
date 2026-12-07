@@ -49,6 +49,6 @@ theorem bpfReturn_ok {cfg : SerializeCfg} {sr : Serialized} {t final : TxnCtx} {
     (wrote : deserializeParameters cfg (pullAccounts sr.regions instr t m.mem) instr deprecated
       sr.preLens (sr.bufferAfter m.mem.input) = (.ok (), final)) :
     bpfReturn cfg sr t instr deprecated {m with cu} = {txn := final, cu, result := .ok ()} := by
-  simp [bpfReturn, zero, wrote, Completion.ofExcept]
+  simp [bpfReturn, zero, wrote, Completion.ofExcept, Except.mapError]
 
 end Svm

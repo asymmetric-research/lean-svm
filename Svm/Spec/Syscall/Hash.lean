@@ -28,15 +28,12 @@ def hashSyscall (hash : ByteArray → ByteArray) (outLen : Nat) : Syscall :=
     charge hashBaseCost
     let [out] ← translateMut [{ vaddr := resultAddr, align := 1, sz := outLen, isSlice := true }]
       | fail .syscall
+    let descs ← readSliceDescs valsAddr valsLen
     let mut msg := ByteArray.empty
-    if valsLen > 0 then
-      let vl ← ld valsAddr 8 (valsLen * 16)
-      let vecs ← readBytes vl (valsLen * 16)
-      for i in [0:valsLen] do
-        let len := u64At vecs (16 * i + 8)
-        let l ← sliceLd (u64At vecs (16 * i)) 1 len
-        charge (max memOpBaseCost (satMul hashByteCost (len / 2)))
-        msg := msg ++ (← readSlice l len)
+    for d in descs do
+      let l ← sliceLd d.vaddr 1 d.len
+      charge (max memOpBaseCost (satMul hashByteCost (d.len / 2)))
+      msg := msg ++ (← readSlice l d.len)
     writeSlice out (hash msg)
     setR0 0
 

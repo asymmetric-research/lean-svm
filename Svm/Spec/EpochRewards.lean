@@ -48,18 +48,27 @@ def rateEpoch (bank : SlotBank) :=
 
 abbrev Weights := PubkeyMap Nat
 
+/-- The `reward_epoch_delegated_stakes` PDA layout: the rewarded epoch, then
+a `Vec` of `(vote, stake)` pairs. -/
+structure DelegatedWeights where
+  epoch : Nat
+  rows : Array (Pubkey × Nat)
+
+open Bincode.Codec in
+def DelegatedWeights.codec : Bincode.Codec DelegatedWeights := record do
+  let epoch ← field (·.epoch) u64
+  let rows ← field (·.rows) (vec maxValidators (key ⊗ u64))
+  return { epoch, rows }
+
+def DelegatedWeights.maxByteSize : Nat := 16 + 40 * maxValidators
+
 def readWeights (bank : SlotBank) (epoch : Nat) : Option Weights := do
   let account ← bank.account (← weightsAddress)
-  let count := loadLE account.data 8 8
-  guard (account.owner == Pubkey.systemProgram && loadLE account.data 0 8 == epoch &&
-    count ≤ maxValidators && account.data.size == 16 + 40 * count)
-  let mut rows := #[]
-  for index in [:count] do
-    let offset := 16 + 40 * index
-    let key ← Pubkey.ofBytes? (account.data.extract offset (offset + 32))
-    rows := rows.push (key, loadLE account.data (offset + 32) 8)
-  let weights := PubkeyMap.ofArray rows id
-  guard (weights.keys.length == count)
+  guard (account.owner == Pubkey.systemProgram)
+  let decoded ← DelegatedWeights.codec.decodeExact account.data
+  guard (decoded.epoch == epoch)
+  let weights := PubkeyMap.ofArray decoded.rows id
+  guard (weights.keys.length == decoded.rows.size)
   return weights
 
 structure Rewards where

@@ -558,7 +558,7 @@ theorem syscallHandler_ok' {f : FeatureSet} {memCfg : MemCfg} {invoke : Invoker}
     {name : String} {sc : Syscall}
     (hn : syscallByKey f false (UInt32.ofNat key.toNat) = some name)
     (ht : Sys.byName? invoke name = some sc) {s s' : VmState} {env env' : InvokeCtx}
-    (h : syscallHandler f memCfg invoke key s env = .ok s' env') :
+    (h : syscallHandler f memCfg invoke key s env = .exit s' env') :
     (Sys.invoke sc { vm := s, ctx := env, memCfg }).1 = .ok () ∧
       s' = (Sys.invoke sc { vm := s, ctx := env, memCfg }).2.vm ∧
       env' = (Sys.invoke sc { vm := s, ctx := env, memCfg }).2.ctx := by
@@ -578,20 +578,11 @@ theorem syscallHandler_ok {f : FeatureSet} {memCfg : MemCfg} {invoke : Invoker} 
     {name : String} {sc : Syscall}
     (hn : firstSyscalls.find? (symbolKey · == UInt32.ofNat key.toNat) = some name)
     (ht : Sys.byName? invoke name = some sc) {s s' : VmState} {env env' : InvokeCtx}
-    (h : syscallHandler f memCfg invoke key s env = .ok s' env') :
+    (h : syscallHandler f memCfg invoke key s env = .exit s' env') :
     (Sys.invoke sc { vm := s, ctx := env, memCfg }).1 = .ok () ∧
       s' = (Sys.invoke sc { vm := s, ctx := env, memCfg }).2.vm ∧
-      env' = (Sys.invoke sc { vm := s, ctx := env, memCfg }).2.ctx := by
-  unfold syscallHandler at h
-  rw [syscallByKey_first f _ _ hn] at h
-  simp only [ht] at h
-  generalize Sys.invoke sc { vm := s, ctx := env, memCfg } = r at h ⊢
-  obtain ⟨res, st⟩ := r
-  cases res with
-  | error e => cases e <;> cases h
-  | ok u =>
-    cases h
-    exact ⟨rfl, rfl, rfl⟩
+      env' = (Sys.invoke sc { vm := s, ctx := env, memCfg }).2.ctx :=
+  syscallHandler_ok' (syscallByKey_first f _ _ hn) ht h
 
 /-- The key of `sol_get_sysvar` names that syscall, if it names any (it is
 registered only with its feature). -/
@@ -606,7 +597,7 @@ theorem syscallByKey_getSysvar (f : FeatureSet) :
 /-- What the executor's handler returns for the key of `sol_get_sysvar`. -/
 theorem syscallHandler_getSysvar {f : FeatureSet} {memCfg : MemCfg} {invoke : Invoker}
     {s s' : VmState} {env env' : InvokeCtx}
-    (h : syscallHandler f memCfg invoke getSysvarKey s env = .ok s' env') :
+    (h : syscallHandler f memCfg invoke getSysvarKey s env = .exit s' env') :
     (Sys.invoke Sys.getSysvar { vm := s, ctx := env, memCfg }).1 = .ok () ∧
       s' = (Sys.invoke Sys.getSysvar { vm := s, ctx := env, memCfg }).2.vm ∧
       env' = (Sys.invoke Sys.getSysvar { vm := s, ctx := env, memCfg }).2.ctx := by

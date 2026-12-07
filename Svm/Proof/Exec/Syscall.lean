@@ -46,6 +46,8 @@ derive_inv readBytes
 derive_inv readSlice
 derive_inv writeBytes
 derive_inv writeSlice
+derive_inv readSliceDescs
+derive_inv readDescBytes
 end Sys
 end Svm
 

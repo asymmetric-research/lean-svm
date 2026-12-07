@@ -299,23 +299,26 @@ def step (p : Program) (s : VmState) : StepResult :=
       | none => .fault .unsupportedInstruction { s with cu }
       | some i => (exec p s.toMachine i).withCu s.toMachine cu
 
-/-- A host call resumes the VM, faults with its current meter and effects,
-or stops evaluation because its semantics are unavailable. -/
-inductive SyscallResult (σ : Type) where
-  | ok (s : VmState) (env : σ)
-  | error (f : Fault) (s : VmState) (env : σ)
-  | gap (reason : Gap) (s : VmState) (env : σ)
+/-- What a host call or a VM run leaves: whether it completed, faulted or
+hit a modelling gap, together with the VM state and host environment reached. -/
+structure Outcome (σ : Type) where
+  status : Completion Fault
+  vm : VmState
+  env : σ
+
+namespace Outcome
+
+@[match_pattern] abbrev exit (vm : VmState) (env : σ) : Outcome σ := ⟨.ok (), vm, env⟩
+@[match_pattern] abbrev fault (f : Fault) (vm : VmState) (env : σ) : Outcome σ := ⟨.fail f, vm, env⟩
+@[match_pattern] abbrev gap (reason : Gap) (vm : VmState) (env : σ) : Outcome σ := ⟨.gap reason, vm, env⟩
+
+end Outcome
 
 /-- A syscall implementation, keyed by the `imm` of the call.  It acts on
 the state after the call instruction and on an environment `σ` (the
 instruction context; `Unit` for a bare VM).  It may lower `cu` but not
 raise it. -/
-abbrev SyscallHandler (σ : Type) := U32 → VmState → σ → SyscallResult σ
-
-inductive Outcome (σ : Type) where
-  | exit (s : VmState) (env : σ)
-  | fault (f : Fault) (s : VmState) (env : σ)
-  | gap (reason : Gap) (s : VmState) (env : σ)
+abbrev SyscallHandler (σ : Type) := U32 → VmState → σ → Outcome σ
 
 /-- Run for at most `fuel` steps.  `run` supplies enough fuel that the
 out-of-fuel branch is unreachable. -/
@@ -327,11 +330,12 @@ def runFuel {σ : Type} (p : Program) (h : SyscallHandler σ) : Nat → VmState 
     | .exit s' => .exit s' env
     | .fault f s' => .fault f s' env
     | .syscall key s' =>
-      match h key s' env with
       -- Firedancer: `cu = fd_ulong_min( cu_req, cu )`.
-      | .ok s'' env' => runFuel p h fuel { s'' with cu := min s''.cu s'.cu } env'
-      | .error f s'' env' => .fault f { s'' with cu := min s''.cu s'.cu } env'
-      | .gap g s'' env' => .gap g { s'' with cu := min s''.cu s'.cu } env'
+      let ⟨status, s'', env'⟩ := h key s' env
+      let vm := { s'' with cu := min s''.cu s'.cu }
+      match status with
+      | .ok () => runFuel p h fuel vm env'
+      | .error e => ⟨.error e, vm, env'⟩
 
 /-- Run to completion.  Every step consumes a compute unit, so `cu + 1`
 steps suffice. -/
@@ -339,6 +343,6 @@ def run {σ : Type} (p : Program) (h : SyscallHandler σ) (s : VmState) (env : �
   runFuel p h (s.cu + 1) s env
 
 /-- A handler for programs that make no syscalls. -/
-def noSyscalls : SyscallHandler Unit := fun _ s env => .error (.syscallError .syscall) s env
+def noSyscalls : SyscallHandler Unit := fun _ s env => .fault (.syscallError .syscall) s env
 
 end Svm

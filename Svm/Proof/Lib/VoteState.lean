@@ -170,8 +170,7 @@ theorem bls_dec (r : Rd) : (option (bytes blsPubkeySize)).dec r =
 
 theorem priorVoters_dec (r : Rd) : priorVoters.dec r =
     ((r.take (32 * 48 + 8)).bind fun w => (Rd.flag w.2).bind fun w' => some ((), w'.2)) := by
-  show (((skip _).prod bool).dec r).map _ = _
-  rw [prod_dec, skip_dec_take]
+  rw [priorVoters, map_dec, prod_dec, skip_dec_take]
   cases r.take (32 * 48 + 8) with
   | none => rfl
   | some w =>
@@ -180,8 +179,12 @@ theorem priorVoters_dec (r : Rd) : priorVoters.dec r =
 
 end Layout
 
+private theorem ite_map (c : Prop) [Decidable c] (a b : Option α) (f : α → β) :
+    (if c then a else b).map f = if c then a.map f else b.map f := by
+  split <;> rfl
+
 theorem decode_eq (vk : Pubkey) (d : ByteArray) : decode vk d = Hand.decode vk d := by
-  simp only [decode, Hand.decode]
+  simp only [decode, Hand.decode, Read.bind_apply]
   rw [show Codec.u32.dec { b := d } = Rd.u32 { b := d } from rfl]
   cases Rd.u32 ({ b := d } : Rd) with
   | none => rfl
@@ -191,16 +194,15 @@ theorem decode_eq (vk : Pubkey) (d : ByteArray) : decode vk d = Hand.decode vk d
     match kind with
     | 0 => rfl
     | 1 | 2 | 3 =>
-      simp only [Layout.legacy, Layout.v4, record_dec, Fields.bind_dec, Fields.field_dec, Fields.pure_dec,
-        Hand.tail, Layout.voters, map_dec, vec_dec, Layout.lockout_dec, Layout.landedVote_dec,
-        Layout.epochCredits_dec, Layout.voter_dec, option_u64_dec, Layout.bls_dec, Layout.priorVoters_dec,
-        key_dec_eq, u64_dec, show u8.dec = Rd.u8 from rfl, show u16.dec = Rd.u16 from rfl, Option.bind_eq_bind,
-        Option.bind_assoc, Option.bind_map, ite_true, ite_false, show ((1 : Nat) == 1) = true from rfl,
-        show ((2 : Nat) == 1) = false from rfl, Bool.false_eq_true]
-      simp only [Function.comp_apply, Option.bind_some, Option.pure_def, Option.bind_assoc, Layout.Legacy.toV4,
-        Option.ite_bind, Option.bind_map]
-      try rfl
-    | 4 => rfl
+      simp only [Read.bind_apply, Read.pure_apply, Layout.legacy, Layout.v4, record_dec, Fields.bind_dec,
+        Fields.field_dec, Fields.pure_dec, Hand.tail, Layout.voters, map_dec, vec_dec, Layout.lockout_dec,
+        Layout.landedVote_dec, Layout.epochCredits_dec, Layout.voter_dec, option_u64_dec, Layout.bls_dec,
+        Layout.priorVoters_dec, key_dec_eq, u64_dec, show u8.dec = Rd.u8 from rfl, show u16.dec = Rd.u16 from rfl,
+        Option.bind_eq_bind, Option.bind_assoc, Option.bind_map, Option.map_bind, ite_true, ite_false,
+        show ((1 : Nat) == 1) = true from rfl, show ((2 : Nat) == 1) = false from rfl, Bool.false_eq_true]
+      simp only [Function.comp_def, Option.map_bind, ite_map, Option.map_some, Option.bind_some,
+        Option.pure_def, Option.bind_assoc, Layout.Legacy.toV4, Option.ite_bind, Option.bind_map]
+    | 4 => split <;> rfl
     | k + 5 => rfl
 
 /-! ## The pending delegator rewards in place
@@ -222,9 +224,10 @@ theorem v4PendingRewardsOffset_some {d : ByteArray} {off : Nat} (h : v4PendingRe
 /-- A V4 account decodes as the V4 layout after its tag. -/
 theorem decode_v4 (vk : Pubkey) {d : ByteArray} (hs : 4 ≤ d.size) (ht : loadLE d 0 4 = 3) :
     decode vk d = (Layout.v4.dec { b := d, pos := 4 }).map fun w => .current w.1 := by
-  simp only [decode]
+  simp only [decode, Read.bind_apply]
   rw [show Codec.u32.dec { b := d } = (uint 4).dec { b := d, pos := 0 } from rfl, uint_dec]
-  simp only [show ¬ d.size < 0 + 4 by omega, ite_false, ht, Option.bind_eq_bind, Option.bind_some, Nat.zero_add]
+  simp only [show ¬ d.size < 0 + 4 by omega, ite_false, ht, Option.bind_some, Nat.zero_add,
+    Read.bind_apply, Read.pure_apply]
   cases Layout.v4.dec { b := d, pos := 4 } <;> rfl
 
 /-- The bytes at the V4 offset hold the decoded pending rewards, and writing
@@ -272,7 +275,7 @@ theorem pendingDelegatorRewardsOffset_current {vk : Pubkey} {d : ByteArray} {s :
   · rename_i c
     simp only [Bool.and_eq_true, beq_iff_eq] at c
     have v5 : decode vk d = some .v5 := by
-      simp only [decode]
+      simp only [decode, Read.bind_apply]
       rw [show Codec.u32.dec { b := d } = (uint 4).dec { b := d, pos := 0 } from rfl, uint_dec]
       simp [c.1, c.2, stateV5Size]
     rw [v5] at hd

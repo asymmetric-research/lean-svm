@@ -45,15 +45,11 @@ def createProgramAddressUnits : Nat := 1500
 flavour: the seed slice, each seed, then the program id. -/
 def translatePdaInputs (seedsVaddr seedsCnt programIdVaddr : Nat) :
     SysM (Array ByteArray × ByteArray) := do
-  let l ← sliceLd seedsVaddr 8 (satMul seedsCnt 16)
-  if seedsCnt > pdaSeedsMax then fail .syscall
-  let vecs ← readSlice l (seedsCnt * 16)
+  let descs ← readSliceDescs seedsVaddr seedsCnt (some (pdaSeedsMax, .syscall))
   let mut seeds : Array ByteArray := #[]
-  for i in [0:seedsCnt] do
-    let sz := u64At vecs (16 * i + 8)
-    if sz > pdaSeedMemMax then fail .syscall
-    let sl ← sliceLd (u64At vecs (16 * i)) 1 sz
-    seeds := seeds.push (← readSlice sl sz)
+  for d in descs do
+    if d.len > pdaSeedMemMax then fail .syscall
+    seeds := seeds.push (← readDescBytes d)
   let pl ← ld programIdVaddr 1 32
   return (seeds, ← readBytes pl 32)
 

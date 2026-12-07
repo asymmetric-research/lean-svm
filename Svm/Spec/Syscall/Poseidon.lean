@@ -28,11 +28,10 @@ def poseidon : Syscall := fun params endianness valsAddr valsLen resultAddr => d
     | fail .syscall
   if valsLen = 0 then setR0 1
   else
-    let vecs ← readBytes (← ld valsAddr 8 (valsLen * 16)) (valsLen * 16)
+    let descs ← readSliceDescs valsAddr valsLen
     let mut vals : Array ByteArray := #[]
-    for i in [0:valsLen] do
-      let len := u64At vecs (16 * i + 8)
-      vals := vals.push (← readSlice (← sliceLd (u64At vecs (16 * i)) 1 len) len)
+    for d in descs do
+      vals := vals.push (← readDescBytes d)
     let be := endianness = 0
     let elems := vals.mapM fun v => do
       guard (v.size = 32)

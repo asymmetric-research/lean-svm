@@ -75,7 +75,7 @@ def accountEq (a b : Account) : Bool :=
 
 def resultEq : Completion InstrError → Except InstrError Unit → Bool
   | .ok (), .ok () => true
-  | .error a, .error b => decide (a = b)
+  | .fail a, .error b => decide (a = b)
   | _, _ => false
 
 def runCase (elf : ByteArray) (mode : Nat) (c : Case) : Array String := Id.run do
@@ -264,9 +264,9 @@ def traceCase (elf : ByteArray) (c : Case) (mode : Nat := 0) : IO Unit := do
     | .fault f _ => throw (IO.userError s!"trace fault {repr f}")
     | .syscall key s' =>
       match syscallHandler f p.memCfg (executeInstr env) key s' ctx with
-      | .ok s'' ctx' => s := { s'' with cu := min s''.cu s'.cu }; ctx := ctx'
+      | .exit s'' ctx' => s := { s'' with cu := min s''.cu s'.cu }; ctx := ctx'
       | .gap g _ _ => throw (IO.userError s!"unmodelled: {g}")
-      | .error f _ _ => throw (IO.userError s!"syscall fault {repr f}")
+      | .fault f _ _ => throw (IO.userError s!"syscall fault {repr f}")
   throw (IO.userError "trace exhausted")
 
 def main (args : List String) : IO UInt32 := do

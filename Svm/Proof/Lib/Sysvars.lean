@@ -242,7 +242,7 @@ theorem SlotHistory.decode_eq (b : ByteArray) : SlotHistory.decode b = (do
   simp only [SlotHistory.decode, Codec.decode, SlotHistory.codec, record_dec, Fields.bind_dec, Fields.field_dec,
     Fields.pure_dec, show u64 = uint 8 from rfl]
   rw [show ({ b := b } : Rd) = { b := b, pos := 0 } from rfl]
-  simp only [uint_dec, option_dec, sized, Rd.take_eq, Option.ite_none_bind, Option.ite_none_map,
+  simp only [uint_dec, option_dec, sized, Read.bind_apply, Rd.take_eq, Option.ite_none_bind, Option.ite_none_map,
     Option.bind_some, Nat.zero_add, guard, failure]
   generalize b.get! 0 = x
   by_cases h0 : x = 0

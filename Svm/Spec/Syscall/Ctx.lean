@@ -192,6 +192,36 @@ def writeSlice (l : Option Loc) (b : ByteArray) : SysM Unit :=
 /-- Little-endian u64 at byte offset `off` of `b`. -/
 def u64At (b : ByteArray) (off : Nat) : Nat := loadLE b off 8
 
+/-- A `(vaddr, len)` slice descriptor in VM memory (`SolBytes` / Rust `&[u8]`). -/
+structure SliceDesc where
+  vaddr : Nat := 0
+  len : Nat := 0
+  deriving Inhabited
+
+def SliceDesc.size : Nat := 16
+
+open Bincode.Codec in
+def SliceDesc.codec : Bincode.Codec SliceDesc := record do
+  let vaddr ← field (·.vaddr) u64
+  let len ← field (·.len) u64
+  return { vaddr, len }
+
+/-- Translate and decode `cnt` 16-byte `(vaddr, len)` slice descriptors at
+`vaddr`.  As in Firedancer, the descriptor array is translated before any
+bound `maxCnt` on `cnt` is checked. -/
+def readSliceDescs (vaddr cnt : Nat) (maxCnt : Option (Nat × SyscallErr) := none) :
+    SysM (Array SliceDesc) := do
+  let l ← sliceLd vaddr 8 (satMul cnt SliceDesc.size)
+  if let some (limit, err) := maxCnt then
+    if cnt > limit then fail err
+  let raw ← readSlice l (cnt * SliceDesc.size)
+  return (Array.range cnt).map fun i =>
+    SliceDesc.codec.readAt SliceDesc.size raw (i * SliceDesc.size)
+
+/-- Translate and read the bytes a `SliceDesc` points to. -/
+def readDescBytes (d : SliceDesc) : SysM ByteArray := do
+  readSlice (← sliceLd d.vaddr 1 d.len) d.len
+
 export Bytes (zeros)
 
 end Sys

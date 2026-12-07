@@ -8,6 +8,8 @@ namespace Svm.Exec.Syscalls
 
 compile_for_exec Sys.writeSlice as writeSlice
 compile_for_exec Sys.u64At as u64At
+compile_for_exec Sys.readSliceDescs as readSliceDescs
+compile_for_exec Sys.readDescBytes as readDescBytes
 compile_for_exec Sys.memmoveCore as memmoveCore
 compile_for_exec Sys.memcpy as memcpy
 compile_for_exec Sys.memmove as memmove

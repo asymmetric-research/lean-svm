@@ -36,22 +36,25 @@ def operationCost (exp : ByteArray) (baseLen modLen : Nat) : Nat :=
 
 end BigModExp
 
+open Bincode.Codec in
+def BigModExp.paramsCodec : Bincode.Codec (SliceDesc × SliceDesc × SliceDesc) :=
+  SliceDesc.codec ⊗ SliceDesc.codec ⊗ SliceDesc.codec
+
 def bigModExp : Syscall := fun paramsAddr resultAddr _ _ _ => do
   charge 50
-  let params ← readBytes (← ld paramsAddr 8 48) 48
-  let baseLen := u64At params 8
-  let expLen := u64At params 24
-  let modLen := u64At params 40
-  if baseLen > 512 || expLen > 512 || modLen > 512 then fail .syscall
-  let exp ← readSlice (← sliceLd (u64At params 16) 1 expLen) expLen
-  charge (BigModExp.operationCost exp baseLen modLen)
-  let base ← readSlice (← sliceLd (u64At params 0) 1 baseLen) baseLen
-  let modulus ← readSlice (← sliceLd (u64At params 32) 1 modLen) modLen
-  let m := loadLE modulus 0 modLen
+  let paramsSize := 3 * SliceDesc.size
+  let params ← readBytes (← ld paramsAddr 8 paramsSize) paramsSize
+  let (baseDesc, expDesc, modDesc) := BigModExp.paramsCodec.readAt paramsSize params 0
+  if baseDesc.len > 512 || expDesc.len > 512 || modDesc.len > 512 then fail .syscall
+  let exp ← readDescBytes expDesc
+  charge (BigModExp.operationCost exp baseDesc.len modDesc.len)
+  let base ← readDescBytes baseDesc
+  let modulus ← readDescBytes modDesc
+  let m := loadLE modulus 0 modDesc.len
   if m ≤ 1 || m % 2 = 0 then fail .syscall
-  let out ← st resultAddr 1 modLen
-  let result := Crypto.powMod (loadLE base 0 baseLen) (loadLE exp 0 expLen) m
-  writeBytes out (Bytes.le modLen result)
+  let out ← st resultAddr 1 modDesc.len
+  let result := Crypto.powMod (loadLE base 0 baseDesc.len) (loadLE exp 0 expDesc.len) m
+  writeBytes out (Bytes.le modDesc.len result)
   setR0 0
 
 end Svm.Sys

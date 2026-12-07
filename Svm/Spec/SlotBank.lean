@@ -64,9 +64,9 @@ structure SlotBank where
   epochInputs : Epoch.Inputs := {}
   /-- Cost of the transactions of this slot. -/
   cost : CostTracker := {}
-  /-- The status cache: the transactions processed on this fork, by the
-  blockhash they name, for the blockhashes still in the queue. -/
-  processed : List (ByteArray × List ByteArray) := []
+  /-- The status cache: `(recentBlockhash, messageHash)` pairs processed on
+  this fork whose blockhash is still in the queue. -/
+  processed : ProcessedSet := ∅
   /-- Collected in this slot. -/
   signatureCount : Nat := 0
   executionFees : Nat := 0

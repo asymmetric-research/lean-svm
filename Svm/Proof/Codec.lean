@@ -65,6 +65,25 @@ theorem ByteArray.mk_get!_eq_extract (d : ByteArray) (i : Nat) (h : i < d.size) 
 
 namespace Bincode
 
+@[simp] theorem Read.bind_apply (x : Read α) (f : α → Read β) (r : Rd) :
+    (x >>= f) r = (x r).bind fun w => f w.1 w.2 := rfl
+
+@[simp] theorem Read.pure_apply (x : α) (r : Rd) :
+    (pure x : Read α) r = some (x, r) := rfl
+
+@[simp] theorem Read.map_apply (f : α → β) (x : Read α) (r : Rd) :
+    (f <$> x) r = (x r).bind fun w => some (f w.1, w.2) := rfl
+
+@[simp] theorem Read.failure_apply (r : Rd) :
+    (failure : Read α) r = none := rfl
+
+@[simp] theorem Read.lift_apply (o : Option α) (r : Rd) :
+    (StateT.lift o : Read α) r = o.bind fun x => some (x, r) := rfl
+
+@[simp] theorem Read.guard_apply (p : Prop) [Decidable p] (r : Rd) :
+    (guard p : Read Unit) r = if p then some ((), r) else none := by
+  unfold guard; split <;> rfl
+
 namespace Rd
 
 theorem take_eq (b : ByteArray) (pos n : Nat) :
@@ -119,20 +138,23 @@ theorem prod_dec (a : Codec α) (b : Codec β) (r : Rd) :
     (prod a b).dec r = (a.dec r).bind fun w => (b.dec w.2).bind fun w' => some ((w.1, w'.1), w'.2) := rfl
 
 theorem filter_dec (c : Codec α) (p : α → Bool) (r : Rd) :
-    (c.filter p).dec r = (c.dec r).bind fun w => if p w.1 then some w else none := rfl
+    (c.filter p).dec r = (c.dec r).bind fun w => if p w.1 then some w else none := by
+  cases h : c.dec r <;> simp [filter, h]; split <;> rfl
 
 theorem tag_dec (c : Codec Nat) (n : Nat) (r : Rd) :
     (tag c n).dec r = (c.dec r).bind fun w => if w.1 == n then some ((), w.2) else none := by
-  show ((c.dec r).bind fun w => if w.1 == n then some w else none).map _ = _
-  cases c.dec r with
-  | none => rfl
-  | some w => simp only [Option.bind_some]; split <;> rfl
+  cases h : c.dec r <;> simp [tag, map, filter, h]; split <;> rfl
 
 theorem variants_dec (tag : Codec Nat) (vs : List (Variant α)) (r : Rd) :
     (variants tag vs).dec r = (tag.dec r).bind fun w =>
       match vs.find? (·.tag == w.1) with
       | none => none
-      | some c => (c.payload.dec w.2).bind fun w' => some (c.build w'.1, w'.2) := rfl
+      | some c => (c.payload.dec w.2).bind fun w' => some (c.build w'.1, w'.2) := by
+  cases h : tag.dec r with
+  | none => simp [variants, h]
+  | some w =>
+    simp only [variants, Read.bind_apply, h, Option.bind_some]
+    cases vs.find? (·.tag == w.1) <;> rfl
 
 theorem optional_enc_none (tag : Codec Nat) (c : Codec α) : (optional tag c).enc none = tag.enc 0 :=
   ByteArray.append_empty
@@ -181,10 +203,10 @@ theorem key_dec (b : ByteArray) (pos : Nat) :
       else (Pubkey.ofBytes? (b.extract pos (pos + 32))).map fun k => (k, { b, pos := pos + 32 }) := by
   show Rd.key _ = _
   unfold Rd.key
-  rw [Rd.take_eq]
+  rw [Read.bind_apply, Rd.take_eq]
   by_cases h : b.size < pos + 32
   · simp [h]
-  · simp only [h, ite_false, Option.bind_eq_bind, Option.bind_some]
+  · simp only [h, ite_false, Option.bind_some, Read.lift_apply]
     cases Pubkey.ofBytes? (b.extract pos (pos + 32)) <;> rfl
 
 theorem key_reads (k : Pubkey) : key.Reads k := by
@@ -193,9 +215,7 @@ theorem key_reads (k : Pubkey) : key.Reads k := by
   rw [he] at hb ⊢
   show Rd.key _ = _
   unfold Rd.key
-  rw [Rd.take_bytesAt hb k.size_eq, k.size_eq]
-  simp only [Option.bind_eq_bind, Option.bind_some, Pubkey.ofBytes?_bytes]
-  rfl
+  simp [Rd.take_bytesAt hb k.size_eq, k.size_eq, Pubkey.ofBytes?_bytes]
 
 theorem bytes_reads {n : Nat} {x : ByteArray} (h : x.size = n) : (bytes n).Reads x := by
   intro b pos hb
@@ -207,7 +227,7 @@ theorem bool_reads (v : Bool) : bool.Reads v := by
   intro b pos hb
   show Rd.flag _ = some (v, { b, pos := pos + 1 })
   unfold Rd.flag Rd.u8
-  rw [Rd.uint_eq_take, Rd.take_bytesAt (n := 1) hb (by cases v <;> rfl)]
+  rw [Read.bind_apply, Rd.uint_eq_take, Rd.take_bytesAt (n := 1) hb (by cases v <;> rfl)]
   cases v <;> rfl
 
 theorem bool_dec (b : ByteArray) (pos : Nat) : bool.dec { b, pos } =
@@ -215,10 +235,10 @@ theorem bool_dec (b : ByteArray) (pos : Nat) : bool.dec { b, pos } =
     else some ((b.get! pos).toNat == 1, { b, pos := pos + 1 }) := by
   show Rd.flag _ = _
   unfold Rd.flag
-  rw [show Rd.u8 { b, pos } = (uint 1).dec { b, pos } from rfl, uint_dec]
+  rw [Read.bind_apply, show Rd.u8 { b, pos } = (uint 1).dec { b, pos } from rfl, uint_dec]
   by_cases h : b.size < pos + 1
   · simp [h]
-  · simp only [h, ite_false, Option.bind_eq_bind, Option.bind_some, loadLE, Nat.mul_zero, Nat.add_zero]
+  · simp only [h, ite_false, Option.bind_some, loadLE, Nat.mul_zero, Nat.add_zero]
     by_cases h2 : (b.get! pos).toNat > 1 <;> simp [h2]
 
 theorem _root_.UInt8.toNat_beq_one (x : UInt8) : (x.toNat == 1) = (x == 1) := by
@@ -249,15 +269,16 @@ theorem prod_reads {a : Codec α} {b : Codec β} {x : α} {y : β} (ha : a.Reads
   have he : (prod a b).enc (x, y) = a.enc x ++ b.enc y := rfl
   rw [he] at h ⊢
   obtain ⟨h1, h2⟩ := h.split
-  simp only [prod, ha buf pos h1, hb buf _ h2, Option.bind_eq_bind, Option.bind_some,
-    ByteArray.size_append, Nat.add_assoc]
-  rfl
+  rw [prod_dec, ha buf pos h1, Option.bind_some, hb buf _ h2]
+  simp [ByteArray.size_append, Nat.add_assoc]
 
 theorem filter_reads {c : Codec α} {p : α → Bool} {v : α} (h : c.Reads v) (hp : p v = true) :
     (c.filter p).Reads v := by
   intro b pos hb
-  simp only [filter, h b pos hb, Option.bind_eq_bind, Option.bind_some, hp, ite_true]
-  rfl
+  have he : (c.filter p).enc v = c.enc v := rfl
+  rw [he] at hb ⊢
+  rw [filter_dec, h b pos hb]
+  simp [hp]
 
 /-! ## Enums -/
 
@@ -270,9 +291,8 @@ theorem variants_reads {tag : Codec Nat} {vs : List (Variant α)} {v : α} (i : 
   intro b pos h
   rw [henc] at h ⊢
   obtain ⟨h1, h2⟩ := h.split
-  simp only [variants, htag b pos h1, Option.bind_eq_bind, Option.bind_some, hfind, hx b _ h2,
-    hbuild, ByteArray.size_append, Nat.add_assoc]
-  rfl
+  rw [variants_dec]
+  simp only [htag b pos h1, Option.bind_some, hfind, hx b _ h2, hbuild, ByteArray.size_append, Nat.add_assoc]
 
 theorem optional_reads {tag : Codec Nat} {c : Codec α} {v : Option α} (htag : ∀ t ≤ 1, tag.Reads t)
     (hc : ∀ x, v = some x → c.Reads x) : (optional tag c).Reads v := by
@@ -332,9 +352,9 @@ theorem skip_reads (n : Nat) : (skip n).Reads () := by
 theorem map_reads {c : Codec α} {f : α → β} {g : β → α} {y : β} (hc : c.Reads (g y)) (hfg : f (g y) = y) :
     (c.map f g).Reads y := by
   intro b pos hb
-  show (c.dec _).map _ = _
-  rw [hc b pos hb, Option.map_some, hfg]
-  rfl
+  have he : (c.map f g).enc y = c.enc (g y) := rfl
+  rw [he] at hb ⊢
+  simp [map, hc b pos hb, hfg]
 
 theorem i64_reads (x : Int64) : i64.Reads x :=
   map_reads (uint_reads (UInt64.toNat_lt _)) (by simp)
@@ -364,7 +384,7 @@ theorem many_reads {c : Codec α} {xs : Array α} (h : ∀ x ∈ xs, c.Reads x) 
     rw [he] at hb ⊢
     obtain ⟨h1, h2⟩ := hb.split
     show Rd.many c.dec (k + 1) _ = _
-    simp only [Rd.many, Option.bind_eq_bind]
+    simp only [Rd.many, Read.bind_apply, Read.pure_apply]
     rw [show Rd.many c.dec k { b, pos } = (many k c).dec { b, pos } from rfl, ih (by omega) b pos h1,
       Option.bind_some]
     simp only
@@ -379,8 +399,9 @@ theorem vec_reads {max : Nat} {c : Codec α} {xs : Array α} (hmax : xs.size ≤
   obtain ⟨h1, h2⟩ := hb.split
   show Rd.vec max c.dec _ = _
   unfold Rd.vec
-  rw [show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl, uint_reads (by simpa using hfit) b pos h1]
-  simp only [Option.bind_eq_bind, Option.bind_some, show ¬ xs.size > max by omega, ite_false]
+  rw [Read.bind_apply, show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl,
+    uint_reads (by simpa using hfit) b pos h1]
+  simp only [Option.bind_some, show ¬ xs.size > max by omega, ite_false]
   rw [show Rd.many c.dec xs.size _ = (many xs.size c).dec _ from rfl, many_reads h b _ h2]
   simp [ByteArray.size_append, Nat.add_assoc]
 
@@ -405,8 +426,9 @@ theorem str_reads {s : ByteArray} (hfit : s.size < 2 ^ 64) (hutf : s.size = 0 �
   obtain ⟨h1, h2⟩ := hb.split
   show Rd.str _ = _
   unfold Rd.str
-  rw [show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl, uint_reads (by simpa using hfit) b pos h1]
-  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [Read.bind_apply, show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl,
+    uint_reads (by simpa using hfit) b pos h1]
+  simp only [Option.bind_some, Read.bind_apply]
   rw [Rd.take_bytesAt h2 rfl]
   simp only [Option.bind_some]
   rcases hutf with h0 | hv
@@ -456,8 +478,7 @@ theorem key_dec_at (b : ByteArray) (pos : Nat) :
 theorem map_fixed {c : Codec α} {f : α → β} {g : β → α} {w : Nat} {read : ByteArray → Nat → α}
     (h : c.Fixed w read) : (c.map f g).Fixed w fun b pos => f (read b pos) := by
   intro b pos hp
-  show (c.dec _).map _ = _
-  rw [h b pos hp]
+  simp only [map, Read.map_apply, h b pos hp]
   split <;> rfl
 
 theorem prod_fixed {a : Codec α} {c : Codec β} {wa wc : Nat} {ra : ByteArray → Nat → α} {rc : ByteArray → Nat → β}
@@ -480,7 +501,7 @@ theorem many_fixed {c : Codec α} {w : Nat} {read : ByteArray → Nat → α} (h
   | succ n ih =>
     intro b pos hp
     show Rd.many c.dec (n + 1) _ = _
-    simp only [Rd.many, Option.bind_eq_bind]
+    simp only [Rd.many, Read.bind_apply, Read.pure_apply]
     rw [show Rd.many c.dec n { b, pos } = (many n c).dec { b, pos } from rfl, ih b pos hp]
     have hs : (n + 1) * w = n * w + w := Nat.succ_mul n w
     by_cases h1 : b.size < pos + n * w
@@ -513,11 +534,11 @@ theorem vec_fixed_dec {max w : Nat} {c : Codec α} {read : ByteArray → Nat →
         { b, pos := pos + 8 + loadLE b pos 8 * w }) := by
   show Rd.vec max c.dec _ = _
   unfold Rd.vec
-  rw [show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl, uint_dec]
+  rw [Read.bind_apply, show Rd.u64 { b, pos } = (uint 8).dec { b, pos } from rfl, uint_dec]
   generalize loadLE b pos 8 = n
   by_cases h1 : b.size < pos + 8
   · simp [h1]
-  · simp only [h1, ite_false, Option.bind_eq_bind, Option.bind_some]
+  · simp only [h1, ite_false, Option.bind_some]
     by_cases h2 : n > max
     · simp [h2]
     · simp only [h2, ite_false]
@@ -561,28 +582,34 @@ theorem foldl_append_init (f : α → ByteArray) (xs : Array α) (a : ByteArray)
 
 theorem uint_enc (n v : Nat) : (uint n).enc v = Bytes.le n v := rfl
 theorem map_dec (f : α → β) (g : β → α) (c : Codec α) (r : Rd) :
-    (c.map f g).dec r = (c.dec r).map fun w => (f w.1, w.2) := rfl
+    (c.map f g).dec r = (c.dec r).map fun w => (f w.1, w.2) := by
+  cases h : c.dec r <;> simp [map, h]
 theorem vec_dec (max : Nat) (c : Codec α) : (vec max c).dec = Rd.vec max c.dec := rfl
+
+/-- `Option<u64>`, as the hand-written vote decoders in `Svm.Proof.Lib` wrote it. -/
+def _root_.Svm.Bincode.Rd.optU64 : Read (Option Nat) := do
+  if !(← Rd.flag) then return none
+  some <$> Rd.u64
 
 /-- `option u64` reads what `Rd.optU64` reads. -/
 theorem option_u64_dec (r : Rd) : (option u64).dec r = r.optU64 := by
   obtain ⟨b, pos⟩ := r
   rw [option_dec]
   unfold Rd.optU64
-  rw [show Rd.flag { b, pos } = bool.dec { b, pos } from rfl, bool_dec]
+  rw [Read.bind_apply, show Rd.flag { b, pos } = bool.dec { b, pos } from rfl, bool_dec]
   by_cases h : b.size < pos + 1
   · simp [h]
   · simp only [h, ite_false]
     rcases (b.get! pos).toNat with _ | _ | t
     · simp
-    · simp only [show ¬ (0 + 1 > 1) by omega, ite_false, Option.bind_eq_bind, Option.bind_some,
-        show (0 + 1 == 1) = true from rfl, Bool.not_true, Bool.false_eq_true]
-      rw [show Rd.u64 { b, pos := pos + 1 } = u64.dec { b, pos := pos + 1 } from rfl]
-      cases u64.dec { b, pos := pos + 1 } <;> rfl
+    · simp only [show ¬ (0 + 1 > 1) by omega, ite_false, Option.bind_some,
+        show (0 + 1 == 1) = true from rfl, Bool.not_true, Bool.false_eq_true, Read.map_apply]
+      rfl
     · simp
 theorem map_enc (f : α → β) (g : β → α) (c : Codec α) (y : β) : (c.map f g).enc y = c.enc (g y) := rfl
 theorem followedBy_dec (c : Codec α) (s : Codec Unit) (r : Rd) :
-    (c.followedBy s).dec r = ((c.prod s).dec r).map fun w => (w.1.1, w.2) := rfl
+    (c.followedBy s).dec r = ((c.prod s).dec r).map fun w => (w.1.1, w.2) :=
+  map_dec _ _ _ _
 theorem followedBy_enc (c : Codec α) (s : Codec Unit) (x : α) : (c.followedBy s).enc x = c.enc x ++ s.enc () := rfl
 theorem byte_enc (x : UInt8) : byte.enc x = ⟨#[x]⟩ := rfl
 theorem rest_enc (x : ByteArray) : rest.enc x = x := rfl

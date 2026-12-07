@@ -38,7 +38,7 @@ theorem Program.callsOnly_step {p : Program} {allow : U32 → Bool} (checked : p
 syscall the program can reach preserves it on return. -/
 theorem Program.run_exit_observe {σ α : Type} {p : Program} {h : SyscallHandler σ}
     {allow : U32 → Bool} (calls : p.callsOnly allow = true) (observe : σ → α)
-    (keeps : ∀ k s e s' e', allow k = true → h k s e = .ok s' e' → observe e' = observe e)
+    (keeps : ∀ k s e s' e', allow k = true → h k s e = .exit s' e' → observe e' = observe e)
     {s last : VmState} {e finish : σ} (ran : run p h s e = .exit last finish) :
     observe finish = observe e := by
   suffices ∀ fuel s e, runFuel p h fuel s e = .exit last finish → observe finish = observe e by
@@ -52,11 +52,10 @@ theorem Program.run_exit_observe {σ α : Type} {p : Program} {h : SyscallHandle
     split at ok
     · exact ih _ _ ok
     · cases ok; rfl
-    · contradiction
+    · cases ok
     · rename_i k s' step_
-      split at ok
-      · rename_i s'' e' handler
-        exact (ih _ _ ok).trans (keeps _ _ _ _ _ (callsOnly_step calls step_) handler)
-      all_goals contradiction
+      rcases handler : h k s' e with ⟨_ | ⟨⟩, s'', e'⟩ <;> rw [handler] at ok
+      · cases ok
+      · exact (ih _ _ ok).trans (keeps _ _ _ _ _ (callsOnly_step calls step_) handler)
 
 end Svm

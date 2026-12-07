@@ -102,22 +102,22 @@ theorem prod_exact {a : Codec α} {c : Codec β} (ha : a.Exact) (hc : c.Exact) :
 theorem many_size {item : Rd → Option (α × Rd)} : ∀ {n r xs r'}, Rd.many item n r = some (xs, r') → xs.size = n
   | 0, r, xs, r', h => by simp [Rd.many] at h; rw [h.1]; rfl
   | n + 1, r, xs, r', h => by
-    simp only [Rd.many, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    simp only [Rd.many, Read.bind_apply, Read.pure_apply, Option.bind_eq_some_iff] at h
     obtain ⟨w, hw, w', hw', h⟩ := h
-    simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
     rw [← h.1, Array.size_push, many_size hw]
 
 theorem many_exact {c : Codec α} (hc : c.Exact) : ∀ n, (many n c).Exact
   | 0 => by
     intro r xs r' h
-    simp only [many, Rd.many, Option.some.injEq, Prod.mk.injEq] at h
+    simp only [many, Rd.many, Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [many]
   | n + 1 => by
     intro r xs r' h
-    simp only [many, Rd.many, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    simp only [many, Rd.many, Read.bind_apply, Read.pure_apply, Option.bind_eq_some_iff] at h
     obtain ⟨w, hw, w', hw', h⟩ := h
-    simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨b1, p1, e1⟩ := many_exact hc n r w.1 w.2 hw
     obtain ⟨b2, p2, e2⟩ := hc w.2 w'.1 w'.2 hw'
@@ -161,28 +161,28 @@ theorem compactU16_exact : compactU16.Exact := by
   have hu := uint_exact 1
   simp only [compactU16] at h ⊢
   unfold Rd.compactU16 at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+  rw [Read.bind_apply, Option.bind_eq_some_iff] at h
   obtain ⟨wa, ha, h⟩ := h
   have la := u8_lt ha
   obtain ⟨ba, pa, ea⟩ := hu r wa.1 wa.2 ha
   change Bytes.le 1 wa.1 = _ at ea
   by_cases h1 : wa.1 < 128
-  · simp only [h1, ite_true, Option.some.injEq, Prod.mk.injEq] at h
+  · simp only [h1, ite_true, Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp only [h1, ite_true]
     exact ⟨ba, pa, ea⟩
   · simp only [h1, ite_false] at h
-    rw [Option.bind_eq_some_iff] at h
+    rw [Read.bind_apply, Option.bind_eq_some_iff] at h
     obtain ⟨wb, hb, h⟩ := h
     have lb := u8_lt hb
     obtain ⟨bb, pb, eb⟩ := hu wa.2 wb.1 wb.2 hb
     change Bytes.le 1 wb.1 = _ at eb
-    simp only [guard, failure, pure, ite_some_bind'] at h
+    rw [Read.bind_apply, Read.guard_apply] at h
     by_cases h0 : wb.1 = 0
     · simp [h0] at h
-    simp only [h0, ne_eq, not_false_eq_true, ite_true] at h
+    simp only [h0, ne_eq, not_false_eq_true, ite_true, Option.bind_some] at h
     by_cases h2 : wb.1 < 128
-    · simp only [h2, ite_true, Option.some.injEq, Prod.mk.injEq] at h
+    · simp only [h2, ite_true, Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       simp only [show ¬ wa.1 % 128 + 128 * wb.1 < 128 by omega, show wa.1 % 128 + 128 * wb.1 < 16384 by omega,
         ite_false, ite_true, Nat.shiftRight_eq_div_pow]
@@ -190,12 +190,13 @@ theorem compactU16_exact : compactU16.Exact := by
         ea, eb, ba, join pa pb]
       exact ⟨bb.trans ba, Nat.le_trans pa pb, rfl⟩
     · simp only [h2, ite_false] at h
-      rw [Option.bind_eq_some_iff] at h
+      rw [Read.bind_apply, Option.bind_eq_some_iff] at h
       obtain ⟨wc, hc, h⟩ := h
       obtain ⟨bc, pc, ec⟩ := hu wb.2 wc.1 wc.2 hc
       change Bytes.le 1 wc.1 = _ at ec
+      rw [Read.bind_apply, Read.guard_apply] at h
       by_cases h3 : 0 < wc.1 ∧ wc.1 ≤ 3
-      · simp only [h3] at h
+      · simp [h3] at h
         obtain ⟨rfl, rfl⟩ := h
         have big : ¬ wa.1 % 128 + 128 * (wb.1 % 128) + 16384 * wc.1 < 16384 := by omega
         simp only [show ¬ wa.1 % 128 + 128 * (wb.1 % 128) + 16384 * wc.1 < 128 by omega, big, ite_false,
@@ -209,7 +210,7 @@ theorem compactU16_exact : compactU16.Exact := by
 
 theorem shortVec_exact {c : Codec α} (hc : c.Exact) (max : Nat) : (shortVec max c).Exact := by
   intro r xs r' h
-  simp only [shortVec, Option.bind_eq_some_iff] at h
+  simp only [shortVec, Read.bind_apply, Option.bind_eq_some_iff] at h
   obtain ⟨w, hw, h⟩ := h
   split at h
   · cases h
@@ -230,7 +231,7 @@ theorem take_size {r r' : Rd} {n : Nat} {x : ByteArray} (h : r.take n = some (x,
 
 theorem sized_exact {len : Codec Nat} (hl : len.Exact) : (sized len 1).Exact := by
   intro r x r' h
-  simp only [sized, Option.bind_eq_some_iff] at h
+  simp only [sized, Read.bind_apply, Option.bind_eq_some_iff] at h
   obtain ⟨w, hw, h⟩ := h
   obtain ⟨b1, p1, e1⟩ := hl r w.1 w.2 hw
   obtain ⟨b2, p2, e2⟩ := bytes_exact (w.1 * 1) w.2 x r' h
@@ -243,7 +244,7 @@ theorem sized_exact {len : Codec Nat} (hl : len.Exact) : (sized len 1).Exact := 
 
 theorem const_exact (x : α) : (const x).Exact := by
   intro r y r' h
-  simp only [const, Option.some.injEq, Prod.mk.injEq] at h
+  simp only [const, Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨rfl, Nat.le_refl _, by simp [const]⟩
 
@@ -251,12 +252,10 @@ theorem when_exact {c : Codec α} (hc : c.Exact) (present : Bool) : (when presen
   intro r o r' h
   simp only [when] at h
   split at h
-  · rw [Option.map_eq_some_iff] at h
-    obtain ⟨⟨x, r''⟩, hw, he⟩ := h
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
+  · simp only [Read.map_apply, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨x, r''⟩, hw, rfl, rfl⟩ := h
     exact hc r x r'' hw
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+  · simp only [Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, Nat.le_refl _, by simp [when]⟩
 
@@ -277,12 +276,11 @@ theorem when_isSome {b : Bool} {c : Codec α} {r : Rd} {o : Option α} {r' : Rd}
   simp only [when] at h
   split at h
   · rename_i hb
-    rw [Option.map_eq_some_iff] at h
-    obtain ⟨w, -, he⟩ := h
-    simp only [Prod.mk.injEq] at he
-    rw [← he.1, hb]; rfl
+    simp only [Read.map_apply, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨w, -, rfl, rfl⟩ := h
+    rw [hb]; rfl
   · rename_i hb
-    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    simp only [Read.pure_apply, Option.some.injEq, Prod.mk.injEq] at h
     rw [← h.1]; simpa using hb
 
 theorem filter_value {c : Codec α} {p : α → Bool} {r : Rd} {x : α} {r' : Rd}

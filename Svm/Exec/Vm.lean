@@ -194,10 +194,11 @@ def runPreparedFuel {σ : Type} (p : Program) (d : Decoded p) (h : SyscallHandle
     | .fault f s' => .fault f s' env
     | .syscall key s' =>
       let cu := s'.cu
-      match h key s' env with
-      | .ok s'' env' => runPreparedFuel p d h fuel { s'' with cu := min s''.cu cu } env'
-      | .error f s'' env' => .fault f { s'' with cu := min s''.cu cu } env'
-      | .gap g s'' env' => .gap g { s'' with cu := min s''.cu cu } env'
+      let ⟨status, s'', env'⟩ := h key s' env
+      let vm := { s'' with cu := min s''.cu cu }
+      match status with
+      | .ok () => runPreparedFuel p d h fuel vm env'
+      | .error e => ⟨.error e, vm, env'⟩
 
 theorem runPreparedFuel_eq {σ} (p : Program) (d : Decoded p) (h : SyscallHandler σ) (fuel : Nat) :
     runFuel p h fuel = runPreparedFuel p d h fuel := by

@@ -303,8 +303,7 @@ def runInstructions (env : ExecEnv) (tx : Txn) (writable : Array Bool) (t : TxnC
     | some ix =>
       let o := executeTopLevel env t (tx.instrInfo writable ix) cu i
       match o.result with
-      | .gap g => ⟨o.txn, o.cu, .gap g⟩
-      | .error e => ⟨o.txn, o.cu, .error (i, e)⟩
+      | .error h => ⟨o.txn, o.cu, .error (h.map (i, ·))⟩
       | .ok () => runInstructions env tx writable o.txn o.cu (i + 1) fuel
 
 /-- A transaction that may be included: what the checks up to its age
@@ -486,8 +485,8 @@ def executeAdmitted (bank : Bank) (tx : Txn) (a : Admitted) : Except Gap TxnOutc
         { paid with loadedDataSize := load.1, after := res.txn.accounts
                     cuLeft := res.cuLeft, returnData := res.txn.returnData }
       match res.status with
-      | .gap g => .error g
-      | .error (i, e) => .ok (.executed ran (some (.instructionError i e)))
+      | .error (.gap g) => .error g
+      | .error (.failed (i, e)) => .ok (.executed ran (some (.instructionError i e)))
       | .ok () =>
         match checkAfter bank rent keys writable before res.txn.accounts feePayerLamports with
         | .error e => .ok (.executed ran (some e))

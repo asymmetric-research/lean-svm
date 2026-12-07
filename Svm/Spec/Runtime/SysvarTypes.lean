@@ -77,7 +77,7 @@ def capacity := 512
 def byteSize := 8 + 40 * capacity
 open Bincode.Codec in
 /-- A slot and its bank hash. -/
-def codec : Codec SlotHashesSysvar := CountedSysvar.codec capacity (u64.prod (bytes 32))
+def codec : Codec SlotHashesSysvar := CountedSysvar.codec capacity (u64 ⊗ bytes 32)
 def decode (b : ByteArray) : Option SlotHashesSysvar := codec.decode b
 def encode (s : SlotHashesSysvar) : ByteArray := codec.enc s
 
@@ -98,7 +98,7 @@ def capacity := 150
 def byteSize := 8 + 40 * capacity
 open Bincode.Codec in
 /-- A blockhash and its lamports per signature. -/
-def codec : Codec RecentBlockhashes := CountedSysvar.codec capacity ((bytes 32).prod u64)
+def codec : Codec RecentBlockhashes := CountedSysvar.codec capacity (bytes 32 ⊗ u64)
 def decode (b : ByteArray) : Option RecentBlockhashes := codec.decode b
 def encode (s : RecentBlockhashes) : ByteArray := codec.enc s
 def ofQueue (q : Array (ByteArray × Nat)) : ByteArray :=

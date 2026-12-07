@@ -103,4 +103,31 @@ theorem lookup_applyTo (d : AccountDelta) (parent : AccountStore) (k : Pubkey) :
   cases h : d[k]? <;> simp [lookup, h]
 
 end AccountDelta
+
+/-- Key in a bank's status cache: the recent blockhash a transaction names and
+its message hash. -/
+structure ProcessedKey where
+  blockhash : ByteArray
+  messageHash : ByteArray
+  deriving DecidableEq
+
+namespace ProcessedKey
+
+instance : Ord ProcessedKey := ⟨compareLex (compareOn blockhash) (compareOn messageHash)⟩
+instance : Std.TransOrd ProcessedKey :=
+  inferInstanceAs (Std.TransCmp (compareLex (compareOn blockhash) (compareOn messageHash)))
+
+instance : Std.LawfulEqOrd ProcessedKey where
+  eq_of_compare := by
+    rintro ⟨a1, a2⟩ ⟨b1, b2⟩ h
+    simp only [compare, compareLex, compareOn, Ordering.then_eq_eq] at h
+    obtain rfl : a1 = b1 := Std.LawfulEqOrd.compare_eq_iff_eq.mp h.1
+    obtain rfl : a2 = b2 := Std.LawfulEqOrd.compare_eq_iff_eq.mp h.2
+    rfl
+
+end ProcessedKey
+
+/-- Extensional status cache of processed `(recentBlockhash, messageHash)` pairs. -/
+abbrev ProcessedSet := Std.ExtTreeMap ProcessedKey Unit
+
 end Svm

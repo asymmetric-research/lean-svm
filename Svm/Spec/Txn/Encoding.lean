@@ -68,15 +68,14 @@ def oldMessage : Codec Txn := record do
            instrs, lookups }
 
 /-- A v1 instruction's header: the program's index, the account count and the data length. -/
-def v1Header : Codec (Nat × Nat × Nat) := u8.prod (u8.prod u16)
+def v1Header : Codec (Nat × Nat × Nat) := u8 ⊗ u8 ⊗ u16
 
 /-- The accounts and data of v1 instructions with these headers, one after another. -/
 def v1Bodies (headers : Array (Nat × Nat × Nat)) : Codec (Array CompiledInstr) where
   enc ixs := ixs.foldl (fun b ix => b ++ (⟨ix.accounts.map Nat.toUInt8⟩ ++ ix.data)) .empty
-  dec := (headers.mapM fun (p, a, d) => do
-    let accts ← fun r => r.take a
-    return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← fun r => r.take d } :
-      StateT Rd Option (Array CompiledInstr))
+  dec := headers.mapM fun (p, a, d) => do
+    let accts ← (·.take a)
+    return { programIdx := p, accounts := accts.data.map UInt8.toNat, data := ← (·.take d) }
 
 /-- A v1 message: the version byte `0x81`, the header, the configuration
 flags, the blockhash and the counts, the addresses and the configuration

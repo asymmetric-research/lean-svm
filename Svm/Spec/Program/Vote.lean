@@ -86,7 +86,7 @@ open Codec
 def authorizeCodec : Codec Authorize := variants u32 [
   variant 0 unit .voter,
   variant 1 unit .withdrawer,
-  variant 2 ((bytes blsPubkeySize).prod (bytes blsProofSize)) .voterWithBls pubkey proof]
+  variant 2 (bytes blsPubkeySize ⊗ bytes blsProofSize) .voterWithBls pubkey proof]
 
 /-- `CommissionKind`: a `u32` discriminant. -/
 def commissionKindCodec : Codec CommissionKind := variants u32 [
@@ -97,7 +97,7 @@ def commissionKindCodec : Codec CommissionKind := variants u32 [
 def timestampCodec : Codec (Option Nat) := option u64
 
 /-- `Vote`: slots, bank hash, optional timestamp. -/
-def voteCodec : Codec (Array Nat × ByteArray × Option Nat) := (vec 154 u64).prod ((bytes 32).prod timestampCodec)
+def voteCodec : Codec (Array Nat × ByteArray × Option Nat) := vec 154 u64 ⊗ bytes 32 ⊗ timestampCodec
 
 /-- `VoteStateUpdate`. -/
 def towerUpdateCodec : Codec TowerUpdate := record do
@@ -120,7 +120,7 @@ def offsetsOf (base : Nat) (ls : Array LandedVote) : Array (Nat × Nat) :=
 /-- `n` lockouts, each a LEB128 slot offset from the one before (the first
 from `base`) and a one-byte confirmation count.  Every slot must fit in a `u64`. -/
 def offsetsCodec (base n : Nat) : Codec (Array LandedVote) :=
-  ((many n (varint.prod u8)).filter fun offs => (lockoutsOf base offs).all (·.slot < 2 ^ 64)).map
+  ((many n (varint ⊗ u8)).filter fun offs => (lockoutsOf base offs).all (·.slot < 2 ^ 64)).map
     (lockoutsOf base) (offsetsOf base)
 
 /-- The compact encoding shared by `CompactUpdateVoteState` and `TowerSync`:
@@ -138,8 +138,8 @@ def compactTowerUpdateCodec : Codec TowerUpdate := record do
 `VoteStateUpdate` decode to the same instructions as their plain forms; an
 instruction is written with the first variant that holds it. -/
 def instrCodec : Codec Instruction := variants u32 [
-  variant 0 (key.prod (key.prod (key.prod u8))) .initializeAccount node voter withdrawer commission,
-  variant 1 (key.prod authorizeCodec) .authorize key kind,
+  variant 0 (key ⊗ key ⊗ key ⊗ u8) .initializeAccount node voter withdrawer commission,
+  variant 1 (key ⊗ authorizeCodec) .authorize key kind,
   variant 2 voteCodec .vote slots hash timestamp,
   variant 3 u64 .withdraw lamports,
   variant 4 unit .updateValidatorIdentity,
@@ -148,8 +148,8 @@ def instrCodec : Codec Instruction := variants u32 [
   variant 7 authorizeCodec .authorizeChecked kind,
   variant 8 towerUpdateCodec .updateVoteState u,
   variant 9 (towerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
-  variant 10 (authorizeCodec.prod (key.prod (str.prod key))) .authorizeWithSeed kind owner seed newAuthority,
-  variant 11 (authorizeCodec.prod (key.prod str)) .authorizeCheckedWithSeed kind owner seed,
+  variant 10 (authorizeCodec ⊗ key ⊗ str ⊗ key) .authorizeWithSeed kind owner seed newAuthority,
+  variant 11 (authorizeCodec ⊗ key ⊗ str) .authorizeCheckedWithSeed kind owner seed,
   variant 12 compactTowerUpdateCodec .updateVoteState u,
   variant 13 (compactTowerUpdateCodec.followedBy (skip 32)) .updateVoteState u,
   -- `TowerSync`: the block id, and the switch proof's hash, are not kept.
@@ -157,7 +157,7 @@ def instrCodec : Codec Instruction := variants u32 [
   variant 15 (compactTowerUpdateCodec.followedBy (skip 64)) .towerSync u,
   variant 16 (skip (32 + 32 + blsPubkeySize + blsProofSize + 32 + 2 + 32 + 2 + 32)) .initializeAccountV2,
   variant 17 commissionKindCodec .updateCommissionCollector kind,
-  variant 18 (u16.prod commissionKindCodec) .updateCommissionBps bps kind,
+  variant 18 (u16 ⊗ commissionKindCodec) .updateCommissionBps bps kind,
   variant 19 (skip 8) .depositDelegatorRewards,
   variant 20 (skip 12) .updateLocation]
 

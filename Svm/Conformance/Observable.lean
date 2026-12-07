@@ -79,7 +79,7 @@ def observeInstr (features : FeatureSet) (program : Pubkey) (inputs : Array (Pub
   let result ← match o.result with
     | .gap g => throw g
     | .ok () => pure ({} : InstructionCode)
-    | .error e => pure (instructionCode e (precompiles.contains program))
+    | .fail e => pure (instructionCode e (precompiles.contains program))
   let clear := clearAccountData features o.cu (result.code != 0)
   let accounts := inputs.map fun (k, original) =>
     let a := match o.txn.keys.findIdx? (· == k) with

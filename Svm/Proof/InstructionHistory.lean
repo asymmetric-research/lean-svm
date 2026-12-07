@@ -38,7 +38,7 @@ def EveryInstruction.check? (env : ExecEnv) (tx : Txn) (writable : Array Bool)
       | .ok () =>
         let ⟨rest⟩ ← EveryInstruction.check? env tx writable certify out.txn out.cu (i+1) fuel
         return ⟨by simpa only [EveryInstruction, slot] using And.intro current (fun _ => rest)⟩
-      | .gap _ | .error _ =>
+      | .error _ =>
         return ⟨by
           simp only [EveryInstruction, slot]
           exact ⟨current, fun h => by change out.result = .ok () at h; rw [result] at h; contradiction⟩⟩

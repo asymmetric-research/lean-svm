@@ -49,10 +49,10 @@ theorem u64_some {r r' : Rd} {v : Nat} (h : r.u64 = some (v, r')) :
 theorem key_some {r r' : Rd} {k : Pubkey} (h : r.key = some (k, r')) :
     r.pos + 32 ≤ r.b.size ∧ r' = { b := r.b, pos := r.pos + 32 } := by
   unfold key at h
-  simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
-  obtain ⟨⟨x, r1⟩, ht, _, _, _, hr⟩ := h
+  simp only [Read.bind_apply, Read.lift_apply, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨⟨x, r1⟩, ht, _, _, _, rfl⟩ := h
   obtain ⟨hb, _, hr1⟩ := take_some ht
-  exact ⟨hb, by rw [← hr, hr1]⟩
+  exact ⟨hb, hr1⟩
 
 end Bincode.Rd
 

@@ -127,7 +127,7 @@ def lockout : Codec LandedVote := record do
 
 /-- `AuthorizedVoters`: (epoch, voter) entries, read into an epoch-sorted map. -/
 def voters : Codec (List (Nat × Pubkey)) :=
-  (vec maxAuthorizedVoters (u64.prod key)).map (·.foldl (fun m (e, k) => insertVoter m e k) []) (·.toArray)
+  (vec maxAuthorizedVoters (u64 ⊗ key)).map (·.foldl (fun m (e, k) => insertVoter m e k) []) (·.toArray)
 
 def epochCredits : Codec EpochCredits := record do
   let epoch ← field (·.epoch) u64
@@ -138,7 +138,7 @@ def epochCredits : Codec EpochCredits := record do
 /-- `prior_voters`: a ring of 32 (voter, start epoch, end epoch), its index
 and its empty flag.  V4 has no prior voters, so the conversion drops them;
 they are written as zeros and an empty ring. -/
-def priorVoters : Codec Unit := ((skip (32 * 48 + 8)).prod bool).map (fun _ => ()) fun () => ((), true)
+def priorVoters : Codec Unit := (skip (32 * 48 + 8) ⊗ bool).map (fun _ => ()) fun () => ((), true)
 
 /-- `VoteState1_14_11` (`bare` lockouts) and `VoteStateV3`, as far as V4 keeps them. -/
 structure Legacy where
@@ -201,19 +201,15 @@ end Layout
 
 /-- Firedancer `fd_vote_state_versioned_deserialize` followed by
 `fd_vsv_try_convert_to_v4`.  Trailing bytes are ignored. -/
-def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned := do
-  let r : Rd := { b := d }
-  let (kind, r) ← Codec.u32.dec r
-  match kind with
-  | 0 => return .uninitialized
-  | 1 | 2 =>
-    let (s, _) ← (Layout.legacy (kind == 1)).dec r
-    return .legacy (s.toV4 voteKey)
-  | 3 =>
-    let (s, _) ← Layout.v4.dec r
-    return .current s
-  | 4 => if d.size = stateV5Size then return .v5 else none
-  | _ => none
+def decode (voteKey : Pubkey) (d : ByteArray) : Option Versioned :=
+  ((do
+    let kind ← Codec.u32.dec
+    match kind with
+    | 0 => return .uninitialized
+    | 1 | 2 => return .legacy ((← (Layout.legacy (kind == 1)).dec).toV4 voteKey)
+    | 3 => return .current (← Layout.v4.dec)
+    | 4 => if d.size = stateV5Size then return .v5 else failure
+    | _ => failure : Read Versioned) { b := d }).map (·.1)
 
 /-- Firedancer `fd_vote_state_versioned_serialize` for V4. -/
 def VoteState.encode (s : VoteState) : ByteArray := Codec.u32.enc 3 ++ Layout.v4.enc s

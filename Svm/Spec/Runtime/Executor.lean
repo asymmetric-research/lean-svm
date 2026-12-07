@@ -114,16 +114,13 @@ def syscallHandler (f : FeatureSet) (memCfg : MemCfg) (invoke : Invoker) :
     SyscallHandler InvokeCtx :=
   fun key s ctx =>
     match syscallByKey f false (UInt32.ofNat key.toNat) with
-    | none => .error (.syscallError .syscall) s ctx
+    | none => .fault (.syscallError .syscall) s ctx
     | some name =>
       match Sys.byName? invoke name with
       | none => .gap (.syscall name) s ctx
       | some sc =>
         let (res, st) := Sys.invoke sc { vm := s, ctx, memCfg }
-        match res with
-        | .ok () => .ok st.vm st.ctx
-        | .error (.failed e) => .error (.syscallError e) st.vm st.ctx
-        | .error (.gap g) => .gap g st.vm st.ctx
+        ⟨res.mapError (·.map .syscallError), st.vm, st.ctx⟩
 
 /-- With `virtual_address_space_adjustments`, an access violation inside an
 account's data region becomes an account error (Firedancer `bpf_execute`). -/
@@ -154,7 +151,7 @@ def SerializeCfg.ofFeatures (f : FeatureSet) : SerializeCfg :=
   let t := pullAccounts sr.regions instr t s.mem
   let cu := s.cu
   let status := (s.getReg 0).toNat
-  if status ≠ 0 then return { txn := t, cu, result := .error (programError status) }
+  if status ≠ 0 then return { txn := t, cu, result := .fail (programError status) }
   let buf := sr.bufferAfter s.mem.input
   let (result, t) := deserializeParameters cfg t instr isDeprecated sr.preLens buf
   return { txn := t, cu, result := .ofExcept result }
@@ -168,12 +165,12 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   let cfg := SerializeCfg.ofFeatures f
   let sr ← match serializeParameters cfg t instr isDeprecated with
     | .ok sr => pure sr
-    | .error e => return { txn := t, cu, result := .error e }
+    | .error e => return { txn := t, cu, result := .fail e }
   let hc := heapCost env.heapSize
-  if hc > cu then return { txn := t, cu := 0, result := .error .programEnvironmentSetupFailure }
+  if hc > cu then return { txn := t, cu := 0, result := .fail .programEnvironmentSetupFailure }
   let cu := cu - hc
   if env.heapSize > heapMax then
-    return { txn := t, cu, result := .error .programEnvironmentSetupFailure }
+    return { txn := t, cu, result := .fail .programEnvironmentSetupFailure }
   let p := rp.program
   let mem : Memory :=
     { rodata := l.image.extract 0 l.rodataSz
@@ -187,14 +184,15 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
   let ctx : InvokeCtx :=
     { features := f, txn := t, instr, isDeprecated, sysvars := env.sysvars
       epochStakes := env.epochStakes, accMetas := sr.metas, regions := sr.regions }
-  match run p (syscallHandler f p.memCfg invoke) s ctx with
-  | .exit s' ctx' => return bpfReturn cfg sr ctx'.txn instr isDeprecated s'
-  | .gap g s' _ => return { txn := t, cu := s'.cu, result := .gap g }
-  | .fault flt s' ctx' =>
-    let t := pullAccounts sr.regions instr ctx'.txn s'.mem
+  let out := run p (syscallHandler f p.memCfg invoke) s ctx
+  match out.status with
+  | .ok () => return bpfReturn cfg sr out.env.txn instr isDeprecated out.vm
+  | .error (.gap g) => return { txn := t, cu := out.vm.cu, result := .gap g }
+  | .error (.failed flt) =>
+    let t := pullAccounts sr.regions instr out.env.txn out.vm.mem
     let isSyscallErr := match flt with | .syscallError _ => true | _ => false
     -- SIMD-0182: a VM fault exhausts the meter; a syscall error keeps the actual remainder.
-    let cu := if f.active .deplete_cu_meter_on_vm_failure && !isSyscallErr then 0 else s'.cu
+    let cu := if f.active .deplete_cu_meter_on_vm_failure && !isSyscallErr then 0 else out.vm.cu
     let av : Option (Nat × Nat × Bool) := match flt with
       | .accessViolation v n st => some (v.toNat, n, st)
       | .syscallError (.accessViolation v n st) => some (v, n, st)
@@ -202,10 +200,10 @@ def bpfExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInf
     if cfg.vasAdjust then
       if let some (v, n, st) := av then
         if let some e := remapAccessViolation sr t instr isDeprecated v n st then
-          return { txn := t, cu, result := .error e }
+          return { txn := t, cu, result := .fail e }
     match flt with
-    | .syscallError (.instr e) => return { txn := t, cu, result := .error e }
-    | _ => return { txn := t, cu, result := .error .programFailedToComplete }
+    | .syscallError (.instr e) => return { txn := t, cu, result := .fail e }
+    | _ => return { txn := t, cu, result := .fail .programFailedToComplete }
 
 /-- Charge compute units (Firedancer `fd_executor_consume_cus`). -/
 def consumeCu (cu cost : Nat) : Except Nat Nat := if cost > cu then .error 0 else .ok (cu - cost)
@@ -232,30 +230,30 @@ def ExecEnv.bpfImage? (env : ExecEnv) (t : TxnCtx) (prog : Account) : Option Acc
 def executeImage (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) (image : Account) (deprecated : Bool) : InstrOutcome :=
   match readyProgram env.features image with
-  | none => { txn := t, cu, result := .error .unsupportedProgramId }
+  | none => { txn := t, cu, result := .fail .unsupportedProgramId }
   | some rp => bpfExecute invoke env t instr cu rp deprecated
 
 /-- Firedancer `fd_bpf_loader_program_execute`. -/
 def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
     (cu : Nat) : InstrOutcome := Id.run do
-  let unsupported (cu : Nat) : InstrOutcome := { txn := t, cu, result := .error .unsupportedProgramId }
+  let unsupported (cu : Nat) : InstrOutcome := { txn := t, cu, result := .fail .unsupportedProgramId }
   let some programKey := t.programKey? instr | return unsupported cu
   let some prog := t.accounts[instr.programIdx]? | return unsupported cu
   -- Loader management instructions.
   if prog.owner = Pubkey.nativeLoader then
     if programKey = Pubkey.bpfLoaderUpgradeable then
       match consumeCu cu upgradeableLoaderUnits with
-      | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
+      | .error cu => return { txn := t, cu, result := .fail .computationalBudgetExceeded }
       | .ok cu =>
         let lenv : LoaderV3.Env := { features := env.features, slot := env.slot, sysvars := env.sysvars, invoke }
         let (result, s) := ((LoaderV3.process instr lenv).run).run { txn := t, cu }
-        return { txn := s.txn, cu := s.cu, result := .ofHost result }
+        return { txn := s.txn, cu := s.cu, result }
     -- SIMD-0093 disables Loader v2 management instructions, not execution
     -- of programs already owned by Loader v2 (the image path below).
     let cost := if programKey = Pubkey.bpfLoader then defaultLoaderUnits
       else if programKey = Pubkey.bpfLoaderDeprecated then deprecatedLoaderUnits else 0
     match consumeCu cu cost with
-    | .error cu => return { txn := t, cu, result := .error .computationalBudgetExceeded }
+    | .error cu => return { txn := t, cu, result := .fail .computationalBudgetExceeded }
     | .ok cu => return unsupported cu
   let isDeprecated := prog.owner = Pubkey.bpfLoaderDeprecated
   let some progdata := env.bpfImage? t prog | return unsupported cu
@@ -266,7 +264,7 @@ def bpfLoaderExecute (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : In
 `invoke` runs the instructions that program invokes. -/
 def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo) (cu : Nat) :
     InstrOutcome :=
-  let unsupported : InstrOutcome := { txn := t, cu, result := .error .unsupportedProgramId }
+  let unsupported : InstrOutcome := { txn := t, cu, result := .fail .unsupportedProgramId }
   match t.programKey? instr, t.accounts[instr.programIdx]? with
   | some key, some prog =>
     -- SIMD-0159 supersedes the pre-execution timing in SIMD-0152:
@@ -286,11 +284,11 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
         if bpfLoaders.contains k then bpfLoaderExecute invoke env t' instr cu
         else if k = Pubkey.computeBudgetProgram then
           match consumeCu cu computeBudgetUnits with
-          | .error cu => { txn := t', cu, result := .error .computationalBudgetExceeded }
+          | .error cu => { txn := t', cu, result := .fail .computationalBudgetExceeded }
           | .ok cu => { txn := t', cu, result := .ok () }
         else if k = Pubkey.systemProgram then
           match consumeCu cu System.computeUnits with
-          | .error cu => { txn := t', cu, result := .error .computationalBudgetExceeded }
+          | .error cu => { txn := t', cu, result := .fail .computationalBudgetExceeded }
           | .ok cu =>
             let senv : System.Env :=
               { sysvars := env.sysvars, lastBlockhash := env.lastBlockhash
@@ -305,7 +303,7 @@ def dispatch (invoke : Invoker) (env : ExecEnv) (t : TxnCtx) (instr : InstrInfo)
               bankRent := env.sysvars.rent.getD {}
               alpenglowMigrated := env.alpenglowMigrationSlot.isSome }
           let (result, s) := ((Vote.process instr venv).run).run { txn := t', cu }
-          { txn := s.txn, cu := s.cu, result := .ofHost result }
+          { txn := s.txn, cu := s.cu, result }
         else if k = Pubkey.zkElGamalProofProgram then
           ZkElGamal.execute env.features t' instr cu
         else unsupported
@@ -318,18 +316,18 @@ def executeInstrN : (free : Nat) → ExecEnv → TxnCtx → InstrInfo → Nat �
   | 0, _, t, instr, cu =>
     -- The stack is full: pushing fails, with a call depth error at the latest.
     match t.push instr with
-    | .error e => { txn := t, cu, result := .error e }
-    | .ok _ => { txn := t, cu, result := .error .callDepth }
+    | .error e => { txn := t, cu, result := .fail e }
+    | .ok _ => { txn := t, cu, result := .fail .callDepth }
   | free + 1, env, t, instr, cu =>
     match t.push instr with
-    | .error e => { txn := t, cu, result := .error e }
+    | .error e => { txn := t, cu, result := .fail e }
     | .ok t =>
       let o := dispatch (executeInstrN free env) env t instr cu
       let (t', balanced) := o.txn.pop
       -- The pop error is reported only if the instruction otherwise
       -- succeeded.
       match o.result, balanced with
-      | .ok (), .error e => { o with txn := t', result := .error e }
+      | .ok (), .error e => { o with txn := t', result := .fail e }
       | _, _ => { o with txn := t' }
 
 -- Realize the recursion equations in their defining module. Independent

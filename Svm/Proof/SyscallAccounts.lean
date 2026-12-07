@@ -62,7 +62,7 @@ private theorem memNames (f : FeatureSet) :
 open Sys.AccountTable in
 theorem syscallHandler_accounts {f : FeatureSet} {mem : MemCfg} {invoke : Invoker}
     {k : U32} {s s' : VmState} {c c' : InvokeCtx} (key : keepsAccountTableKey k = true)
-    (ok : syscallHandler f mem invoke k s c = .ok s' c') : c'.txn.accounts = c.txn.accounts := by
+    (ok : syscallHandler f mem invoke k s c = .exit s' c') : c'.txn.accounts = c.txn.accounts := by
   have via {sc : Syscall}
       (proof : ∀ x y z d e, Inv (Sys.AccountTable.Same c.txn.accounts) (sc x y z d e))
       (ctx : c' = (Sys.invoke sc {vm := s, ctx := c, memCfg := mem}).2.ctx) : c'.txn.accounts = c.txn.accounts := by
