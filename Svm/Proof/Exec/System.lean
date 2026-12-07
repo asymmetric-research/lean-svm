@@ -78,9 +78,7 @@ def acctResult (s : TxnCtx × InstrInfo) (i : Nat) : Except InstrError Account :
   show (match s.1.instrAcct? s.2 i with
     | some (_, a) => (pure a : M Account)
     | _ => throw InstrError.missingAccount).run.run s = _
-  cases s.1.instrAcct? s.2 i with
-  | none => rfl
-  | some p => rfl
+  cases s.1.instrAcct? s.2 i <;> rfl
 
 theorem acctResult_ok {i : Nat} {a : Account} (h : acctResult s i = .ok a) :
     ∃ idx, s.1.instrAcct? s.2 i = some (idx, a) := by
