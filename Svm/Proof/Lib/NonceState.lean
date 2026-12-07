@@ -177,9 +177,7 @@ theorem decode_eq (d : ByteArray) : decode d = (do
             cases h4 : w3.2.take 32 with
             | none => simp [h4]
             | some w4 =>
-              cases h5 : w4.2.u64 with
-              | none => simp [h4, h5]
-              | some w5 => simp [h4, h5]
+              cases h5 : w4.2.u64 <;> simp [h4, h5]
         · rfl
     · simp [hv, show version > 1 by omega]
 

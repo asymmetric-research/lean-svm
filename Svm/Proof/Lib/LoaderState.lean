@@ -42,9 +42,7 @@ theorem option_key_dec (d : ByteArray) (off : Nat) :
     · rfl
 
 theorem option_key_enc (a : Option Pubkey) : (option key).enc a = optKeyBytes a := by
-  cases a with
-  | none => rfl
-  | some k => rfl
+  cases a <;> rfl
 
 /-- The decoder: a `u32` tag at 0, then the variant's fields. -/
 theorem decode_eq (d : ByteArray) : decode d =

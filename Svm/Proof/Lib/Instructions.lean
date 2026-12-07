@@ -441,9 +441,7 @@ theorem take_split_const (r : Rd) (c : Option α) :
   simp only [Rd.take_eq]
   by_cases h1 : b.size < pos + 32
   · simp [h1, show b.size < pos + 64 by omega]
-  · by_cases h2 : b.size < pos + 64
-    · simp [h1, h2, Rd.take_eq, Nat.add_assoc]
-    · simp [h1, h2, Rd.take_eq, Nat.add_assoc]
+  · by_cases h2 : b.size < pos + 64 <;> simp [h1, h2, Rd.take_eq, Nat.add_assoc]
 
 /-- A `u64` read for its length alone is an eight-byte skip. -/
 theorem u64_bind_const (r : Rd) (c : Option α) : (r.u64.bind fun _ => c) = (r.take 8).bind fun _ => c := by

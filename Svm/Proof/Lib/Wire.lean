@@ -339,9 +339,7 @@ theorem readV1_eq (r : Rd) : v1Message.dec r =
                 rfl
               | some hp =>
                 simp only [sbind, spure, sfail, ite_app, ite_some_bind]
-                split
-                · rfl
-                · rfl
+                split <;> rfl
             · rfl
           · simp only [hni, false_and, ite_false, bind_none_right]
         · rfl
