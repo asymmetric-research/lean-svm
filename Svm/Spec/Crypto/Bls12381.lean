@@ -55,7 +55,7 @@ evaluated at `P ∈ G1` after mapping `T` to `E(Fp12)` by
 `(x, y) ↦ (x/w², y/w³)`, and scaled by `w³`, which the final
 exponentiation removes. -/
 def line (l xT yT : Fp2) (pt : Fp p × Fp p) : Fp12 :=
-  #[l * xT - yT, 0, -(l.scale pt.1), ⟨pt.2, 0⟩, 0, 0]
+  #v[l * xT - yT, 0, -(l.scale pt.1), ⟨pt.2, 0⟩, 0, 0]
 
 /-- Miller's algorithm for `f_{|x|,Q}(P)`. -/
 def miller (pt : Fp p × Fp p) (q : Fp2 × Fp2) : Fp12 :=

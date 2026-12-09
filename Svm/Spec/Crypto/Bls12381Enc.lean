@@ -131,10 +131,10 @@ def pairingMap (g1s g2s : ByteArray) (n : Nat) (be : Bool) : Option ByteArray :=
     pure (a, b)
   let live := pairs.filterMap fun (a, b) => do pure (← a, ← b)
   let f := pairingProduct live
-  let coeff (j : Nat) : Fp p :=
-    let c := f[2 * (j / 2 % 3) + j / 6]!
-    if j % 2 = 0 then c.c0 else c.c1
-  let parts := (List.range 12).map fun j => be48 (coeff j).val
+  let coeff (j : Fin 12) : Fp p :=
+    let c := f[2 * (j.val / 2 % 3) + j.val / 6]
+    if j.val % 2 = 0 then c.c0 else c.c1
+  let parts := (List.finRange 12).map fun j => be48 (coeff j).val
   return if be then parts.reverse.foldl (· ++ ·) ByteArray.empty
     else parts.foldl (fun acc x => acc ++ ByteArray.mk x.data.reverse) ByteArray.empty
 

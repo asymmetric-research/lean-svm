@@ -12,18 +12,22 @@ namespace Svm.Crypto.ChaCha20
 
 @[inline] def rotl (x n : UInt32) : UInt32 := (x <<< n) ||| (x >>> (32 - n))
 
-@[inline] def quarterRound (s : Array UInt32) (a b c d : Nat) : Array UInt32 :=
-  let sa := s[a]! + s[b]!
-  let sd := rotl (s[d]! ^^^ sa) 16
-  let sc := s[c]! + sd
-  let sb := rotl (s[b]! ^^^ sc) 12
+/-- One quarter round on words `a`, `b`, `c`, `d` of the state. The indices
+are checked against the state size where the round is applied. -/
+@[inline] def quarterRound (s : Vector UInt32 16) (a b c d : Nat)
+    (ha : a < 16 := by decide) (hb : b < 16 := by decide)
+    (hc : c < 16 := by decide) (hd : d < 16 := by decide) : Vector UInt32 16 :=
+  let sa := s[a] + s[b]
+  let sd := rotl (s[d] ^^^ sa) 16
+  let sc := s[c] + sd
+  let sb := rotl (s[b] ^^^ sc) 12
   let sa := sa + sb
   let sd := rotl (sd ^^^ sa) 8
   let sc := sc + sd
   let sb := rotl (sb ^^^ sc) 7
-  (((s.set! a sa).set! b sb).set! c sc).set! d sd
+  (((s.set a sa).set b sb).set c sc).set d sd
 
-def doubleRound (s : Array UInt32) : Array UInt32 :=
+def doubleRound (s : Vector UInt32 16) : Vector UInt32 16 :=
   let s := quarterRound s 0 4 8 12
   let s := quarterRound s 1 5 9 13
   let s := quarterRound s 2 6 10 14
@@ -39,12 +43,13 @@ def word (b : ByteArray) (i : Nat) : UInt32 :=
 
 /-- The 16 output words of block number `idx` under a 32-byte key and a
 zero nonce. -/
-def block (key : ByteArray) (idx : Nat) : Array UInt32 :=
-  let init : Array UInt32 :=
-    #[0x61707865, 0x3320646e, 0x79622d32, 0x6b206574] ++ (Array.range 8).map (fun i => word key (4 * i))
-      ++ #[UInt32.ofNat (idx % 2 ^ 32), UInt32.ofNat (idx / 2 ^ 32 % 2 ^ 32), 0, 0]
+def block (key : ByteArray) (idx : Nat) : Vector UInt32 16 :=
+  let init : Vector UInt32 16 :=
+    (#v[0x61707865, 0x3320646e, 0x79622d32, 0x6b206574] : Vector UInt32 4)
+      ++ (Vector.range 8).map (fun i => word key (4 * i))
+      ++ #v[UInt32.ofNat (idx % 2 ^ 32), UInt32.ofNat (idx / 2 ^ 32 % 2 ^ 32), 0, 0]
   let s := (List.range 10).foldl (fun s _ => doubleRound s) init
-  (Array.range 16).map fun i => s[i]! + init[i]!
+  s.zipWith (· + ·) init
 
 /-- The generator: a seed and how many 64-bit words were drawn. -/
 structure Rng where
@@ -56,7 +61,7 @@ def Rng.next (r : Rng) : Nat × Rng :=
   let blk := r.pos / 8
   let words := block r.key blk
   let j := 2 * (r.pos % 8)
-  ((words[j]!).toNat + 2 ^ 32 * (words[j + 1]!).toNat,
+  (words[j].toNat + 2 ^ 32 * words[j + 1].toNat,
    { r with pos := r.pos + 1 })
 
 /-- A uniform value in `[0, n)` by rejection, as `rand` 0.7 samples a

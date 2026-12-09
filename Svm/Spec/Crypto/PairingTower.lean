@@ -49,16 +49,16 @@ abbrev G1 (p : Nat) := Weierstrass.Point (Fp p)
 abbrev G2 (p : Nat) := Weierstrass.Point (Fp2 p)
 
 /-- Six coefficients in ascending powers of `w`. -/
-abbrev Fp12 (p : Nat) := Array (Fp2 p)
+abbrev Fp12 (p : Nat) := Vector (Fp2 p) 6
 
 variable {p : Nat} [NeZero p]
 
-def fp12One : Fp12 p := #[1, 0, 0, 0, 0, 0]
+def fp12One : Fp12 p := #v[1, 0, 0, 0, 0, 0]
 def fp12Mul (xi : Fp2 p) (a b : Fp12 p) : Fp12 p :=
-  let prod := (Array.range 11).map fun k =>
-    (List.range 6).foldl (init := (0 : Fp2 p)) fun acc i =>
-      if i ≤ k && k - i < 6 then acc + a[i]! * b[k - i]! else acc
-  (Array.range 6).map fun k => if k < 5 then prod[k]! + prod[k + 6]! * xi else prod[k]!
+  let prod : Vector (Fp2 p) 11 := (Vector.range 11).map fun k =>
+    (List.finRange 6).foldl (init := (0 : Fp2 p)) fun acc (i : Fin 6) =>
+      if h : i.val ≤ k ∧ k - i.val < 6 then acc + a[i] * b[k - i.val] else acc
+  Vector.ofFn fun (k : Fin 6) => if h : k.val < 5 then prod[k.val] + prod[k.val + 6] * xi else prod[k.val]
 def fp12Pow (xi : Fp2 p) (base : Fp12 p) (e : Nat) : Fp12 p := ladder (fp12Mul xi) fp12One base e
 
 variable [BEq F] [OfNat F 0] [Add F] [Sub F] [Neg F] [Mul F] [Inv F] (curve : Weierstrass F)

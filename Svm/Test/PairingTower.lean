@@ -32,14 +32,14 @@ def run : IO Unit := do
     throw (IO.userError "wide G1 scalar or identity")
 
   -- w^6 reduces to a different non-residue in each tower.
-  let w (p : Nat) [NeZero p] : Crypto.PairingTower.Fp12 p := #[0, 1, 0, 0, 0, 0]
-  unless Bn254.fp12Pow (w Bn254.p) 6 == #[⟨9, 1⟩, 0, 0, 0, 0, 0] &&
-      Bls12381.fp12Pow (w Bls12381.p) 6 == #[⟨1, 1⟩, 0, 0, 0, 0, 0] do
+  let w (p : Nat) [NeZero p] : Crypto.PairingTower.Fp12 p := #v[0, 1, 0, 0, 0, 0]
+  unless Bn254.fp12Pow (w Bn254.p) 6 == #v[⟨9, 1⟩, 0, 0, 0, 0, 0] &&
+      Bls12381.fp12Pow (w Bls12381.p) 6 == #v[⟨1, 1⟩, 0, 0, 0, 0, 0] do
     throw (IO.userError "wrong Fp12 reduction")
 
   -- 2 has order three mod 7. The top bit above both former final-power
   -- bounds contributes even when the low bits alone would give one.
-  let base : Crypto.PairingTower.Fp12 7 := #[⟨2, 0⟩, 0, 0, 0, 0, 0]
+  let base : Crypto.PairingTower.Fp12 7 := #v[⟨2, 0⟩, 0, 0, 0, 0, 0]
   unless Crypto.PairingTower.fp12Pow ⟨1, 1⟩ base (2^4320) == base do
     throw (IO.userError "wide Fp12 exponent truncated")
 

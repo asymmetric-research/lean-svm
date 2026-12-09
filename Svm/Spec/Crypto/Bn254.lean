@@ -50,7 +50,7 @@ def fp12IsOne (a : Fp12) : Bool := a == fp12One
 /-- The line through `T` with slope `l`, evaluated at the image
 `(x·w², y·w³)` of a twist point in `E(Fp12)`. -/
 def line (l xT yT : Fp p) (q : Fp2 × Fp2) : Fp12 :=
-  #[⟨l * xT - yT, 0⟩, 0, q.1.scale (-l), q.2, 0, 0]
+  #v[⟨l * xT - yT, 0⟩, 0, q.1.scale (-l), q.2, 0, 0]
 
 /-- Miller's algorithm for `f_{r,P}` evaluated at `Q`, most significant bit
 of `r` first.  Vertical lines are left out: their values lie in a proper

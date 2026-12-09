@@ -6,7 +6,7 @@ open Crypto.ChaCha20
 
 /-- A stream cursor need only generate one ChaCha block per eight draws. -/
 private structure Buffer (r : Rng) where
-  words : Thunk (Array UInt32)
+  words : Thunk (Vector UInt32 16)
   correct : words.get = block r.key (r.pos / 8)
 
 private def fresh (r : Rng) : Buffer r := ⟨Thunk.mk fun _ => block r.key (r.pos / 8), rfl⟩
@@ -22,7 +22,7 @@ private def next (c : Cursor) : Nat × Cursor :=
       ⟨c.buffer.words, by rw [c.buffer.correct, h]⟩
     else fresh r'
   let j := 2 * (r.pos % 8)
-  ((c.buffer.words.get[j]!).toNat + 2 ^ 32 * (c.buffer.words.get[j+1]!).toNat, ⟨r', b⟩)
+  (c.buffer.words.get[j].toNat + 2 ^ 32 * c.buffer.words.get[j+1].toNat, ⟨r', b⟩)
 
 private theorem next_eq (c : Cursor) : ((next c).1, (next c).2.rng) = c.rng.next := by
   simp only [next, Rng.next, c.buffer.correct]
